@@ -397,13 +397,7 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
         Props<Button, V, C>: liuli::core::props::LeafProps<Button>,
     {
         self.ui.button(key, props.with_theme(&self.theme))?;
-        #[cfg(feature = "interactive-overlays")]
-        if self.theme.interaction.proximity_radius > 0 {
-            let _ = self
-                .ui
-                .try_set_proximity_hover(key, self.theme.interaction.proximity_radius);
-        }
-        Ok(())
+        self.theme.apply_button_hover(self.ui, key)
     }
 
     #[track_caller]
@@ -789,7 +783,11 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
 
     #[track_caller]
     #[inline]
-    pub fn gauge(&mut self, key: Key, spec: crate::data::GaugeSpec) -> Result<(), BuildError> {
+    pub fn gauge(
+        &mut self,
+        key: Key,
+        spec: crate::data::GaugeSpec<'static>,
+    ) -> Result<(), BuildError> {
         crate::data::gauge(self.ui, key, spec, self.theme)
     }
 

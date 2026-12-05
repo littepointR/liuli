@@ -16,6 +16,7 @@ name="capacity"
 required-features=["liuli/scene-planner"]
 
 [dev-dependencies]
+product-controls = { path = "controls", features = ["page-dsl"] }
 liuli = { version = "=1.0.0", path = "../../crates/liuli", features = ["misc-fixed", "output-routing"] }
 liuli-widgets = { version = "=1.0.0", path = "../../crates/widgets", features = ["output-routing"] }
 

@@ -6,6 +6,7 @@ use crate::theme::Theme;
 const LOAD_TEXT: Output = text_output!([value = crate::terminal::LOAD], "{value:>3}%");
 const LOAD_BAR: Output = Output::progress(crate::terminal::LOAD);
 
+#[liuli::page_widget(name = Dashboard)]
 pub fn build_dashboard(
     _layout: &TerminalLayout,
     values: OutputValues<'_>,

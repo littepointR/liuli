@@ -283,6 +283,12 @@ impl<F: TextMeasurer> Journal<'_, F> {
             return Ok(());
         };
         let mut candidate = self.tree.nodes[slot].props;
+        let change = if let (NodeKind::Slider, BehaviorValue::Value(value)) = (kind, change) {
+            let range = self.tree.numeric_range(slot);
+            BehaviorValue::Value(value.clamp(range.min, range.max))
+        } else {
+            change
+        };
         if change.assign(&mut candidate) {
             let (anims, focus) = self.paint.ok_or(BuildError::Commands)?;
             #[cfg(liuli_output_widget)]

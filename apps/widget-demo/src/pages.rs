@@ -44,32 +44,30 @@ pub(super) fn build(
                 let title = PAGES.iter().find(|p| p.0 == page).map_or(
                     if m.landscape { "Spool    /    Field recorder" } else { "Spool" }, |p| p.1);
                 Label(Key(8)) { props: t.title(); text: TextRef::Static(title); }
-                mount |ui| {
-                    if m.landscape && page.is_tab() {
-                        ThemedUi::new(ui, t).column(Key(95), Props::new().width(Length::Px(280)).height(Length::Content),
-                            |nav| navigation(nav, page))?;
-                    }
-                    Ok(())
-                };
+                HeaderNavigation { landscape: m.landscape; page: page; theme: t; }
                 let home = page == Page::Home;
-                mount |ui| ThemedUi::new(ui, t).button_props(
-                    if home { Key(5) } else { Key(3) },
-                    t.secondary_button()
+                Button(if home { Key(5) } else { Key(3) }) {
+                    props: t.secondary_button()
                         .size(Length::Px(if home { 86 } else { 64 }), Length::Px(34))
-                        .text(if home { if m.dark { "Day" } else { "Night" } } else { "Back" })
                         .icon(if home { IconKind::Moon } else { IconKind::None })
-                        .padding(EdgeInsets::symmetric(8, 3)),
-                );
+                        .padding(EdgeInsets::symmetric(8, 3)).into();
+                    text: TextRef::Static(if home { if m.dark { "Day" } else { "Night" } } else { "Back" });
+                    apply: t.apply_button_hover();
+                }
             }
-            mount |ui| studio_body(&mut ThemedUi::new(ui, t), m, page, values);
+            StudioBody { m: m; page: page; values: values; theme: t; }
         }
         if m.confirm.is_some() {
-            mount liuli_widgets::dialog(liuli_widgets::DialogKeys::new([Key(61), Key(62), Key(63), Key(64)]),
-                liuli_widgets::DialogSpec::confirm("Save take", "Discard"), t);
+            liuli_widgets::dsl::Dialog {
+                keys: liuli_widgets::DialogKeys::new([Key(61), Key(62), Key(63), Key(64)]);
+                spec: liuli_widgets::DialogSpec::confirm("Save take", "Discard");
+                theme: t;
+            }
         }
     }}.build(out)
 }
 
+#[liuli::page_widget(::liuli_widgets::ThemedUi, name = StudioBody)]
 fn studio_body(
     ui: &mut ThemedUi<'_, '_, '_>,
     m: &Model,
@@ -98,7 +96,7 @@ fn studio_body(
                             ..studio::group()
                         };
                         monochrome: t.is_monochrome();
-                        mount |ui| tape_rows(&mut ThemedUi::new(ui, t), m, viewport);
+                        TapeRows { m: m; viewport: viewport; theme: t; }
                     }
                     Column(Key(472)) {
                         props: NodeProps {
@@ -106,7 +104,7 @@ fn studio_body(
                             ..t.card()
                         };
                         monochrome: t.is_monochrome();
-                        mount |ui| studio::loaded(&mut ThemedUi::new(ui, t), m, values);
+                        studio::Loaded { m: m; values: values; theme: t; }
                     }
                 }
             }}
@@ -158,6 +156,24 @@ fn studio_body(
     )
 }
 
+#[liuli::page_widget(::liuli_widgets::ThemedUi, name = HeaderNavigation)]
+fn header_navigation(
+    ui: &mut ThemedUi<'_, '_, '_>,
+    landscape: bool,
+    page: Page,
+) -> Result<(), BuildError> {
+    // The same keyed tabs live in the body in portrait. Both placements use
+    // the selected layout, including when planning other pages.
+    if landscape && page.is_tab() {
+        ui.column(
+            Key(95),
+            Props::new().width(Length::Px(280)).height(Length::Content),
+            |nav| navigation(nav, page),
+        )?;
+    }
+    Ok(())
+}
+
 fn navigation(ui: &mut ThemedUi<'_, '_, '_>, page: Page) -> Result<(), BuildError> {
     ui.tabs(
         Key(96),
@@ -169,12 +185,13 @@ fn navigation(ui: &mut ThemedUi<'_, '_, '_>, page: Page) -> Result<(), BuildErro
         page.route_key(),
     )
 }
+#[liuli::page_widget(::liuli_widgets::ThemedUi, name = TapeRows)]
 fn tape_rows(ui: &mut ThemedUi<'_, '_, '_>, m: &Model, viewport: u16) -> Result<(), BuildError> {
     let t = ui.theme();
     ui.row(Key(97), studio::row_props(t), |r| {
-        studio::link(r, Page::Icons, "Cue stamps", ButtonVariant::Secondary)?;
+        studio::page_link(r, Page::Icons, "Cue stamps", ButtonVariant::Secondary)?;
         #[cfg(feature = "enhanced")]
-        studio::link(r, Page::Text, "Notebook", ButtonVariant::Secondary)?;
+        studio::page_link(r, Page::Text, "Notebook", ButtonVariant::Secondary)?;
         Ok(())
     })?;
     virtual_list_with_policy(
@@ -261,12 +278,16 @@ fn contents(
             page! { children(ui.raw()) {
                 let level = ui.text_fmt(format_args!("Input level   /   {}%", m.level))?;
                 Label(Key(20)) { props: t.caption(); text: level; }
-                mount |ui| ThemedUi::new(ui, t).progress_bar(Key(41), m.level);
+                ProgressBar(Key(41)) { props: t.progress_bar(m.level); }
                 Label(Key(21)) { props: t.caption(); text: "Signal history"; }
-                mount |ui| ThemedUi::new(ui, t).sparkline_ring(Key(42), &m.samples);
+                let history = &m.samples;
+                Sparkline(Key(42)) { props: t.sparkline(); samples: history; }
                 Label(Key(22)) { props: t.caption(); text: "Peak level"; }
                 Custom(Key(43)) { width: Fill; height: Px(14); value: m.level; bg: t.surface_alt; accent: t.accent; fg: t.text; monochrome: t.is_monochrome(); }
-                mount |ui| ThemedUi::new(ui, t).button(Key(44), "Send test tone", IconKind::Waveform, ButtonVariant::Primary);
+                Button(Key(44)) {
+                    props: t.button(ButtonVariant::Primary).into(); text: TextRef::from("Send test tone"); icon: IconKind::Waveform;
+                    apply: t.apply_button_hover();
+                }
             }}?;
         }
         Page::Choices => {
@@ -283,13 +304,18 @@ fn contents(
             ];
             page! { children(ui.raw()) {
                 values: values;
-                mount |ui| ThemedUi::new(ui, t).tabs(Key(49), &tabs, m.tab);
+                liuli_widgets::dsl::Tabs(Key(49)) { items: &tabs; selected: m.tab; theme: t; }
                 if m.tab == Key(50) {
                     Label(Key(21)) { props: t.caption(); text: "Select an input"; }
-                    mount |ui| ThemedUi::new(ui, t).selector(Key(52), &sources, m.choice);
+                    liuli_widgets::dsl::Selector(Key(52)) { items: &sources; selected: m.choice; theme: t; }
                 } else {
                     Label(Key(21)) { props: t.caption(); output: &GAIN; }
-                    mount |ui| ThemedUi::new(ui, t).number_editor(Key(57), 0..=100, liuli_widgets::bind!(values, StudioField::Gain), 5);
+                    liuli_widgets::dsl::NumberEditor(Key(57)) {
+                        range: 0..=100;
+                        value: liuli_widgets::bind!(values, StudioField::Gain);
+                        step: 5;
+                        theme: t;
+                    }
                 }
             }}?;
         }
@@ -302,15 +328,12 @@ fn contents(
                 for row in 0..ICONS.len().div_ceil(2) {
                     Row(Key(220 + row as u32)) {
                         width: Fill; height: Px(t.control_height().into()); gap: t.spacing(); monochrome: t.is_monochrome();
-                        mount |ui| {
-                            let mut row_ui = ThemedUi::new(ui, t);
-                            for (col, &(icon, name)) in ICONS[2 * row..].iter().take(2).enumerate() {
-                                let i = 2 * row + col;
-                                let variant = if i == m.icon { ButtonVariant::Primary } else { ButtonVariant::Surface };
-                                row_ui.button_props(Key(200 + i as u32), t.button(variant).icon(icon).text(name).padding(EdgeInsets::symmetric(6, 4)))?;
-                            }
-                            Ok(())
-                        };
+                        for col in 0..2 {
+                            let i = 2 * row + col;
+                            let Some(&(icon, name)) = ICONS.get(i) else { continue; };
+                            let variant = if i == m.icon { ButtonVariant::Primary } else { ButtonVariant::Surface };
+                            Button(Key(200 + i as u32)) { props: t.button(variant).icon(icon).padding(EdgeInsets::symmetric(6, 4)).into(); text: TextRef::Static(name); apply: t.apply_button_hover(); }
+                        }
                     }
                 }
             }}?;
@@ -347,9 +370,19 @@ fn contents(
             page! { children(ui.raw()) {
                 values: values;
                 Label(Key(21)) { props: t.caption(); output: &SCALE_LABEL; }
-                mount |ui| ThemedUi::new(ui, t).slider_range(Key(74), 20, 100, 1, liuli_widgets::bind!(values, StudioField::Scale));
+                liuli_widgets::dsl::NumberEditor(Key(74)) {
+                    range: 20..=100;
+                    value: liuli_widgets::bind!(values, StudioField::Scale);
+                    step: 1;
+                    theme: t;
+                }
                 Label(Key(20)) { props: t.caption(); output: &OPACITY_LABEL; }
-                mount |ui| ThemedUi::new(ui, t).slider_range(Key(73), 0, 15, 1, liuli_widgets::bind!(values, StudioField::Alpha));
+                liuli_widgets::dsl::NumberEditor(Key(73)) {
+                    range: 0..=15;
+                    value: liuli_widgets::bind!(values, StudioField::Alpha);
+                    step: 1;
+                    theme: t;
+                }
             }}?;
         }
         #[cfg(feature = "enhanced")]
@@ -380,15 +413,27 @@ fn contents(
             page! { children(ui.raw()) {
                 Row(Key(76)) {
                     props: studio::row_props(t); monochrome: t.is_monochrome();
-                    mount |ui| ThemedUi::new(ui, t).button(Key(81), "Draft tag", IconKind::None, ButtonVariant::Surface);
-                    mount |ui| ThemedUi::new(ui, t).button(Key(82), "Add tag", IconKind::None, ButtonVariant::Secondary);
+                    Button(Key(81)) {
+                        props: t.button(ButtonVariant::Surface).into(); text: TextRef::from("Draft tag"); icon: IconKind::None;
+                        apply: t.apply_button_hover();
+                    }
+                    Button(Key(82)) {
+                        props: t.button(ButtonVariant::Secondary).into(); text: TextRef::from("Add tag"); icon: IconKind::None;
+                        apply: t.apply_button_hover();
+                    }
                 }
             }}?;
             page! { children(ui.raw()) {
                 Row(Key(77)) {
                     props: studio::row_props(t); monochrome: t.is_monochrome();
-                    mount |ui| ThemedUi::new(ui, t).button( Key(83), "Clear draft", IconKind::None, ButtonVariant::Surface, );
-                    mount |ui| ThemedUi::new(ui, t).button(Key(84), "Backspace", IconKind::None, ButtonVariant::Surface);
+                    Button(Key(83)) {
+                        props: t.button(ButtonVariant::Surface).into(); text: TextRef::from("Clear draft"); icon: IconKind::None;
+                        apply: t.apply_button_hover();
+                    }
+                    Button(Key(84)) {
+                        props: t.button(ButtonVariant::Surface).into(); text: TextRef::from("Backspace"); icon: IconKind::None;
+                        apply: t.apply_button_hover();
+                    }
                 }
             }}?;
             let gamma_label = if m.text_gamma == TextGamma::Perceptual {

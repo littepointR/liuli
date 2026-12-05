@@ -1,7 +1,7 @@
 use super::{ControlField, i18n, sections};
 use liuli::prelude::*;
 use liuli_widgets::{
-    ButtonVariant, Theme, arc_knob, badge_button, checkbox, number_editor, radio, selector,
+    ButtonVariant, Theme, SliderTrack, badge_button, checkbox, number_editor, radio, selector,
     ticked_slider,
 };
 
@@ -110,7 +110,7 @@ pub fn build(
                 )
             })?;
 
-            // Right/Bottom Card: ArcKnob(710) + Slider(712) + NumberEditor(713) + Selector + Toggle/Check/Radio
+            // Right/bottom card: arc and linear sliders, number editor and selectors.
             cols.column(Key(320), card_props, |right| {
                 // Keep Key(710) immediately preceding Key(712) in focus order (`demo_dial_replay`).
                 right.row(
@@ -122,7 +122,7 @@ pub fn build(
                         .align_cross(Align::Center),
                     |r| {
                         const DIAL: Output = output!(
-                            reading(NodeKind::Custom),
+                            reading(NodeKind::Slider),
                             [v = ControlField::Level.source()],
                             v,
                             "{}",
@@ -130,17 +130,16 @@ pub fn build(
                         );
                         let knob_d = (model.viewport.width.min(model.viewport.height) / 8)
                             .clamp(48, 68) as u16;
-                        arc_knob(
-                            r,
-                            Key(710),
-                            knob_d,
-                            0..=100,
-                            0,
-                            5,
-                            TextRef::Static(""),
-                            theme,
-                        )?;
-                        r.bind_output(Key(710), values, &DIAL)?;
+                        page! { children(r) {
+                            values: values;
+                            Slider(Key(710)) {
+                                props: theme.slider(0);
+                                track: SliderTrack::ARC;
+                                size: (Px(u32::from(knob_d)), Px(u32::from(knob_d)));
+                                fg: theme.text; font: theme.font();
+                                range: 0..=100; step: 5; output: &DIAL;
+                            }
+                        }}?;
                         r.column(
                             Key(322),
                             Props::new()

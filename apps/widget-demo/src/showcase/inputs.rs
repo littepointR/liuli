@@ -2,10 +2,10 @@ use super::{ShowcaseModel, i18n};
 use liuli::prelude::*;
 use liuli_widgets::{
     ButtonVariant, InputMode, TabLayout, TabPage, Tabs, Theme, color_temp_slider, date_picker,
-    dropdown_with_presence, ipv4_input, multi_line_editor, paint_date_picker, paint_ipv4_input,
-    paint_multi_line_editor, paint_range_slider, paint_roller, paint_soft_keyboard, paint_spin_box,
-    paint_text_box, paint_time_picker, paint_weekday_repeat, range_slider, roller, soft_keyboard,
-    spin_box, text_box_with_focus, time_picker, weekday_repeat,
+    ipv4_input, multi_line_editor, paint_date_picker, paint_ipv4_input, paint_multi_line_editor,
+    paint_range_slider, paint_roller, paint_soft_keyboard, paint_spin_box, paint_text_box,
+    paint_time_picker, paint_weekday_repeat, range_slider, soft_keyboard, spin_box,
+    text_box_with_focus, time_picker, weekday_repeat,
 };
 
 #[derive(Clone, Copy, Eq, PartialEq, Debug, Default)]
@@ -78,13 +78,14 @@ fn build_keyboard(
             ScrollY(Key(739)) {
                 width: Fill; height: Fill; gap: 6; accent: theme.accent;
                 scroll_policy: theme.scroll_policy(ScrollPolicy::FREE);
-                mount |ui| build_keyboard_inner(model, theme, ui);
+                KeyboardInner { model: model; theme: theme; }
             }
         }};
     }
     build_keyboard_inner(model, theme, ui)
 }
 
+#[liuli::page_widget(name = KeyboardInner)]
 fn build_keyboard_inner(
     model: &super::ShowcaseView<'_, '_>,
     theme: Theme,
@@ -101,6 +102,10 @@ fn build_keyboard_inner(
         theme,
     )?;
 
+    #[cfg(feature = "enhanced")]
+    let script_available = model.shaped.is_some();
+    #[cfg(not(feature = "enhanced"))]
+    let script_available = false;
     page! { children(ui) {
         Row(Key(746)) {
             width: Fill; height: Content; gap: 6;
@@ -118,19 +123,10 @@ fn build_keyboard_inner(
                 width: Content; height: Px(28); padding: EdgeInsets::symmetric(btn_px, 0);
                 font: FontId::Small12; text: TextRef::Static(c.ime_clear);
             }
-            mount |_row| {
-                #[cfg(feature = "enhanced")]
-                page! { children(_row) {
-                    if model.shaped.is_some() {
-                        Button(Key(744)) {
-                            props: model.styled_button(ButtonVariant::Surface, theme).into();
-                            width: Content; height: Px(28); padding: EdgeInsets::symmetric(btn_px, 0);
-                            font: FontId::Small12; text: TextRef::Static(c.script_next);
-                        }
-                    }
-                }}?;
-                Ok(())
-            };
+            if script_available { Button(Key(744)) {
+                props: model.styled_button(ButtonVariant::Surface, theme).into(); width: Content; height: Px(28);
+                padding: EdgeInsets::symmetric(btn_px, 0); font: FontId::Small12; text: TextRef::Static(c.script_next);
+            } }
         }
     }}?;
 
@@ -173,13 +169,14 @@ fn build_pickers(
             ScrollY(Key(748)) {
                 width: Fill; height: Fill; gap: 6; accent: theme.accent;
                 scroll_policy: theme.scroll_policy(ScrollPolicy::FREE);
-                mount |ui| build_pickers_inner(model, theme, ui);
+                PickersInner { model: model; theme: theme; }
             }
         }};
     }
     build_pickers_inner(model, theme, ui)
 }
 
+#[liuli::page_widget(name = PickersInner)]
 fn build_pickers_inner(
     model: &super::ShowcaseView<'_, '_>,
     theme: Theme,
@@ -206,13 +203,25 @@ fn build_pickers_inner(
             page! { children(r) {
                 Column(Key(753)) {
                     width: Fill; height: Content; gap: 6;
-                    mount dropdown_with_presence([Key(750), Key(751), Key(752)], 755, &baud_refs, model.dropdown, &model.dropdown_presence, theme);
+                    liuli_widgets::dsl::DropdownWithPresence {
+                        keys: [Key(750), Key(751), Key(752)];
+                        item_base_key: 755;
+                        options: &baud_refs;
+                        state: model.dropdown;
+                        presence: &model.dropdown_presence;
+                        theme: theme;
+                    }
                 }
             }}?;
             page! { children(r) {
                 Row(Key(759)) {
                     width: Fill; height: Content; gap: 6; align_cross: Align::Center;
-                    mount roller(Key(760), Length::Fill(1), roller_h, model.roller, theme);
+                    liuli_widgets::dsl::Roller(Key(760)) {
+                        width: Length::Fill(1);
+                        height: roller_h;
+                        state: model.roller;
+                        theme: theme;
+                    }
                     Column(Key(763)) {
                         width: Px(58); height: Content; gap: 6;
                         Button(Key(761)) {
@@ -262,13 +271,14 @@ fn build_structured(
             ScrollY(Key(770)) {
                 width: Fill; height: Fill; gap: 6; accent: theme.accent;
                 scroll_policy: theme.scroll_policy(ScrollPolicy::FREE);
-                mount |ui| build_structured_inner(model, theme, ui);
+                StructuredInner { model: model; theme: theme; }
             }
         }};
     }
     build_structured_inner(model, theme, ui)
 }
 
+#[liuli::page_widget(name = StructuredInner)]
 fn build_structured_inner(
     model: &super::ShowcaseView<'_, '_>,
     theme: Theme,

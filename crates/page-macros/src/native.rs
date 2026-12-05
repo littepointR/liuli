@@ -19,7 +19,17 @@ pub fn fields(c: &Compiler<'_>, value: &Expr) -> Vec<Ident> {
         .collect()
 }
 
-pub fn extension(c: &Compiler<'_>, prop: &Ident, value: &Expr) -> bool {
+pub fn extension(c: &Compiler<'_>, n: &Node, prop: &Ident, value: &Expr) -> bool {
+    if n.kind == "Slider"
+        && (prop == "track"
+            || prop == "text"
+            || prop == "font"
+            || prop == "value"
+                && (n.props.contains_key("track") || n.props.contains_key("text"))
+                && !fields(c, value).is_empty())
+    {
+        return true;
+    }
     match prop.to_string().as_str() {
         "checked" => !fields(c, value).is_empty(),
         "size"
@@ -108,6 +118,43 @@ pub fn range(n: &Node) -> Result<Tokens> {
     Ok(quote!(.range(#bounds,#step)))
 }
 
+/// The center label and the value occupy the same output slot. Repaint them
+/// together when either source changes, including when only the label is bound.
+fn slider_reading(c: &Compiler<'_>, n: &Node) -> Result<Option<Tokens>> {
+    let Some((_, text)) = n.props.get("text") else {
+        return Ok(None);
+    };
+    let (labels, format) = if let Expr::Lit(lit) = text
+        && let Lit::Str(s) = &lit.lit
+    {
+        let labels = bindings::captures(s)?;
+        let format = quote!(#s, #(#labels = #labels),*);
+        (labels, format)
+    } else {
+        (fields(c, text), quote!("{}", #text))
+    };
+    if labels.is_empty() {
+        return Ok(None);
+    }
+    let core = &c.page.core;
+    let bound = n
+        .props
+        .get("value")
+        .map(|(_, value)| value)
+        .filter(|value| !fields(c, value).is_empty());
+    let reads = bound.map(|value| fields(c, value)).unwrap_or_default();
+    let mut sources = bindings::sources(c.page, &reads)?;
+    for label in labels.iter().filter(|label| !reads.contains(label)) {
+        let field = bindings::field(c.page, label)?;
+        sources.push(quote!(ref #label = #field));
+    }
+    let update = bound.map(|v| quote!(.value(#v)));
+    Ok(Some(
+        quote!(&const { #core::output!(widget(#core::view::NodeKind::Slider),
+        [#(#sources),*], #core::output::LeafUpdate::new()#update.text(format_args!(#format))) }),
+    ))
+}
+
 pub fn finish(c: &Compiler<'_>, n: &Node, node: Tokens, typed: bool) -> Result<Tokens> {
     let core = &c.page.core;
     let name = &n.kind;
@@ -120,6 +167,13 @@ pub fn finish(c: &Compiler<'_>, n: &Node, node: Tokens, typed: bool) -> Result<T
     let mut flags = Vec::new();
     let mut literals = Tokens::new();
     let mut outputs = Tokens::new();
+    if let Some((prop, track)) = n.props.get("track") {
+        if name != "Slider" {
+            return Err(Error::new_spanned(prop, "track is a Slider property"));
+        }
+        flags.push(format_ident!("GEOMETRY"));
+        literals.extend(quote!(*p = (#track).apply(*p);));
+    }
     let attach = |p: Tokens| {
         if c.runtime {
             quote!(.try_output(#p)?)
@@ -127,15 +181,26 @@ pub fn finish(c: &Compiler<'_>, n: &Node, node: Tokens, typed: bool) -> Result<T
             quote!(.with_output(#p))
         }
     };
+    let reading = if name == "Slider" {
+        slider_reading(c, n)?
+    } else {
+        None
+    };
+    if let Some(program) = &reading {
+        outputs.extend(attach(quote!(#program)));
+    }
     if !typed && let Some((_, input)) = n.props.get("input") {
         literals.extend(quote!(*p = p.input(#input);));
     }
     for (prop, value) in n.props.values() {
-        if typed && !extension(c, prop, value) {
+        if typed && !extension(c, n, prop, value) {
             continue;
         }
         let key = prop.to_string();
-        if key == "props" || name == "Native" && key == "kind" {
+        if reading.is_some() && (key == "text" || key == "value" && !fields(c, value).is_empty()) {
+            continue;
+        }
+        if key == "props" || key == "track" || name == "Native" && key == "kind" {
             continue;
         }
         let names = fields(c, value);
@@ -158,7 +223,9 @@ pub fn finish(c: &Compiler<'_>, n: &Node, node: Tokens, typed: bool) -> Result<T
             "samples" => {
                 Some(quote!(&const { #core::output!(samples(#kind), [#(#sources),*], #value) }))
             }
-            "value" if name == "Slider" && !names.is_empty() => Some(c.binding(name, prop, value)?),
+            "value" if name == "Slider" && !n.props.contains_key("track") && !names.is_empty() => {
+                Some(c.binding(name, prop, value)?)
+            }
             "widget" => {
                 Some(quote!(&const { #core::output!(widget(#kind), [#(#sources),*], #value) }))
             }

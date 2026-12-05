@@ -62,7 +62,8 @@ pub(super) fn row_props(t: Theme) -> NodeProps {
         ..NodeProps::new()
     }
 }
-pub(super) fn link(
+#[liuli::page_widget(::liuli_widgets::ThemedUi, name = Link)]
+pub(super) fn page_link(
     ui: &mut ThemedUi<'_, '_, '_>,
     page: Page,
     label: &'static str,
@@ -125,6 +126,7 @@ fn artwork(
     )?;
     ui.raw().bind_output(Key(450), values, &ARTWORK)
 }
+#[liuli::page_widget(::liuli_widgets::ThemedUi, name = Loaded)]
 pub(super) fn loaded(
     ui: &mut ThemedUi<'_, '_, '_>,
     m: &Model,
@@ -158,6 +160,7 @@ pub(super) fn loaded(
     ui.raw()
         .output(Key(453), t.progress_bar(0), values, &PROGRESS)
 }
+#[liuli::page_widget(::liuli_widgets::ThemedUi, name = Transport)]
 fn transport(ui: &mut ThemedUi<'_, '_, '_>, values: OutputValues<'_>) -> Result<(), BuildError> {
     let t = ui.theme();
     const PLAY: Output = output!(
@@ -173,10 +176,11 @@ fn transport(ui: &mut ThemedUi<'_, '_, '_>, values: OutputValues<'_>) -> Result<
         Row(Key(454)) {
             props: row_props(t); monochrome: t.is_monochrome();
             Button(Key(90)) { props: t.button(V::Primary).into(); output: &PLAY; }
-            mount |ui| link(&mut ThemedUi::new(ui, t), Page::Feedback, "New take", V::Secondary);
+            Link { page: Page::Feedback; label: "New take"; v: V::Secondary; theme: t; }
         }
     }}
 }
+#[liuli::page_widget(::liuli_widgets::ThemedUi, name = DeckTools)]
 fn deck_tools(
     ui: &mut ThemedUi<'_, '_, '_>,
     m: &Model,
@@ -220,8 +224,8 @@ fn deck_tools(
     page! { children(ui.raw()) {
         Row(Key(457)) {
             props: row_props(t); monochrome: t.is_monochrome();
-            mount |ui| link(&mut ThemedUi::new(ui, t), Page::Depth, "Sleeve", V::Surface);
-            mount |ui| link(&mut ThemedUi::new(ui, t), Page::Motion, "Fade", V::Surface);
+            Link { page: Page::Depth; label: "Sleeve"; v: V::Surface; theme: t; }
+            Link { page: Page::Motion; label: "Fade"; v: V::Surface; theme: t; }
         }
     }}
 }
@@ -279,7 +283,7 @@ pub(super) fn deck(
                         ..group()
                     };
                     monochrome: t.is_monochrome();
-                    mount |ui| loaded(&mut ThemedUi::new(ui, t), m, values);
+                    Loaded { m: m; values: values; theme: t; }
                 }
                 Column(Key(462)) {
                     props: NodeProps {
@@ -289,8 +293,8 @@ pub(super) fn deck(
                     };
                     monochrome: t.is_monochrome();
                     Label(Key(463)) { props: t.title(); text: TextRef::Static("Transport"); }
-                    mount |ui| transport(&mut ThemedUi::new(ui, t), values);
-                    mount |ui| deck_tools(&mut ThemedUi::new(ui, t), m, values);
+                    Transport { values: values; theme: t; }
+                    DeckTools { m: m; values: values; theme: t; }
                 }
             }
         }}?;
@@ -302,14 +306,13 @@ pub(super) fn deck(
                 props: row_props(t); monochrome: t.is_monochrome();
                 let caption = t.caption();
                 Label(Key(464)) { props: caption; output: &LAST_CUE; }
-                mount |ui| ThemedUi::new(ui, t).button_props(
-                    Key(30),
-                    t
+                Button(Key(30)) {
+                    props: t
                         .button_state(V::Outline, m.enabled)
                         .width(Length::Px(140))
-                        .text(TextRef::Static("Drop cue"))
-                        .icon(pages::ICONS[m.icon].0),
-                );
+                        .icon(pages::ICONS[m.icon].0).into(); text: "Drop cue";
+                    apply: t.apply_button_hover();
+                }
             }
         }}
     } else {
@@ -393,11 +396,11 @@ pub(super) fn mixer(
         page! { children(ui.raw()) {
             Row(Key(467)) {
                 props: row_props(t); monochrome: t.is_monochrome();
-                mount |ui| link(&mut ThemedUi::new(ui, t), Page::Choices, "Routing", V::Surface);
-                mount |ui| link(&mut ThemedUi::new(ui, t), Page::Data, "Line check", V::Surface);
+                Link { page: Page::Choices; label: "Routing"; v: V::Surface; theme: t; }
+                Link { page: Page::Data; label: "Line check"; v: V::Surface; theme: t; }
             }
         }}?;
-        link(ui, Page::Image, "Deck artwork", V::Outline)
+        page_link(ui, Page::Image, "Deck artwork", V::Outline)
     };
     if m.landscape {
         ui.row(Key(460), group(), |row| {

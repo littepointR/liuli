@@ -525,11 +525,47 @@ pub enum HitArea {
     Bounds,
     Outline,
 }
+/// Angular travel in screen coordinates, clockwise from the positive x-axis.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DialAngles {
+    start_deg: i16,
+    sweep_deg: i16,
+}
+
+impl DialAngles {
+    pub const DEFAULT: Self = Self::new(135, 270);
+
+    pub const fn new(start_deg: i16, sweep_deg: i16) -> Self {
+        assert!(sweep_deg != 0 && sweep_deg >= -360 && sweep_deg <= 360);
+        Self {
+            start_deg: start_deg.rem_euclid(360),
+            sweep_deg,
+        }
+    }
+
+    pub const fn start_deg(self) -> i16 {
+        self.start_deg
+    }
+    pub const fn sweep_deg(self) -> i16 {
+        self.sweep_deg
+    }
+
+    /// Signed travel for a fraction of the scale, rounded to the nearest degree.
+    pub fn travel(self, offset: u16, span: u16) -> i16 {
+        let span = u32::from(span.max(1));
+        let magnitude = (u32::from(self.sweep_deg.unsigned_abs()) * u32::from(offset).min(span)
+            + span / 2)
+            / span;
+        magnitude as i16 * self.sweep_deg.signum()
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WidgetGeometry {
     pub outline: Outline,
     pub focus: FocusTarget,
     pub hit: HitArea,
+    pub dial: DialAngles,
     pub behavior: Option<&'static crate::part_style::WidgetBehavior>,
 }
 impl WidgetGeometry {
@@ -538,6 +574,7 @@ impl WidgetGeometry {
             outline,
             focus: FocusTarget::Main,
             hit: HitArea::Inherit,
+            dial: DialAngles::DEFAULT,
             behavior: None,
         }
     }

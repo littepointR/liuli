@@ -2,8 +2,8 @@ use super::{DemoTheme, ShowcaseModel, i18n, sections};
 use liuli::prelude::*;
 use liuli_widgets::{
     ButtonVariant, ChartAxisSpec, ChartCursor, ChartSeries, DonutSlice, GaugeSpec, RichTextOptions,
-    TextSpan, Theme, ThresholdBand, format_fixed_decimal, gauge, paint_bar_chart,
-    paint_donut_chart, paint_status_grid, paint_waveform, rgb8, rich_text_with_input, spinner,
+    TextSpan, Theme, ThresholdBand, format_fixed_decimal, paint_bar_chart, paint_donut_chart,
+    paint_status_grid, paint_waveform, rgb8, rich_text_with_input, spinner,
 };
 
 fn build_overview_spans<'a>(
@@ -197,14 +197,18 @@ pub fn build(
             page! { children(row) {
                 Column(Key(109)) {
                     props: Into::<NodeProps>::into(card_props(4)); align_cross: Align::Center;
-                    mount gauge(Key(110), GaugeSpec {
+                    liuli_widgets::dsl::Gauge(Key(110)) {
+                        spec: GaugeSpec {
+                        dial: &const { liuli_widgets::GaugeDial::new(-90, 360) },
                         min: 0,
                         max: 100,
                         value: model.load,
                         ticks: 6,
                         diameter: gauge_d,
                         label: TextRef::Static(c.load_title),
-                    }, theme);
+                    };
+                        theme: theme;
+                    }
                     Row(Key(113)) {
                         width: Fill; height: Content; gap: 8; justify: Justify::Center;
                         Button(Key(111)) {
@@ -223,14 +227,18 @@ pub fn build(
             page! { children(row) {
                 Column(Key(114)) {
                     props: Into::<NodeProps>::into(card_props(4)); align_cross: Align::Center;
-                    mount gauge(Key(115), GaugeSpec {
+                    liuli_widgets::dsl::Gauge(Key(115)) {
+                        spec: GaugeSpec {
+                        dial: &liuli_widgets::GaugeDial::DEFAULT,
                         min: 20,
                         max: 90,
                         value: model.temp,
                         ticks: 6,
                         diameter: gauge_d,
                         label: TextRef::Static(c.temp_title),
-                    }, theme);
+                    };
+                        theme: theme;
+                    }
                     ProgressBar(Key(117)) {
                         props: NodeProps {
                             width: Length::Fill(1),

@@ -2,8 +2,8 @@ use liuli::prelude::*;
 use liuli_sim::{preview::PreviewServer, session::AppSession};
 use liuli_widgets::{
     DEFAULT_PINYIN_DICT, FixedTextEditor, ImeEvent, ImeState, InputMode, Theme,
-    ime::text_box_props, paint_soft_keyboard, paint_text_box, soft_keyboard,
-    soft_keyboard_on_pointer, text_box_on_pointer,
+    ime::text_box_props, paint_soft_keyboard, paint_text_box, soft_keyboard_on_pointer,
+    text_box_on_pointer,
 };
 use std::path::{Path, PathBuf};
 
@@ -56,8 +56,7 @@ page! { page IME(Key(1)) {
         Label(Key(3)) { fg: model.theme.text_muted; font: FontId::Small12; width: Fill; height: Px(16); output: &STATUS; }
         Custom(KEY_INPUT) { props: text_box_props(&model.theme); output: &EDITOR; }
         Label(Key(4)) { width: Fill; height: Fill; }
-        mount soft_keyboard(KEY_KEYBOARD, &model.ime, 146, model.theme);
-        bind KEY_KEYBOARD => &KEYBOARD;
+        liuli_widgets::dsl::SoftKeyboard(KEY_KEYBOARD) { state: &model.ime; height: 146; theme: model.theme; output: &KEYBOARD; }
     }
 }}
 

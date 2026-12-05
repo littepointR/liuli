@@ -1,9 +1,10 @@
+use crate::settings_helpers::AddRowLabel;
+use crate::settings_helpers::ResetModal;
 use liuli::prelude::*;
 
 use crate::model::{SettingsModel, SettingsMsg};
 use crate::settings_helpers::{
-    RowDensity, add_row_label, build_reset_modal, reset_dialog_keys, resolve_reset_modal,
-    setting_row_props, toggle_props,
+    RowDensity, reset_dialog_keys, resolve_reset_modal, setting_row_props, toggle_props,
 };
 use crate::theme::{DARK_THEME, LIGHT_THEME, Theme};
 
@@ -98,6 +99,7 @@ pub const PERCENT: Output =
     text_output!([value = SettingsInput::Brightness.source()], "{value:>3}%");
 pub const SLIDER: Output = Output::slider(SettingsInput::Brightness.source());
 
+#[liuli::page_widget(name = BrightnessSlider)]
 pub(crate) fn brightness_slider(
     ui: &mut Children<'_, '_>,
     key: Key,
@@ -267,36 +269,36 @@ fn settings_layout(
                     padding: EdgeInsets { top: 10, right: 8, bottom: 10, left: 6 };
                     Row(keys::ROW_BRIGHTNESS) {
                         props: setting_row_props(t, density, false);
-                        mount add_row_label(keys::LBL_BRIGHTNESS, "屏幕亮度", t);
+                        AddRowLabel(keys::LBL_BRIGHTNESS) { text: "屏幕亮度"; theme: t; }
                         Label(keys::VAL_BRIGHTNESS) { width: Px(48); height: Content; max_lines: 1; fg: t.text_muted; output: &PERCENT; }
-                        mount brightness_slider(keys::SLIDER_BRIGHTNESS, 96, t, values);
+                        BrightnessSlider(keys::SLIDER_BRIGHTNESS) { width: 96; theme: t; values: values; }
                     }
                     Row(keys::ROW_SOUND) {
                         props: setting_row_props(t, density, true);
-                        mount add_row_label(keys::LBL_SOUND, "提示音", t);
+                        AddRowLabel(keys::LBL_SOUND) { text: "提示音"; theme: t; }
                         Label(keys::STATE_SOUND) { width: Px(44); height: Content; max_lines: 1; fg: t.text_muted; output: &SOUND_TEXT; }
                         Toggle(keys::TOGGLE_SOUND) { props: toggle_props(t, density); output: &SOUND_SWITCH; }
                     }
                     Row(keys::ROW_THEME) {
                         props: setting_row_props(t, density, true);
-                        mount add_row_label(keys::LBL_THEME, "深色主题", t);
+                        AddRowLabel(keys::LBL_THEME) { text: "深色主题"; theme: t; }
                         Label(keys::STATE_THEME) { width: Px(44); height: Content; max_lines: 1; fg: t.text_muted; text: if model.dark_theme { "开启" } else { "关闭" }; }
                         Toggle(keys::TOGGLE_THEME) { props: toggle_props(t, density); checked: model.dark_theme; }
                     }
                     Row(keys::ROW_MONITOR) {
                         props: setting_row_props(t, density, true);
-                        mount add_row_label(keys::LBL_MONITOR, "实时监测", t);
+                        AddRowLabel(keys::LBL_MONITOR) { text: "实时监测"; theme: t; }
                         Label(keys::STATE_MONITOR) { width: Px(44); height: Content; max_lines: 1; fg: t.text_muted; output: &MONITOR_TEXT; }
                         Toggle(keys::TOGGLE_MONITOR) { props: toggle_props(t, density); output: &MONITOR_SWITCH; }
                     }
                     Row(keys::ROW_TEMP) {
                         props: setting_row_props(t, density, false);
-                        mount add_row_label(keys::LBL_TEMP, "设备温度", t);
+                        AddRowLabel(keys::LBL_TEMP) { text: "设备温度"; theme: t; }
                         Label(keys::VAL_TEMP) { width: Px(80); height: Content; max_lines: 1; fg: t.text_muted; output: &TEMPERATURE; }
                     }
                     Row(keys::ROW_RESET) {
                         props: setting_row_props(t, density, true);
-                        mount add_row_label(keys::LBL_RESET, "恢复默认", t);
+                        AddRowLabel(keys::LBL_RESET) { text: "恢复默认"; theme: t; }
                         Button(keys::BTN_RESET) {
                             props: t.button().into(); width: Px(76); height: Px(26); padding: EdgeInsets::symmetric(8, 3);
                             bg: t.surface_alt; radius: 6; fg: t.danger_text; accent: t.surface_alt; text: "重设";
@@ -310,7 +312,7 @@ fn settings_layout(
                     Label(keys::FOOTER_TEXT) { width: Fill; height: Content; fg: t.text_muted; text: "旋钮切换 · 确认编辑 · 返回"; max_lines: 1; }
                 }
             }
-            if model.reset_modal_open { mount build_reset_modal(MODAL_DIALOG_KEYS, t); }
+            if model.reset_modal_open { ResetModal { dialog_keys: MODAL_DIALOG_KEYS; theme: t; } }
         }
     }}.build(out)
 }

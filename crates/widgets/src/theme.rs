@@ -146,7 +146,7 @@ impl PageTheme for Theme {
     }
 }
 
-const SLIDER_GEOMETRY: WidgetGeometry = WidgetGeometry {
+pub(crate) const SLIDER_GEOMETRY: WidgetGeometry = WidgetGeometry {
     focus: FocusTarget::Part(&FocusPart {
         part: WidgetPart::Track,
         bounds: PartBounds::SliderTravel,
@@ -1126,6 +1126,21 @@ impl Theme {
             .variant(variant)
             .enabled(enabled)
             .with_theme(self)
+    }
+
+    /// Attach the theme's optional pointer proximity effect to a mounted button.
+    pub fn apply_button_hover(
+        &self,
+        ui: &mut Children<'_, '_>,
+        key: Key,
+    ) -> Result<(), BuildError> {
+        #[cfg(feature = "interactive-overlays")]
+        if self.interaction.proximity_radius > 0 {
+            ui.try_set_proximity_hover(key, self.interaction.proximity_radius);
+        }
+        #[cfg(not(feature = "interactive-overlays"))]
+        let _ = (ui, key);
+        Ok(())
     }
 
     #[track_caller]

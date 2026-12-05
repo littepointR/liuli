@@ -5,6 +5,24 @@ use liuli::{
 };
 
 pub const BRAND: Rgb565 = Rgb565::new(31, 0, 31);
+
+#[cfg(feature = "page-dsl")]
+#[liuli::page_widget]
+pub fn accessories(
+    ui: &mut Children<'_, '_>,
+    key: Key,
+    leading: impl FnOnce(&mut Children<'_, '_>) -> Result<(), BuildError>,
+    trailing: impl FnOnce(&mut Children<'_, '_>) -> Result<(), BuildError>,
+) -> Result<(), BuildError> {
+    ui.column(key, Props::new(), |col| {
+        leading(col)?;
+        trailing(col)
+    })
+}
+
+#[cfg(feature = "page-dsl")]
+pub use accessories as Accessories;
+
 static PAINTER: PartPainter = PartPainter(|part, _, canvas| {
     if part.role == WidgetPart::Icon {
         canvas.fill(part.bounds, BRAND)?;
@@ -13,6 +31,7 @@ static PAINTER: PartPainter = PartPainter(|part, _, canvas| {
     Ok(PaintOverride::Default)
 });
 
+#[cfg_attr(feature = "page-dsl", liuli::page_widget(component, name = Record))]
 pub fn record(id: u32) -> impl Component {
     let key = 100 + id * 3;
     container(

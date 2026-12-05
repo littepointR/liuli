@@ -68,6 +68,7 @@ const WIDE_LARGE_PRODUCT: GridBreakpoint = GridBreakpoint {
 };
 
 /// Insert keyed rows into the shop shelf. Each SKU can appear once, in any order.
+#[liuli::page_widget(::liuli_widgets::ThemedUi, name = ProductRows)]
 pub fn product_rows(
     ui: &mut ThemedUi<'_, '_, '_>,
     products: &[Product],

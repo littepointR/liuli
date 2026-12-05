@@ -242,14 +242,14 @@ fn rich_text_kinsoku_break_after_matches_crates_text() {
 }
 
 #[test]
-fn rich_text_zero_height_self_measures_across_fonts() {
+fn rich_text_respects_explicit_height_and_measures_content_with_widget_behaviors() {
     let small_bytes: &'static [u8] = Box::leak(build_lf4(10, 2, &[('S', 6)]).into_boxed_slice());
     let body_bytes: &'static [u8] = Box::leak(build_lf4(13, 3, &[('S', 8)]).into_boxed_slice());
     let display_bytes: &'static [u8] = Box::leak(build_lf4(22, 6, &[('S', 14)]).into_boxed_slice());
 
     const SPANS: &[TextSpan<'static>] = &[TextSpan::new("Sample")];
     let spans: &'static [TextSpan<'static>] = SPANS;
-    let measure_for_font = |font: FontId| -> (u32, u32) {
+    let measure_for_font = |font: FontId, height: u16| -> (u32, u32) {
         let fonts = FontSet::single(Lf4Font::from_bytes(body_bytes).unwrap())
             .with_slot(FontId::Small12, Lf4Font::from_bytes(small_bytes).unwrap())
             .with_slot(
@@ -262,7 +262,7 @@ fn rich_text_zero_height_self_measures_across_fonts() {
             &mut storage,
             RichPaintModel {
                 font,
-                height: 0,
+                height,
                 spans,
                 opts: RichTextOptions::DEFAULT,
             },
@@ -283,9 +283,13 @@ fn rich_text_zero_height_self_measures_across_fonts() {
         (h, expected_lh)
     };
 
-    let (h_small, lh_small) = measure_for_font(FontId::Small12);
-    let (h_display, lh_display) = measure_for_font(FontId::Display28);
-    assert_eq!(h_small, lh_small);
-    assert_eq!(h_display, lh_display);
-    assert!(h_display > h_small);
+    assert_eq!(measure_for_font(FontId::Small12, 36).0, 36);
+    #[cfg(feature = "widget-behaviors")]
+    {
+        let (h_small, lh_small) = measure_for_font(FontId::Small12, 0);
+        let (h_display, lh_display) = measure_for_font(FontId::Display28, 0);
+        assert_eq!(h_small, lh_small);
+        assert_eq!(h_display, lh_display);
+        assert!(h_display > h_small);
+    }
 }

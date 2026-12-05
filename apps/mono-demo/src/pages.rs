@@ -4,20 +4,21 @@ use crate::{
 };
 use liuli::prelude::*;
 use liuli_themes::mono;
+use liuli_widgets::dsl::{
+    AccordionHeader, Banner, Calendar, Checkbox, DatePicker, Dropdown, DurationPicker, EmptyState,
+    FormRow, Radio, Roller, SoftkeyBar, TimePicker, TreeRow, WeekdayRepeat, WizardSteps,
+};
 use liuli_widgets::{
     BannerKind, ChartAxisSpec, ChartCursor, ChartSeries, DonutSlice, FormRowSpec, GaugeSpec,
-    HBarItem, RichTextOptions, TableColumn, TextSpan, Theme, ThemedUi, ThresholdBand, TreeNodeSpec,
-    WidgetClass, accordion_header, arc_knob, badge_button, banner, calendar, checkbox,
-    color_temp_slider, date_picker, dropdown, duration_picker, empty_state, form_row, gauge,
-    hex_input, ipv4_input, multi_line_editor, paint_area_chart, paint_bar_chart, paint_calendar,
-    paint_date_picker, paint_donut_chart, paint_duration_picker, paint_hex_input,
-    paint_horizontal_bar_chart, paint_ipv4_input, paint_multi_line_chart, paint_multi_line_editor,
-    paint_pin_input, paint_qr_code, paint_range_slider, paint_rich_text_with, paint_roller,
-    paint_segmented_arc_gauge, paint_soft_keyboard, paint_spin_box, paint_stacked_bar_chart,
-    paint_status_grid, paint_telemetry_chart, paint_text_box, paint_time_picker, paint_vu_meter,
-    paint_waveform, paint_weekday_repeat, pin_input, qr_code, radio, range_slider, rich_text,
-    roller, soft_keyboard, softkey_bar, spin_box, spinner, tabs::tab_strip, ticked_slider,
-    time_picker, tree_row, weekday_repeat, wizard_steps,
+    HBarItem, RichTextOptions, TableColumn, TextSpan, Theme, ThresholdBand, TreeNodeSpec,
+    WidgetClass, badge_button, color_temp_slider, gauge, hex_input, ipv4_input, multi_line_editor,
+    paint_area_chart, paint_bar_chart, paint_calendar, paint_date_picker, paint_donut_chart,
+    paint_duration_picker, paint_hex_input, paint_horizontal_bar_chart, paint_ipv4_input,
+    paint_multi_line_chart, paint_multi_line_editor, paint_pin_input, paint_qr_code,
+    paint_range_slider, paint_rich_text_with, paint_roller, paint_segmented_arc_gauge,
+    paint_soft_keyboard, paint_spin_box, paint_stacked_bar_chart, paint_status_grid,
+    paint_telemetry_chart, paint_text_box, paint_time_picker, paint_vu_meter, paint_waveform,
+    paint_weekday_repeat, pin_input, range_slider, rich_text, soft_keyboard, spin_box, spinner,
 };
 
 use crate::{
@@ -173,7 +174,7 @@ const TICKED: Output = output!(
     n
 );
 const KNOB: Output = output!(
-    value(NodeKind::Custom),
+    value(NodeKind::Slider),
     [n = ControlInputs::Knob.source()],
     n
 );
@@ -256,6 +257,7 @@ pub fn drawer_items() -> &'static [(Key, TextRef, IconKind)] {
     ]
 }
 
+#[liuli::page_widget(name = CompactButton)]
 fn compact_btn(
     ui: &mut Children<'_, '_>,
     key: Key,
@@ -291,19 +293,24 @@ pub fn build_view(
             padding: EdgeInsets::symmetric(body_pad, 0);
             gap: gap;
             align_cross: Align::Stretch;
-            mount tab_strip(KEY_TAB_BAR, TABS, m.page.tab_key(), liuli_widgets::TabLayout::Scroll, t);
+            liuli_widgets::dsl::TabStrip(KEY_TAB_BAR) {
+                items: TABS;
+                selected: m.page.tab_key();
+                layout: liuli_widgets::TabLayout::Scroll;
+                theme: t;
+            }
             Stack(KEY_PAGE_BODY) {
                 width: Fill; height: Fill;
                 align_cross: Align::Stretch;
                 offset: (m.page_slide.offset_px, 0);
                 match m.page {
-                    MonoPage::Ctl => { mount build_ctl(m, t, values); }
-                    MonoPage::Sel => { mount build_sel(m, t, values); }
-                    MonoPage::Num => { mount build_num(m, t, values); }
-                    MonoPage::Clk => { mount build_clk(m, t, values); }
-                    MonoPage::Txt => { mount build_txt(m, t, values); }
-                    MonoPage::Vis => { mount build_vis(m, t, values); }
-                    MonoPage::Nav => { mount build_nav(m, t, values); }
+                    MonoPage::Ctl => { ControlsPage { m: m; theme: t; values: values; } }
+                    MonoPage::Sel => { SelectionPage { m: m; theme: t; values: values; } }
+                    MonoPage::Num => { NumericPage { m: m; theme: t; values: values; } }
+                    MonoPage::Clk => { ClockPage { m: m; theme: t; values: values; } }
+                    MonoPage::Txt => { TextPage { m: m; theme: t; values: values; } }
+                    MonoPage::Vis => { VisualPage { m: m; theme: t; values: values; } }
+                    MonoPage::Nav => { NavigationPage { m: m; theme: t; values: values; } }
                 }
             }
         }
@@ -311,23 +318,36 @@ pub fn build_view(
     .build(out)
 }
 
+#[liuli::page_widget(name = PageScroll)]
 fn page_scroll(
     ui: &mut Children<'_, '_>,
     t: &Theme,
     f: impl FnOnce(&mut Children<'_, '_>) -> Result<(), BuildError>,
 ) -> Result<(), BuildError> {
-    page! { children(ui) {
-        ScrollY(KEY_PAGE_SCROLL) {
-            width: Fill; height: Fill; accent: t.accent; scroll_policy: t.scroll_policy(ScrollPolicy::FREE);
-            parts: t.parts.resolve(WidgetClass::SCROLLBAR);
-            Column(KEY_PAGE_COL) {
-                width: Fill; height: Content; padding: EdgeInsets::symmetric(1, 1); gap: 2; align_cross: Align::Stretch;
-                mount |ui| f(ui);
-            }
-        }
-    }}
+    ui.scroll_y(
+        KEY_PAGE_SCROLL,
+        NodeProps::new()
+            .width(Length::Fill(1))
+            .height(Length::Fill(1))
+            .accent(t.accent)
+            .scroll_policy(t.scroll_policy(ScrollPolicy::FREE))
+            .with_parts(t.parts.resolve(WidgetClass::SCROLLBAR)),
+        |scroll| {
+            scroll.column(
+                KEY_PAGE_COL,
+                Props::new()
+                    .width(Length::Fill(1))
+                    .height(Length::Content)
+                    .padding(EdgeInsets::symmetric(1, 1))
+                    .gap(2)
+                    .align_cross(Align::Stretch),
+                f,
+            )
+        },
+    )
 }
 
+#[liuli::page_widget(name = ControlsPage)]
 fn build_ctl(
     ui: &mut Children<'_, '_>,
     m: &MonoDemoModel,
@@ -345,9 +365,21 @@ fn build_ctl(
             values: values;
             Row(KEY_CTL_ROW1) {
                 props: row_props;
-                mount compact_btn(KEY_CTL_PRI, "Pri", liuli_widgets::ButtonVariant::Primary, t);
-                mount compact_btn(KEY_CTL_OUT, "Out", liuli_widgets::ButtonVariant::Outline, t);
-                mount compact_btn(KEY_CTL_INV, if m.variant.is_dark() { "D/L" } else { "L/D" }, liuli_widgets::ButtonVariant::Ghost, t);
+                CompactButton(KEY_CTL_PRI) {
+                    label: "Pri";
+                    variant: liuli_widgets::ButtonVariant::Primary;
+                    theme: t;
+                }
+                CompactButton(KEY_CTL_OUT) {
+                    label: "Out";
+                    variant: liuli_widgets::ButtonVariant::Outline;
+                    theme: t;
+                }
+                CompactButton(KEY_CTL_INV) {
+                    label: if m.variant.is_dark() { "D/L" } else { "L/D" };
+                    variant: liuli_widgets::ButtonVariant::Ghost;
+                    theme: t;
+                }
             }
             Row(KEY_CTL_ROW2) {
                 props: row_props;
@@ -387,12 +419,27 @@ fn build_ctl(
         )?;
         col.bind_output(KEY_CTL_BADGE_LBL, values, &BADGE)?;
         page! { children(col) {
+            values: values;
             Row(KEY_CTL_ROW3) {
                 props: row_props;
-                mount ticked_slider(KEY_CTL_TICKED, 0..=100, 0, 10, 5, t);
-                mount |ui| ui.bind_output(KEY_CTL_TICKED, values, &TICKED);
-                mount arc_knob(KEY_CTL_KNOB, 28, 0..=100, 0, 5, TextRef::Static("K"), t);
-                mount |ui| ui.bind_output(KEY_CTL_KNOB, values, &KNOB);
+                liuli_widgets::dsl::TickedSlider(KEY_CTL_TICKED) {
+                    range: 0..=100;
+                    value: 0;
+                    step: 10;
+                    ticks: 5;
+                    theme: t;
+                    output: &TICKED;
+                }
+                Slider(KEY_CTL_KNOB) {
+                    props: t.slider(0);
+                    track: liuli_widgets::SliderTrack::ARC;
+                    size: (Px(28), Px(28));
+                    range: 0..=100;
+                    value: 0;
+                    step: 5;
+                    text: "K"; fg: t.text; font: t.font();
+                    output: &KNOB;
+                }
             }
         }}?;
         col.row(KEY_CTL_ROW4, row_props, |r| {
@@ -404,6 +451,7 @@ fn build_ctl(
                 r,
                 KEY_CTL_GAUGE,
                 GaugeSpec {
+                    dial: &liuli_widgets::GaugeDial::DEFAULT,
                     min: 0,
                     max: 100,
                     value: 0,
@@ -419,6 +467,7 @@ fn build_ctl(
     })
 }
 
+#[liuli::page_widget(name = SelectionPage)]
 fn build_sel(
     ui: &mut Children<'_, '_>,
     m: &MonoDemoModel,
@@ -427,6 +476,7 @@ fn build_sel(
 ) -> Result<(), BuildError> {
     let hdr_s = ui.text_fmt(format_args!("Pulls:{}", m.refreshes))?;
     page! { children(ui) {
+        values: values;
         Stack(KEY_SEL_STACK) {
             width: Fill; height: Fill; align_cross: Align::Stretch;
             ScrollY(KEY_SEL_SCROLL) {
@@ -441,66 +491,50 @@ fn build_sel(
                 Column(KEY_SEL_COL) {
                     width: Fill; height: Content; padding: EdgeInsets::symmetric(1, 1); gap: 2;
                     align_cross: Align::Stretch;
-                    mount |ui| m.pull.indicator_view(ui, KEY_SEL_PULL, KEY_SEL_PULL_LBL, TextRef::Static("Pull"), TextRef::Static("Sync"), t);
-                    mount |ui| m.header.view(
-                        ui,
-                        KEY_SEL_COLLAPSE,
-                        NodeProps::new()
+                    liuli_widgets::dsl::RefreshIndicator(KEY_SEL_PULL) { controller: &m.pull; label_key: KEY_SEL_PULL_LBL; idle_text: TextRef::Static("Pull"); refreshing_text: TextRef::Static("Sync"); theme: t; }
+                    liuli_widgets::dsl::CollapsingHeader(KEY_SEL_COLLAPSE) { controller: &m.header; props: NodeProps::new()
                             .width(Length::Fill(1))
                             .bg(t.surface)
                             .border(t.border, 1)
-                            .padding(EdgeInsets::symmetric(4, 1)),
-                        |hcol, _p| {
-                            ThemedUi::new(hcol, t).caption(KEY_SEL_COLLAPSE_LBL, hdr_s)
-                        },
-                    );
-                    mount checkbox(KEY_SEL_CHECK, TextRef::Static("1-bit Mode"), false, t);
-                    mount |ui| ui.bind_output(KEY_SEL_CHECK, values, &CHECKED);
+                            .padding(EdgeInsets::symmetric(4, 1)); content: slot! { |_, _progress| Label(KEY_SEL_COLLAPSE_LBL) { props: t.caption(); text: hdr_s; } }; }
+                    Checkbox(KEY_SEL_CHECK) { label: TextRef::Static("1-bit Mode"); checked: false; theme: t; output: &CHECKED; }
                     Row(KEY_SEL_RADIO_ROW) {
                         width: Fill; height: Content; gap: 2;
                         Column(Key(219)) {
                             width: Fill; height: Content;
-                            mount radio(KEY_SEL_RADIO_A, TextRef::Static("R1"), false, t);
-                            mount |ui| ui.bind_output(KEY_SEL_RADIO_A, values, &RADIO_A);
+                            Radio(KEY_SEL_RADIO_A) { label: TextRef::Static("R1"); selected: false; theme: t; output: &RADIO_A; }
                         }
                         Column(Key(218)) {
                             width: Fill; height: Content;
-                            mount radio(KEY_SEL_RADIO_B, TextRef::Static("R2"), false, t);
-                            mount |ui| ui.bind_output(KEY_SEL_RADIO_B, values, &RADIO_B);
+                            Radio(KEY_SEL_RADIO_B) { label: TextRef::Static("R2"); selected: false; theme: t; output: &RADIO_B; }
                         }
                     }
-                    mount dropdown([
-                        KEY_SEL_DROPDOWN_TRIG,
-                        KEY_SEL_DROPDOWN_WRAP,
-                        KEY_SEL_DROPDOWN_LIST,
-                    ], SEL_DROPDOWN_ITEM_BASE, DROPDOWN_OPTS, m.dropdown, t);
-                    mount roller(KEY_SEL_ROLLER, Length::Fill(1), 36, m.roller, t);
-                    mount |ui| m.swipe.view(
-                        ui,
-                        KEY_SEL_SWIPE,
-                        NodeProps::new()
+                    Dropdown {
+                        keys: [KEY_SEL_DROPDOWN_TRIG, KEY_SEL_DROPDOWN_WRAP, KEY_SEL_DROPDOWN_LIST];
+                        item_base_key: SEL_DROPDOWN_ITEM_BASE; options: DROPDOWN_OPTS; state: m.dropdown; theme: t;
+                    }
+                    Roller(KEY_SEL_ROLLER) { width: Fill; height: 36; state: m.roller; theme: t; }
+                    liuli_widgets::dsl::SwipeDismiss(KEY_SEL_SWIPE) { controller: &m.swipe; props: NodeProps::new()
                             .width(Length::Fill(1))
                             .height(Length::Content)
                             .bg(t.surface)
                             .border(t.border, 1)
-                            .padding(EdgeInsets::symmetric(4, 2)),
-                        |card| {
-                            card.button(
-                                KEY_SEL_SWIPE_BTN,
-                                t.ghost_button().text(TextRef::Static("Swipe Card ->")),
-                            )
-                        },
-                    );
+                            .padding(EdgeInsets::symmetric(4, 2)); content: slot! { Button(KEY_SEL_SWIPE_BTN) { props: t.ghost_button().into(); text: "Swipe Card ->"; } }; }
                     if m.swipe.is_fully_dismissed() {
-                        mount compact_btn(KEY_SEL_SWIPE_RESET, "Restore Card", liuli_widgets::ButtonVariant::Outline, t);
+                        CompactButton(KEY_SEL_SWIPE_RESET) {
+                            label: "Restore Card";
+                            variant: liuli_widgets::ButtonVariant::Outline;
+                            theme: t;
+                        }
                     }
                 }
             }
-            mount |ui| m.glow.view(ui, KEY_SEL_GLOW, Length::Fill(1), Length::Fill(1), t);
+            liuli_widgets::dsl::OverscrollGlow(KEY_SEL_GLOW) { controller: &m.glow; width: Fill; height: Fill; theme: t; }
         }
     }}
 }
 
+#[liuli::page_widget(name = NumericPage)]
 fn build_num(
     ui: &mut Children<'_, '_>,
     m: &MonoDemoModel,
@@ -511,8 +545,16 @@ fn build_num(
         page! { children(col) {
             Row(KEY_NUM_HDR) {
                 width: Fill; height: Content; gap: 2;
-                mount compact_btn(KEY_NUM_MODE, if m.num_sub == 0 { "Grp:Val" } else { "Grp:Net" }, liuli_widgets::ButtonVariant::Outline, t);
-                mount compact_btn(KEY_NUM_SEG, "Seg>", liuli_widgets::ButtonVariant::Ghost, t);
+                CompactButton(KEY_NUM_MODE) {
+                    label: if m.num_sub == 0 { "Grp:Val" } else { "Grp:Net" };
+                    variant: liuli_widgets::ButtonVariant::Outline;
+                    theme: t;
+                }
+                CompactButton(KEY_NUM_SEG) {
+                    label: "Seg>";
+                    variant: liuli_widgets::ButtonVariant::Ghost;
+                    theme: t;
+                }
             }
         }}?;
         if col.variant(m.num_sub == 0, &[true, false]) {
@@ -533,6 +575,7 @@ fn build_num(
     })
 }
 
+#[liuli::page_widget(name = ClockPage)]
 fn build_clk(
     ui: &mut Children<'_, '_>,
     m: &MonoDemoModel,
@@ -544,28 +587,33 @@ fn build_clk(
     let cal_h = if is_micro { 56 } else { 130 };
     page_scroll(ui, t, |col| {
         page! { children(col) {
+            values: values;
             Row(KEY_CLK_HDR) {
                 width: Fill; height: Content; gap: 2;
-                mount compact_btn(KEY_CLK_MODE, if m.clk_sub == 0 { "Pickers" } else { "Month" }, liuli_widgets::ButtonVariant::Outline, t);
-                mount compact_btn(KEY_CLK_SEG, "Field>", liuli_widgets::ButtonVariant::Ghost, t);
+                CompactButton(KEY_CLK_MODE) {
+                    label: if m.clk_sub == 0 { "Pickers" } else { "Month" };
+                    variant: liuli_widgets::ButtonVariant::Outline;
+                    theme: t;
+                }
+                CompactButton(KEY_CLK_SEG) {
+                    label: "Field>";
+                    variant: liuli_widgets::ButtonVariant::Ghost;
+                    theme: t;
+                }
             }
-        }}?;
-        if col.variant(m.clk_sub == 0, &[true, false]) {
-            date_picker(col, KEY_CLK_DATE, m.date, Length::Fill(1), picker_h, t)?;
-            col.bind_output(KEY_CLK_DATE, values, &DATE)?;
-            time_picker(col, KEY_CLK_TIME, m.time, Length::Fill(1), picker_h, t)?;
-            col.bind_output(KEY_CLK_TIME, values, &TIME)?;
-            duration_picker(col, KEY_CLK_DUR, m.dur, Length::Fill(1), t)?;
-            col.bind_output(KEY_CLK_DUR, values, &DURATION)?;
-            weekday_repeat(col, KEY_CLK_REPEAT, m.repeat, Length::Fill(1), t)?;
-            col.bind_output(KEY_CLK_REPEAT, values, &REPEAT)
-        } else {
-            calendar(col, KEY_CLK_CAL, m.cal, Length::Fill(1), cal_h, t)?;
-            col.bind_output(KEY_CLK_CAL, values, &CALENDAR)
-        }
+            if m.clk_sub == 0 {
+                DatePicker(KEY_CLK_DATE) { state: m.date; width: Fill; height: picker_h; theme: t; output: &DATE; }
+                TimePicker(KEY_CLK_TIME) { state: m.time; width: Fill; height: picker_h; theme: t; output: &TIME; }
+                DurationPicker(KEY_CLK_DUR) { state: m.dur; width: Fill; theme: t; output: &DURATION; }
+                WeekdayRepeat(KEY_CLK_REPEAT) { state: m.repeat; width: Fill; theme: t; output: &REPEAT; }
+            } else {
+                Calendar(KEY_CLK_CAL) { state: m.cal; width: Fill; height: cal_h; theme: t; output: &CALENDAR; }
+            }
+        }}
     })
 }
 
+#[liuli::page_widget(name = TextPage)]
 fn build_txt(
     ui: &mut Children<'_, '_>,
     m: &MonoDemoModel,
@@ -581,9 +629,8 @@ fn build_txt(
                     width: Fill; height: Content;
                     Custom(KEY_TXT_BOX) {
                         props: liuli_widgets::ime::text_box_props(t).checked(m.kbd_open);
-                        output: &TEXTBOX;
+                        output: &TEXTBOX; part_overlay: mono::input_parts();
                     }
-                    mount |ui| ui.style_parts(KEY_TXT_BOX, mono::input_parts());
                 }
                 Button(KEY_TXT_KBD_BTN) {
                     props: t.outline_button().into(); width: Px(34);
@@ -607,6 +654,7 @@ fn build_txt(
     })
 }
 
+#[liuli::page_widget(name = VisualPage)]
 fn build_vis(
     ui: &mut Children<'_, '_>,
     m: &MonoDemoModel,
@@ -626,8 +674,16 @@ fn build_vis(
         page! { children(col) {
             Row(KEY_VIS_HDR) {
                 width: Fill; height: Content; gap: 2;
-                mount compact_btn(KEY_VIS_MODE, mode_lbl, liuli_widgets::ButtonVariant::Outline, t);
-                mount compact_btn(KEY_VIS_PULSE, "Sample+", liuli_widgets::ButtonVariant::Ghost, t);
+                CompactButton(KEY_VIS_MODE) {
+                    label: mode_lbl;
+                    variant: liuli_widgets::ButtonVariant::Outline;
+                    theme: t;
+                }
+                CompactButton(KEY_VIS_PULSE) {
+                    label: "Sample+";
+                    variant: liuli_widgets::ButtonVariant::Ghost;
+                    theme: t;
+                }
             }
         }}?;
         match col.variant_with(usize::from(m.vis_mode), 6, |i| i) {
@@ -779,7 +835,7 @@ fn build_vis(
             _ => page! { children(col) {
                 Row(Key(642)) {
                     width: Fill; height: Content; gap: 4; align_cross: Align::Center;
-                    mount qr_code(KEY_VIS_QR, &crate::U545_QR, 44, t);
+                    liuli_widgets::dsl::QrCode(KEY_VIS_QR) { qr: &crate::U545_QR; side_px: 44; theme: t; }
                     Label(KEY_VIS_QR_LBL) {
                         props: NodeProps {
                             width: Length::Fill(1),
@@ -794,6 +850,18 @@ fn build_vis(
     })
 }
 
+#[liuli::page_widget(name = NavigationMenu)]
+fn navigation_menu(
+    ui: &mut Children<'_, '_>,
+    model: &MonoDemoModel,
+    theme: &Theme,
+) -> Result<(), BuildError> {
+    crate::with_nav_menu(model.progress_val, model.variant, |menu| {
+        ui.show(model.menu.view(menu, theme))
+    })
+}
+
+#[liuli::page_widget(name = NavigationPage)]
 fn build_nav(
     ui: &mut Children<'_, '_>,
     m: &MonoDemoModel,
@@ -802,47 +870,76 @@ fn build_nav(
 ) -> Result<(), BuildError> {
     page! { children(ui) {
         values: values;
-        widget m.drawer.view(
-            [KEY_NAV_DRAWER_WRAP, KEY_NAV_DRAWER_OV, KEY_NAV_DRAWER_PANEL, KEY_NAV_DRAWER_BODY],
-            drawer_items(), 0, t, slot! {
+        liuli_widgets::dsl::NavigationDrawer {
+            controller: &m.drawer; keys: [KEY_NAV_DRAWER_WRAP, KEY_NAV_DRAWER_OV, KEY_NAV_DRAWER_PANEL, KEY_NAV_DRAWER_BODY]; items: drawer_items(); viewport_width: 0; theme: t;
+            content: slot! {
                 Row(KEY_NAV_HDR) {
                     width: Fill; height: Content; gap: 2;
-                    mount compact_btn(KEY_NAV_MODE, if m.nav_sub == 0 { "Vw:Menu" } else { "Vw:HMI" }, liuli_widgets::ButtonVariant::Outline, t);
-                    mount compact_btn(KEY_NAV_OPEN_SHEET, "Sht", liuli_widgets::ButtonVariant::Ghost, t);
-                    if !m.drawer.is_wide(m.viewport.width as u16) {
-                        mount compact_btn(KEY_NAV_OPEN_DRAWER, "Drw", liuli_widgets::ButtonVariant::Ghost, t);
+                    CompactButton(KEY_NAV_MODE) {
+                        label: if m.nav_sub == 0 { "Vw:Menu" } else { "Vw:HMI" };
+                        variant: liuli_widgets::ButtonVariant::Outline;
+                        theme: t;
                     }
-                    mount compact_btn(KEY_NAV_OPEN_TOAST, "Tst", liuli_widgets::ButtonVariant::Ghost, t);
+                    CompactButton(KEY_NAV_OPEN_SHEET) {
+                        label: "Sht";
+                        variant: liuli_widgets::ButtonVariant::Ghost;
+                        theme: t;
+                    }
+                    if !m.drawer.is_wide(m.viewport.width as u16) {
+                        CompactButton(KEY_NAV_OPEN_DRAWER) {
+                            label: "Drw";
+                            variant: liuli_widgets::ButtonVariant::Ghost;
+                            theme: t;
+                        }
+                    }
+                    CompactButton(KEY_NAV_OPEN_TOAST) {
+                        label: "Tst";
+                        variant: liuli_widgets::ButtonVariant::Ghost;
+                        theme: t;
+                    }
                 }
                 if m.nav_sub == 0 {
-                    mount |ui| crate::with_nav_menu(m.progress_val, m.variant, |menu| ui.show(m.menu.view(menu, t)));
+                    NavigationMenu { model: m; theme: t; }
                 } else {
-                    widget page_scroll(t, slot! {
-                        widget banner {
+                    PageScroll {
+                        theme: t;
+                        f: slot! {
+                        Banner {
                             base_key: BANNER_BASE; kind: BannerKind::Warning;
                             message: TextRef::Static("I2C Sync"); action_label: Some(TextRef::Static("Max")); theme: t;
-                        };
-                        widget form_row {
+                        }
+                        FormRow {
                             base_key: FORM_BASE; spec: FormRowSpec::new(TextRef::Static("Turbo")).with_compact(true); theme: t;
                             trailing: slot! { Toggle(KEY_NAV_FORM_TOGGLE) { props: t.toggle(false); output: &FORM; } };
-                        };
-                        widget accordion_header(KEY_NAV_ACCORDION, TextRef::Static("Bus Tree"), Some(TextRef::Static("2 ch")), m.accordion_open, t);
-                        if m.accordion_open {
-                            widget ThemedUi::new(_, t).caption(KEY_NAV_ACCORDION_LBL, TextRef::Static("SPI + I2C1"));
                         }
-                        widget tree_row(KEY_NAV_TREE, nav_tree(m.tree_expanded), t);
-                        bind KEY_NAV_TREE => &TREE;
-                        widget wizard_steps(KEY_NAV_WIZARD, &["1", "2", "3"], 0, 18, t);
-                        bind KEY_NAV_WIZARD => &STEP;
-                        widget softkey_bar(SOFTKEY_BASE, &["F1", "Ok", "Esc"], Some(m.softkey_sel), t);
+                        AccordionHeader(KEY_NAV_ACCORDION) {
+                            title: TextRef::Static("Bus Tree"); summary: Some(TextRef::Static("2 ch")); expanded: m.accordion_open; theme: t;
+                        }
+                        if m.accordion_open {
+                            Label(KEY_NAV_ACCORDION_LBL) {
+                                props: t.caption();
+                                text: TextRef::Static("SPI + I2C1");
+                            }
+                        }
+                        TreeRow(KEY_NAV_TREE) { spec: nav_tree(m.tree_expanded); theme: t; output: &TREE; }
+                        WizardSteps(KEY_NAV_WIZARD) { steps: &["1", "2", "3"]; current: 0; height: 18; theme: t; output: &STEP; }
+                        SoftkeyBar { base_key: SOFTKEY_BASE; labels: &["F1", "Ok", "Esc"]; active_idx: Some(m.softkey_sel); theme: t; }
                         for i in 0..SOFTKEYS.len() { bind Key(SOFTKEY_BASE + 1 + i as u32) => SOFTKEYS[i]; }
-                        widget empty_state(EMPTY_BASE, IconKind::Info, TextRef::Static("Idle"), TextRef::Static("Ready"), Some(TextRef::Static("Step0")), t);
-                    });
+                        EmptyState {
+                            base_key: EMPTY_BASE; icon: IconKind::Info; title: TextRef::Static("Idle"); subtitle: TextRef::Static("Ready");
+                            action_label: Some(TextRef::Static("Step0")); theme: t;
+                        }
+                    };
+                    }
                 }
-                widget m.sheet.view_responsive([KEY_NAV_SHEET_OV, KEY_NAV_SHEET_PANEL, KEY_NAV_SHEET_HANDLE], t, slot! {
+                liuli_widgets::dsl::BottomSheet { controller: &m.sheet; keys: [KEY_NAV_SHEET_OV, KEY_NAV_SHEET_PANEL, KEY_NAV_SHEET_HANDLE]; theme: t; content: slot! {
                     Label(KEY_NAV_SHEET_VAL) { props: t.caption().into(); output: &SHEET_LEVEL; }
-                    widget compact_btn(KEY_NAV_SHEET_CLOSE, "Close Sheet", liuli_widgets::ButtonVariant::Primary, t);
-                });
+                    CompactButton(KEY_NAV_SHEET_CLOSE) {
+                        label: "Close Sheet";
+                        variant: liuli_widgets::ButtonVariant::Primary;
+                        theme: t;
+                    }
+                }; }
                 if m.toast.is_mounted() {
                     Modal(KEY_NAV_TOAST_OV) {
                         width: Fill; height: Fill; stack_align: StackAlign::BottomCenter; padding: 4;
@@ -853,8 +950,8 @@ fn build_nav(
                         }
                     }
                 }
-            }
-        );
+            };
+        }
     }}
 }
 

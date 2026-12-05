@@ -1,6 +1,6 @@
 use liuli::prelude::*;
 use liuli_sim::{preview::PreviewServer, session::AppSession};
-use liuli_widgets::{DialogKeys, DialogSpec, Theme, dialog, paint_meter, selector, tabs, toast};
+use liuli_widgets::{DialogKeys, DialogSpec, Theme, paint_meter};
 struct Catalog;
 struct State {
     tab: Key,
@@ -26,18 +26,30 @@ page! { page CATALOG(Key(1)) {
     on_action: |_, action| Some(action);
     Column(Key(2)) {
         width: Fill; gap: Theme::DARK.spacing();
-        mount tabs(Key(3), &[(Key(4), TextRef::Static("Controls")), (Key(5), TextRef::Static("Meter"))], model.tab, Theme::DARK);
+        liuli_widgets::dsl::Tabs(Key(3)) {
+            items: &[(Key(4), TextRef::Static("Controls")), (Key(5), TextRef::Static("Meter"))];
+            selected: model.tab;
+            theme: Theme::DARK;
+        }
         if model.tab == Key(4) {
-            mount selector(Key(6), &[(Key(7), TextRef::Static("Quiet")), (Key(8), TextRef::Static("Audible"))], model.choice, Theme::DARK);
+            liuli_widgets::dsl::Selector(Key(6)) {
+                items: &[(Key(7), TextRef::Static("Quiet")), (Key(8), TextRef::Static("Audible"))];
+                selected: model.choice;
+                theme: Theme::DARK;
+            }
             Slider(Key(9)) { props: Theme::DARK.slider(0); range: 0..=100; step: 5; value: value; }
             Button(Key(10)) { props: Theme::DARK.control(); text: "Save"; }
-            if model.saved { mount toast(Key(11), TextRef::Static("Saved"), Theme::DARK); }
+            if model.saved { liuli_widgets::dsl::Toast(Key(11)) { text: TextRef::Static("Saved"); theme: Theme::DARK; } }
         } else {
             Custom(Key(12)) { width: Fill; height: Px(16); bg: Theme::DARK.surface; accent: Theme::DARK.accent; output: &METER_VALUE; }
         }
     }
     if model.confirm {
-        mount dialog(DialogKeys::new([Key(20), Key(21), Key(22), Key(23)]), DialogSpec::confirm("Confirm", "Cancel"), Theme::DARK);
+        liuli_widgets::dsl::Dialog {
+            keys: DialogKeys::new([Key(20), Key(21), Key(22), Key(23)]);
+            spec: DialogSpec::confirm("Confirm", "Cancel");
+            theme: Theme::DARK;
+        }
     }
 }}
 

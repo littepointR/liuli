@@ -80,6 +80,7 @@ fn alarm_theme(m: &Model) -> &'static Theme {
     if m.light { &Theme::LIGHT } else { &Theme::DARK }
 }
 
+#[liuli::page_widget(component, name = AlarmRows)]
 fn alarm_rows<const MAX_VIEWPORT: u16>(m: &Model, t: &Theme) -> impl Component {
     VirtualRows::<COUNT, ROW, MAX_VIEWPORT>::rows(
         [LIST, Key(11), Key(12)],
@@ -123,15 +124,14 @@ fn alarm_detail(model: &Model, id: u32) -> impl Fragment<Msg, Theme> + '_ {
             text: ui.text_fmt(format_args!("告警 {:04}", id + 1))?;
         }
         if matches!(model.routes.current(), Page::Edit(_)) {
-            widget liuli_widgets::meter { key: METER; range: 0..=100; value: model.draft; };
-            bind METER => &METER_VALUE;
+            liuli_widgets::dsl::Meter(METER) { range: 0..=100; value: model.draft; output: &METER_VALUE; }
             Slider(Key(5)) {
                 props: theme.slider(0); range: 0..=100; output: &EDIT_VALUE;
                 changed(v) => Msg::Adjust(v);
             }
             Button(Key(6)) { props: theme.control(); text: "保存"; activated => Msg::Ask; }
         } else {
-            widget liuli_widgets::meter { key: METER; range: 0..=100; value: model.threshold; };
+            liuli_widgets::dsl::Meter(METER) { range: 0..=100; value: model.threshold; }
             Button(Key(7)) { props: theme.control(); text: "编辑阈值"; activated => Msg::Edit; }
         }
         Button(Key(8)) { props: theme.control(); text: "Back"; activated => Msg::Back; }
@@ -146,7 +146,7 @@ page! { page ALARMS(Key(1)) {
         match model.routes.current() variants([Page::List, Page::Detail(COUNT - 1), Page::Edit(COUNT - 1)]) {
             Page::List => {
                 Button(Key(3)) { props: theme.control(); text: "告警 / 主题"; activated => Msg::Theme; }
-                show alarm_rows::<MAX_VIEWPORT>(model, theme) => row_action;
+                AlarmRows::<MAX_VIEWPORT> { m: model; theme: theme; } => row_action;
             }
             Page::Detail(id) | Page::Edit(id) => {
                 include alarm_detail(model, id);
@@ -154,7 +154,7 @@ page! { page ALARMS(Key(1)) {
         }
     }
     if model.confirm {
-        show liuli_widgets::dialog_component(CONFIRM_KEYS, liuli_widgets::DialogSpec::confirm("确认", "取消"), theme)
+        liuli_widgets::dsl::Dialog { keys: CONFIRM_KEYS; spec: liuli_widgets::DialogSpec::confirm("确认", "取消"); }
             => |event| CONFIRM_KEYS.resolve(event).map(|outcome| match outcome {
                 DialogOutcome::Confirm => Msg::Save, DialogOutcome::Cancel => Msg::Back,
             });

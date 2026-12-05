@@ -994,7 +994,7 @@ fn controls_variants_disabled_dial_slider_editor_and_selection_widgets() {
     app.step(InstantMs(now), Some(RawInput::Activate), true)
         .unwrap();
 
-    // Pointer interaction on slider (712) and arc_knob (710).
+    // Pointer interaction on slider (712) and arc slider (710).
     let before_ptr = app.engine().model().level;
     let slider_r = rect(&app, 712);
     tap_pos(
@@ -1852,7 +1852,7 @@ fn full_demo_animations_interpolate_smoothly_and_respond_to_global_tuning() {
     tap(&mut app, &mut now, 926);
     assert_eq!(app.engine().model().modal, ModalKind::None);
 
-    // 3. Controls: selector preset smoothly animates ArcKnob (710), Slider (712), and Bar (319).
+    // 3. Controls: selector preset smoothly animates arc Slider (710), Slider (712), and Bar (319).
     switch_tab(&mut app, &mut now, 13);
     assert_eq!(app.engine().model().tab, ShowcaseTab::Controls);
     let bar_box = rect(&app, 319);

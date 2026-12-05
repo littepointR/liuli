@@ -3,14 +3,14 @@
 #![cfg(feature = "output-routing")]
 
 macro_rules! properties {
-    ([$($parent:tt)*] [$($field:ident),*]) => {
+    ([$($parent:tt)*] [$($position:tt)*] $explicit_key:literal [$($field:ident),*]) => {
         [$(match stringify!($field) { "t" => "theme", field => field }),*]
     };
 }
 
 macro_rules! check {
     ($($name:ident ($($property:ident),*);)*) => {$({
-        let mut actual = liuli_widgets::$name!([properties]);
+        let mut actual = liuli_widgets::dsl::$name!([properties]);
         let mut expected = [$(stringify!($property)),*];
         actual.sort_unstable();
         expected.sort_unstable();
@@ -21,71 +21,86 @@ macro_rules! check {
 #[test]
 fn public_widget_properties() {
     check! {
-        virtual_list(keys, count, row_height, offset, viewport, row);
-        virtual_list_with_policy(keys, count, row_height, offset, viewport, policy, row);
-        virtual_list_fill(keys, count, row_height, state, policy, row);
-        data_table(base_key, cols, rows, selected_row, row_height, theme);
-        tabs(key, items, selected, theme);
-        tab_strip(key, items, selected, layout, theme);
-        checkbox(key, label, checked, theme);
-        radio(key, label, selected, theme);
-        dropdown(keys, item_base_key, options, state, theme);
-        roller(key, width, height, state, theme);
-        multi_line_editor(key, width, height, state, theme);
-        selector(key, items, selected, theme);
-        number_editor(key, range, value, step, theme);
-        spin_box(key, state, width, theme);
-        pin_input(key, state, width, theme);
-        pin_input_sized(key, state, width, height, theme);
-        ipv4_input(key, state, width, theme);
-        hex_input(key, state, width, theme);
-        range_slider(key, state, width, theme);
-        color_temp_slider(key, kelvin, min_k, max_k, theme);
-        meter(key, range, value, theme);
-        arc_knob(key, diameter, range, value, step, label, theme);
-        ticked_slider(key, range, value, step, ticks, theme);
-        badge_button(keys, label, badge_text, badge_bg, theme);
-        gauge(key, spec, theme);
-        spinner(key, diameter, now, theme);
-        rich_text(key, width, height, theme);
-        rich_text_with_input(key, width, height, input, theme);
-        marquee_label(key, props, marquee);
-        qr_code(key, qr, side_px, theme);
-        calendar(key, state, width, height, theme);
-        date_picker(key, state, width, height, theme);
-        time_picker(key, state, width, height, theme);
-        duration_picker(key, state, width, theme);
-        duration_picker_sized(key, state, width, height, theme);
-        weekday_repeat(key, state, width, theme);
-        text_box(key, editor, placeholder, theme);
-        text_box_with_focus(key, editor, placeholder, active, theme);
-        soft_keyboard(key, state, height, theme);
-        soft_keyboard_measured(key, state, max_height, fonts, theme);
-        soft_keyboard_nodes(base_key, state, dict, height, theme);
-        form_row(base_key, spec, theme, trailing);
-        accordion_header(key, title, summary, expanded, theme);
-        tree_row(key, spec, theme);
-        wizard_steps(key, steps, current, height, theme);
-        wizard_steps_row(base_key, steps, current, error_mask, theme);
-        banner(base_key, kind, message, action_label, theme);
-        empty_state(base_key, icon, title, subtitle, action_label, theme);
-        softkey_bar(base_key, labels, active_idx, theme);
-        dialog(keys, spec, theme);
-        dialog_with_presence(keys, spec, presence, theme);
-        toast(key, text, theme);
+        VirtualList(keys, count, row_height, offset, viewport, row);
+        VirtualListWithPolicy(keys, count, row_height, offset, viewport, policy, row);
+        VirtualListFill(keys, count, row_height, state, policy, row);
+        DataTable(base_key, cols, rows, selected_row, row_height, theme);
+        Tabs(key, items, selected, theme);
+        TabStrip(key, items, selected, layout, theme);
+        Checkbox(key, label, checked, theme);
+        Radio(key, label, selected, theme);
+        Dropdown(keys, item_base_key, options, state, theme);
+        Roller(key, width, height, state, theme);
+        MultiLineEditor(key, width, height, state, theme);
+        Selector(key, items, selected, theme);
+        NumberEditor(key, range, value, step, theme);
+        SpinBox(key, state, width, theme);
+        PinInput(key, state, width, theme);
+        PinInputSized(key, state, width, height, theme);
+        Ipv4Input(key, state, width, theme);
+        HexInput(key, state, width, theme);
+        RangeSlider(key, state, width, theme);
+        ColorTempSlider(key, kelvin, min_k, max_k, theme);
+        Meter(key, range, value, theme);
+        TickedSlider(key, range, value, step, ticks, theme);
+        BadgeButton(keys, label, badge_text, badge_bg, theme);
+        Gauge(key, spec, theme);
+        Spinner(key, diameter, now, theme);
+        RichText(key, width, height, theme);
+        RichTextWithInput(key, width, height, input, theme);
+        MarqueeLabel(key, props, marquee);
+        QrCode(key, qr, side_px, theme);
+        Calendar(key, state, width, height, theme);
+        DatePicker(key, state, width, height, theme);
+        TimePicker(key, state, width, height, theme);
+        DurationPicker(key, state, width, theme);
+        DurationPickerSized(key, state, width, height, theme);
+        WeekdayRepeat(key, state, width, theme);
+        TextBox(key, editor, placeholder, theme);
+        TextBoxWithFocus(key, editor, placeholder, active, theme);
+        SoftKeyboard(key, state, height, theme);
+        SoftKeyboardMeasured(key, state, max_height, fonts, theme);
+        SoftKeyboardNodes(base_key, state, dict, height, theme);
+        FormRow(base_key, spec, theme, trailing);
+        AccordionHeader(key, title, summary, expanded, theme);
+        TreeRow(key, spec, theme);
+        WizardSteps(key, steps, current, height, theme);
+        WizardStepsRow(base_key, steps, current, error_mask, theme);
+        Banner(base_key, kind, message, action_label, theme);
+        EmptyState(base_key, icon, title, subtitle, action_label, theme);
+        SoftkeyBar(base_key, labels, active_idx, theme);
+        Dialog(keys, spec, theme);
+        DialogWithPresence(keys, spec, presence, theme);
+        Toast(key, text, theme);
+        Card(key, spec, content);
+        SurfaceColumn(key, spec, base, content);
+        ThemeScope(style, content);
+        EffectsScope(effects, content);
+        ToggleRow(row_key, label_key, toggle_key, label, checked);
+        DateField(controller);
+        DateFieldOverlay(controller, theme, labels, day_fields);
+        SelectableTable(table, values, cols, rows, row_height, theme);
+        TabsPanel(key, tabs, model, props, theme);
+        TabbedPages(keys, tabs, model, theme);
     }
-    let enabled = liuli_widgets::inputs::checkbox_enabled!([properties]);
+    let enabled = liuli_widgets::dsl::CheckboxEnabled!([properties]);
     assert_eq!(enabled, ["key", "label", "checked", "enabled", "theme"]);
     #[cfg(feature = "widget-behaviors")]
-    check! { slider_readout(key, range, step, reading, fonts); }
+    check! { SliderReadout(key, range, step, reading, fonts); }
     #[cfg(feature = "interactive-overlays")]
     check! {
-        anchored_popover(portal_key, anchor, max_width, theme, f);
-        anchored_popover_with_policy(portal_key, policy, anchor, max_width, theme, f);
-        dropdown_with_presence(keys, item_base_key, options, state, presence, theme);
-        variable_virtual_list(keys, count, cache, offset, viewport, policy, row);
-        variable_virtual_list_fill(keys, count, cache, state, policy, row);
+        NavigationDrawer(controller, keys, items, viewport_width, theme, content);
+        BottomSheet(controller, keys, theme, content);
+        RefreshIndicator(controller, key, label_key, idle_text, refreshing_text, theme);
+        CollapsingHeader(controller, key, props, content);
+        SwipeDismiss(controller, key, props, content);
+        OverscrollGlow(controller, key, width, height, theme);
+        AnchoredPopover(portal_key, anchor, max_width, theme, f);
+        AnchoredPopoverWithPolicy(portal_key, policy, anchor, max_width, theme, f);
+        DropdownWithPresence(keys, item_base_key, options, state, presence, theme);
+        VariableVirtualList(keys, count, cache, offset, viewport, policy, row);
+        VariableVirtualListFill(keys, count, cache, state, policy, row);
     }
-    #[cfg(feature = "surfaces")]
-    check! { apply_modal_backdrop_scale(content_key, open_permille, min_scale_permille); }
+    #[cfg(feature = "menu")]
+    check! { Menu(menu, state, theme); }
 }

@@ -1619,6 +1619,7 @@ fn build_utility_buttons(
     Ok(())
 }
 
+#[liuli::page_widget(name = Topbar)]
 fn build_topbar(
     tabs: &Tabs<'_, ShowcaseTab, ShowcaseView<'_, '_>>,
     model: &ShowcaseModel,
@@ -1721,6 +1722,7 @@ fn build_topbar(
     }
 }
 
+#[liuli::page_widget(name = StatusBar)]
 fn build_status_bar(
     model: &ShowcaseModel,
     theme: Theme,
@@ -1771,6 +1773,7 @@ fn build_status_bar(
     )
 }
 
+#[liuli::page_widget(name = ThemePickerModal)]
 fn build_theme_picker_modal(
     model: &ShowcaseModel,
     theme: Theme,
@@ -1919,6 +1922,7 @@ fn build_theme_picker_modal(
     )
 }
 
+#[liuli::page_widget(name = BottomSheetModal)]
 fn build_bottom_sheet_modal(
     model: &ShowcaseModel,
     theme: Theme,
@@ -1979,6 +1983,7 @@ fn build_bottom_sheet_modal(
         })
 }
 
+#[liuli::page_widget(name = NavDrawerModal)]
 fn build_nav_drawer_modal(
     model: &ShowcaseModel,
     theme: Theme,
@@ -3431,6 +3436,7 @@ fn showcase_view(model: &ShowcaseView<'_, '_>) -> impl Scene {
     let theme = model.theme();
     let c = i18n::copy(model.locale);
     page! { scene(Key(1)) {
+        apply: modal_edge_pan(model);
         bg: theme.background;
         monochrome: theme.is_monochrome();
         padding: EdgeInsets::all(model.pad());
@@ -3438,16 +3444,15 @@ fn showcase_view(model: &ShowcaseView<'_, '_>) -> impl Scene {
             width: Fill; height: Fill; gap: 6;
             let pages = page_declarations(model);
             let tabs = Tabs::new(&pages, model.tab)?;
-            mount |ui| build_topbar(&tabs, model, theme, ui);
+            Topbar { tabs: &tabs; model: model; theme: theme; }
             Stack(Key(49)) {
                 width: Fill; height: Fill;
-                mount |ui| {
-                    let panel = NodeProps::new().size(Length::Fill(1), Length::Fill(1)).gap(6);
-                    tabs.panel(ui, Key(50), panel, model, theme)?;
-                    model.transition.frame().apply(ui, Key(50))
-                };
+                liuli_widgets::dsl::TabsPanel(Key(50)) {
+                    tabs: &tabs; model: model; theme: theme; props: NodeProps::new().size(Length::Fill(1), Length::Fill(1)).gap(6);
+                    apply: model.transition.frame().apply();
+                }
             }
-            if model.show_status_bar() { mount |ui| build_status_bar(model, theme, ui); }
+            if model.show_status_bar() { StatusBar { model: model; theme: theme; } }
         }
         if model.toast_until.is_some() || model.toast_presence.is_mounted() {
             Modal(Key(52)) {
@@ -3455,21 +3460,33 @@ fn showcase_view(model: &ShowcaseView<'_, '_>) -> impl Scene {
                 width: Fill; height: Fill;
                 stack_align: StackAlign::BottomCenter;
                 padding: EdgeInsets::all(10);
-                mount liuli_widgets::toast(Key(51), TextRef::Static(c.toast_reset), theme);
-                mount |ui| model.toast_presence.apply_toast(ui, Key(51));
+                liuli_widgets::dsl::Toast(Key(51)) { text: TextRef::Static(c.toast_reset); theme: theme; apply: model.toast_presence.apply_toast(); }
             }
         }
         match model.rendered_modal() {
-            ModalKind::None => { mount |ui| ui.set_edge_pan(Key(1), EdgeMask::LEFT, 7); }
-            ModalKind::ThemePicker => { mount |ui| build_theme_picker_modal(model, theme, ui); }
+            ModalKind::None => {}
+            ModalKind::ThemePicker => { ThemePickerModal { model: model; theme: theme; } }
             ModalKind::Confirm => {
-                mount liuli_widgets::dialog_with_presence(
-                    DialogKeys::new([Key(930), Key(931), Key(932), Key(933)]),
-                    DialogSpec::confirm(c.confirm_yes, c.confirm_no), &model.modal_presence, theme,
-                );
+                liuli_widgets::dsl::DialogWithPresence {
+                    keys: DialogKeys::new([Key(930), Key(931), Key(932), Key(933)]);
+                    spec: DialogSpec::confirm(c.confirm_yes, c.confirm_no);
+                    presence: &model.modal_presence;
+                    theme: theme;
+                }
             }
-            ModalKind::BottomSheet => { mount |ui| build_bottom_sheet_modal(model, theme, ui); }
-            ModalKind::NavDrawer => { mount |ui| build_nav_drawer_modal(model, theme, ui); }
+            ModalKind::BottomSheet => { BottomSheetModal { model: model; theme: theme; } }
+            ModalKind::NavDrawer => { NavDrawerModal { model: model; theme: theme; } }
         }
     }}
+}
+
+fn modal_edge_pan(
+    ui: &mut Children<'_, '_>,
+    key: Key,
+    model: &ShowcaseView<'_, '_>,
+) -> Result<(), BuildError> {
+    if model.rendered_modal() == ModalKind::None {
+        ui.set_edge_pan(key, EdgeMask::LEFT, 7)?;
+    }
+    Ok(())
 }

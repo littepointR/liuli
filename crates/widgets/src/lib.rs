@@ -9,6 +9,8 @@ pub mod controls;
 pub mod data;
 pub mod date_field;
 pub mod datetime;
+#[cfg(feature = "output-routing")]
+pub mod dsl;
 #[cfg(feature = "menu")]
 pub mod flow;
 pub mod hmi;
@@ -61,14 +63,15 @@ pub use charts::{
     paint_waveform, telemetry_plot_rect, telemetry_plot_rect_with_line_height,
 };
 pub use control::{Control, InputDispatch, PaintDispatch, WidgetControl};
+pub use liuli::core::composition::DialAngles;
 pub use controls::{
-    arc_knob, arc_knob_from_pointer, badge_button, paint_arc_knob, paint_ticked_slider,
+    SliderTrack, arc_slider_action, badge_button, paint_arc_slider, paint_ticked_slider,
     ticked_slider,
 };
 #[cfg(feature = "output-routing")]
 pub use data::SelectableTable;
 pub use data::{
-    AnimatedSeries, ChartSeries, GaugeSpec, RichTextInteraction, RichTextLinkPress,
+    AnimatedSeries, ChartSeries, GaugeDial, GaugeSpec, RichTextInteraction, RichTextLinkPress,
     RichTextOptions, TableColumn, TextSpan, data_table, data_table_row_action, gauge,
     hit_test_rich_text, measure_rich_text, paint_bar_chart, paint_gauge, paint_multi_line_chart,
     paint_rich_text, paint_rich_text_with, paint_spinner, rich_text, rich_text_with_input, spinner,
@@ -1155,7 +1158,6 @@ fn dialog_inner(
 }
 
 /// Centered modal dialog (alert or confirmation) with viewport clamping and semantic confirm variant.
-#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn dialog(
     ui: &mut Children<'_, '_>,
     keys: DialogKeys,
@@ -1197,12 +1199,13 @@ impl liuli::component::Component for DialogPanelBody {
 }
 
 /// Declarative [`liuli::component::Component`] counterpart of [`dialog`].
+#[cfg_attr(feature = "output-routing", liuli::page_widget(component))]
 pub fn dialog_component(
     keys: DialogKeys,
     spec: DialogSpec,
-    theme: &Theme,
+    theme: impl core::borrow::Borrow<Theme>,
 ) -> impl liuli::component::Component {
-    let theme = *theme;
+    let theme = *theme.borrow();
     liuli::component::overlay(
         keys.modal,
         OverlayPolicy::Modal,
@@ -1332,17 +1335,42 @@ mod tests {
     }
 
     #[test]
-    fn arc_knob_pointer_mapping_handles_angles_deadzone_and_steps() {
-        let sz = Size::new(100, 100);
-        let ev = |x, y| PointerEvent::new(PointerPhase::Move, Point::new(x, y), Point::zero(), sz);
-        assert_eq!(arc_knob_from_pointer(ev(15, 85), 0, 100, 1), 0);
-        assert_eq!(arc_knob_from_pointer(ev(50, 10), 0, 100, 1), 50);
-        assert_eq!(arc_knob_from_pointer(ev(85, 85), 0, 100, 1), 100);
-        assert_eq!(arc_knob_from_pointer(ev(85, 85), -5, 8, 4), 8);
-        assert_eq!(arc_knob_from_pointer(ev(45, 95), 0, 100, 1), 0);
-        assert_eq!(arc_knob_from_pointer(ev(55, 95), 0, 100, 1), 100);
-        assert_eq!(arc_knob_from_pointer(ev(50, 10), 0, 100, 25), 50);
-        assert_eq!(arc_knob_from_pointer(ev(90, 50), 0, 100, 25), 75);
+    fn arc_slider_maps_angles_deadzone_and_steps() {
+        let value = |dx, dy, min, max, step| {
+            let props = StoredProps::from_props(
+                SliderTrack::ARC.apply(Theme::DARK.slider(min).range(min, max, step)),
+            );
+            let event = PointerEvent::new(
+                PointerPhase::Down,
+                Point::new(50 + dx, 50 + dy),
+                Point::zero(),
+                Size::new(100, 100),
+            );
+            let Some(ActionKind::SetValue(value)) = arc_slider_action(&props, event) else {
+                panic!("expected a value")
+            };
+            value
+        };
+        assert_eq!(value(-35, 35, 0, 100, 1), 0);
+        assert_eq!(value(0, -40, 0, 100, 1), 50);
+        assert_eq!(value(35, 35, 0, 100, 1), 100);
+        assert_eq!(value(35, 35, -5, 8, 4), 8);
+        assert_eq!(value(-5, 45, 0, 100, 1), 0);
+        assert_eq!(value(5, 45, 0, 100, 1), 100);
+        assert_eq!(value(40, 0, 0, 100, 25), 75);
+        let props = StoredProps::from_props(SliderTrack::ARC.apply(Theme::DARK.slider(100)));
+        for phase in [PointerPhase::Move, PointerPhase::Up] {
+            let event = PointerEvent::new(
+                phase,
+                Point::new(45, 95),
+                Point::zero(),
+                Size::new(100, 100),
+            );
+            assert_eq!(
+                arc_slider_action(&props, event),
+                Some(ActionKind::SetValue(100))
+            );
+        }
     }
 
     #[derive(Clone, Copy)]
@@ -1396,15 +1424,16 @@ mod tests {
                             .height(Length::Content)
                             .gap(8),
                         |col| {
-                            arc_knob(
-                                col,
+                            col.leaf(
                                 Key(10),
-                                64,
-                                0..=100,
-                                model.knob,
-                                5,
-                                TextRef::Static("Vol"),
-                                theme,
+                                NodeKind::Slider,
+                                SliderTrack::ARC.apply(
+                                    theme
+                                        .slider(model.knob)
+                                        .range(0, 100, 5)
+                                        .size(Length::Px(64), Length::Px(64))
+                                        .text(TextRef::Static("Vol")),
+                                ),
                             )?;
                             ticked_slider(col, Key(11), 0..=100, model.slider, 5, 5, theme)?;
                             badge_button(
@@ -1432,7 +1461,7 @@ mod tests {
     }
 
     #[test]
-    fn arc_knob_ticked_slider_and_badge_button_render_and_interact() {
+    fn arc_slider_ticked_slider_and_badge_button_render_and_interact() {
         LAST_BADGE_HITS.store(0, Ordering::Relaxed);
         let font = Lf4Font::from_bytes(TEST_LF4).unwrap();
         let screen_rect = Rect::new(0, 0, 240, 200);
@@ -2199,6 +2228,7 @@ mod tests {
             ui.gauge(
                 Key(5),
                 GaugeSpec {
+                    dial: &GaugeDial::DEFAULT,
                     min: 0,
                     max: 100,
                     value: 65,
@@ -2314,6 +2344,7 @@ mod tests {
                     ),
                     5 => paint_gauge(
                         GaugeSpec {
+                            dial: &GaugeDial::DEFAULT,
                             min: 0,
                             max: 100,
                             value: 65,
@@ -2407,7 +2438,7 @@ mod tests {
         assert_eq!(s.values()[2], 90);
         assert_eq!(s.next_wakeup(InstantMs(210)), NextWakeup::OnEvent);
 
-        // Gauge, ArcKnob, TickedSlider, and Roller attach MotionState::Value and animate smoothly via Engine.
+        // Gauge, arc Slider, TickedSlider, and Roller attach MotionState::Value and animate smoothly via Engine.
         #[derive(Clone, Copy)]
         struct ValueAnimModel {
             val: i16,
@@ -2447,6 +2478,7 @@ mod tests {
                                     col,
                                     Key(2),
                                     GaugeSpec {
+                                        dial: &GaugeDial::DEFAULT,
                                         min: 0,
                                         max: 100,
                                         value: v,
@@ -2456,15 +2488,16 @@ mod tests {
                                     },
                                     Theme::DARK,
                                 )?;
-                                arc_knob(
-                                    col,
+                                col.leaf(
                                     Key(3),
-                                    60,
-                                    0..=100,
-                                    v,
-                                    5,
-                                    TextRef::Static("K"),
-                                    Theme::DARK,
+                                    NodeKind::Slider,
+                                    SliderTrack::ARC.apply(
+                                        Theme::DARK
+                                            .slider(v)
+                                            .range(0, 100, 5)
+                                            .size(Length::Px(60), Length::Px(60))
+                                            .text(TextRef::Static("K")),
+                                    ),
                                 )?;
                                 col.leaf(
                                     Key(4),
@@ -2496,6 +2529,7 @@ mod tests {
                 match key.0 {
                     2 => paint_gauge(
                         GaugeSpec {
+                            dial: &GaugeDial::DEFAULT,
                             min: 0,
                             max: 100,
                             value: m.val,
@@ -2506,7 +2540,6 @@ mod tests {
                         props,
                         canvas,
                     ),
-                    3 => paint_arc_knob(props, canvas.state, canvas),
                     5 => paint_roller(
                         RollerState::new(&["A", "B", "C", "D"], m.sel, true),
                         props,
@@ -2524,6 +2557,10 @@ mod tests {
                 state: PaintState,
                 canvas: &mut WidgetCanvas<'_>,
             ) -> Result<PaintOverride, BuildError> {
+                if key == Key(3) {
+                    paint_arc_slider(props, state, canvas)?;
+                    return Ok(PaintOverride::Handled);
+                }
                 if key == Key(4) {
                     return paint_ticked_slider(props, state, 5, canvas);
                 }

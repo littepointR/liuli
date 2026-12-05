@@ -34,3 +34,7 @@ routing-trace = ["liuli/routing-trace"]
 [[example]]
 name = "catalog"
 required-features = ["output-routing"]
+
+[[example]]
+name = "ime_demo"
+required-features = ["output-routing"]

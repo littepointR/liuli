@@ -1,20 +1,59 @@
 use liuli::prelude::*;
 use liuli::render::vector::{atan2_deg_q4, sin_cos_q12};
 
-use crate::Theme;
+use crate::{DialAngles, Theme};
+
+/// Track geometry, painting and pointer mapping for a native `Slider`.
+#[derive(Clone, Copy, Debug)]
+pub struct SliderTrack {
+    geometry: WidgetGeometry,
+    capture: PointerCaptureMode,
+    paint: PaintMode,
+}
+
+impl SliderTrack {
+    pub const LINEAR: Self = Self {
+        geometry: crate::theme::SLIDER_GEOMETRY,
+        capture: PointerCaptureMode::LinearX,
+        paint: PaintMode::Default,
+    };
+    pub const ARC: Self = Self::arc(135, 270);
+
+    /// A clockwise (positive) or anticlockwise (negative) sweep of up to one turn.
+    pub const fn arc(start_deg: i16, sweep_deg: i16) -> Self {
+        let geometry = WidgetGeometry {
+            dial: DialAngles::new(start_deg, sweep_deg),
+            ..WidgetGeometry::DIAL
+        };
+        #[cfg(feature = "widget-behaviors")]
+        let geometry = geometry.with_behavior(&ARC_SLIDER_BEHAVIOR);
+        Self {
+            geometry,
+            capture: PointerCaptureMode::Free,
+            paint: PaintMode::Override,
+        }
+    }
+
+    pub const fn apply(&'static self, mut props: NodeProps) -> NodeProps {
+        props.geometry = Some(&self.geometry);
+        props.pointer_capture = self.capture;
+        props.paint_mode = self.paint;
+        props
+    }
+}
 
 #[cfg(feature = "widget-behaviors")]
-fn paint_arc_knob_behavior(
+fn paint_arc_slider_behavior(
     props: &StoredProps,
     state: PaintState,
     canvas: &mut WidgetCanvas<'_>,
 ) -> Result<PaintOverride, BuildError> {
-    paint_arc_knob(props, state, canvas)?;
+    paint_arc_slider(props, state, canvas)?;
     Ok(PaintOverride::Handled)
 }
 
-#[cfg(feature = "widget-behaviors")]
-fn arc_knob_on_pointer_behavior(props: &StoredProps, ev: PointerEvent) -> Option<ActionKind> {
+/// Resolve a contact on the slider face to the same stepped value used by keyboard editing.
+pub fn arc_slider_action(props: &StoredProps, ev: PointerEvent) -> Option<ActionKind> {
     if !matches!(
         ev.phase,
         PointerPhase::Down | PointerPhase::Move | PointerPhase::Up
@@ -23,15 +62,16 @@ fn arc_knob_on_pointer_behavior(props: &StoredProps, ev: PointerEvent) -> Option
     }
     let cx = (ev.size.width / 2) as i32;
     let cy = (ev.size.height / 2) as i32;
-    let dx = ev.local.x - cx;
-    let dy = ev.local.y - cy;
+    let dx = ev.local.x.saturating_sub(cx);
+    let dy = ev.local.y.saturating_sub(cy);
     // Ignore exact center singularity during continuous drags so 1px wobble never flips 180°.
-    if ev.phase == PointerPhase::Move && dx * dx + dy * dy < 16 {
+    if dx.unsigned_abs() < 4 && dy.unsigned_abs() < 4 && dx * dx + dy * dy < 16 {
         return None;
     }
-    let v = arc_knob_from_pointer(ev, props.min, props.max, props.step);
+    let angles = props.geometry.map_or(DialAngles::DEFAULT, |g| g.dial);
+    let v = arc_slider_value(angles, dx, dy, props.min, props.max);
     let span = i32::from(props.max) - i32::from(props.min);
-    if ev.phase == PointerPhase::Move && span > 0 {
+    if ev.phase != PointerPhase::Down && span > 0 {
         // Prevent bottom dead-zone 0% <-> 100% cliff wraparound while dragging continuously.
         if (i32::from(v) - i32::from(props.value)).abs() * 10 > span * 7 {
             let clamped = if i32::from(props.value) - i32::from(props.min) > span / 2 {
@@ -42,70 +82,21 @@ fn arc_knob_on_pointer_behavior(props: &StoredProps, ev: PointerEvent) -> Option
             return Some(ActionKind::SetValue(clamped));
         }
     }
-    Some(ActionKind::SetValue(v))
+    Some(ActionKind::SetValue(
+        liuli::core::input::snap_stepped_value(props.min, props.max, props.step, v),
+    ))
 }
 
 #[cfg(feature = "widget-behaviors")]
-static ARC_KNOB_BEHAVIOR: WidgetBehavior = WidgetBehavior {
+static ARC_SLIDER_BEHAVIOR: WidgetBehavior = WidgetBehavior {
     measure: None,
     layout: None,
-    paint: Some(paint_arc_knob_behavior),
-    on_pointer: Some(arc_knob_on_pointer_behavior),
+    paint: Some(paint_arc_slider_behavior),
+    on_pointer: Some(arc_slider_action),
 };
 
-#[cfg(feature = "widget-behaviors")]
-static ARC_KNOB_GEOMETRY: WidgetGeometry = WidgetGeometry::DIAL.with_behavior(&ARC_KNOB_BEHAVIOR);
-
-/// Interactive 270-degree rotary dial backed by `NodeKind::Custom` with free pointer capture.
-#[track_caller]
-#[allow(clippy::too_many_arguments)]
-#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
-pub fn arc_knob(
-    ui: &mut Children<'_, '_>,
-    key: Key,
-    diameter: u16,
-    range: core::ops::RangeInclusive<i16>,
-    value: i16,
-    step: i16,
-    label: TextRef,
-    theme: impl core::borrow::Borrow<Theme>,
-) -> Result<(), BuildError> {
-    let theme = theme.borrow();
-    let (min, max) = range.into_inner();
-    if min > max || step <= 0 {
-        return Err(BuildError::InvalidRange);
-    }
-    ui.custom(
-        key,
-        NodeProps {
-            text: label,
-            bg: Some(theme.surface_alt),
-            fg: theme.text,
-            accent: theme.accent,
-            focus_color: theme.focus,
-            focus_ring: theme.interaction.focus,
-            #[cfg(feature = "widget-behaviors")]
-            geometry: Some(&ARC_KNOB_GEOMETRY),
-            #[cfg(not(feature = "widget-behaviors"))]
-            geometry: None,
-            font: theme.font(),
-            min,
-            max,
-            step,
-            value: value.clamp(min, max),
-            width: Length::Px(diameter.into()),
-            height: Length::Px(diameter.into()),
-            monochrome: Some(theme.is_monochrome()),
-            style_source: theme.source.declared(),
-            ranged_value: true,
-            ..NodeProps::new().input(InputSpec::CANVAS_2D.with_clickable(true))
-        }
-        .state_motion(theme.motion.state(MotionState::Value, None)),
-    )
-}
-
-/// Draw a 270-degree arc knob gauge and indicator dot into a `WidgetCanvas`.
-pub fn paint_arc_knob(
+/// Draw a slider with an angular track and an indicator at its current value.
+pub fn paint_arc_slider(
     props: &StoredProps,
     state: PaintState,
     canvas: &mut WidgetCanvas<'_>,
@@ -127,6 +118,7 @@ pub fn paint_arc_knob(
         || track_col == props.accent
         || contrast_ratio_x10(track_col, props.accent) < 12;
 
+    let angles = props.geometry.map_or(DialAngles::DEFAULT, |g| g.dial);
     if mono_track {
         // On 1-bit displays where track surface equals arc ink, render crisp outline ticks instead.
         canvas.circle(Point::new(cx, cy), radius, None, Some(props.fg), 1)?;
@@ -134,8 +126,8 @@ pub fn paint_arc_knob(
         canvas.arc(
             Point::new(cx, cy),
             radius,
-            135,
-            270,
+            angles.start_deg(),
+            angles.sweep_deg(),
             stroke_w,
             true,
             track_col,
@@ -143,19 +135,18 @@ pub fn paint_arc_knob(
     }
 
     let sweep = if props.has_state_motion() {
-        ((270 * i64::from(state.anim_progress.clamp(0, 1000)) + 500) / 1000) as i16
+        angles.travel(state.anim_progress.clamp(0, 1000) as u16, 1000)
     } else {
-        let min = i64::from(props.min);
-        let max = i64::from(props.max);
-        let span = (max - min).max(1);
-        let rel = (i64::from(props.value).clamp(min, max.max(min)) - min).max(0);
-        ((270 * rel + span / 2) / span) as i16
+        angles.travel(
+            props.value.clamp(props.min, props.max).abs_diff(props.min),
+            props.max.abs_diff(props.min),
+        )
     };
-    if sweep > 0 {
+    if sweep != 0 {
         canvas.arc(
             Point::new(cx, cy),
             radius,
-            135,
+            angles.start_deg(),
             sweep,
             stroke_w,
             true,
@@ -163,7 +154,7 @@ pub fn paint_arc_knob(
         )?;
     }
 
-    let angle_deg = 135 + i32::from(sweep);
+    let angle_deg = i32::from(angles.start_deg()) + i32::from(sweep);
     let (sin_q12, cos_q12) = sin_cos_q12(angle_deg);
     let dot_x = cx + ((i32::from(radius) * cos_q12) >> 12);
     let dot_y = cy + ((i32::from(radius) * sin_q12) >> 12);
@@ -208,37 +199,25 @@ pub fn paint_arc_knob(
     Ok(())
 }
 
-/// Convert a widget-local `PointerEvent` on an `arc_knob` into a quantized `[min..=max]` value.
-pub fn arc_knob_from_pointer(ev: PointerEvent, min: i16, max: i16, step: i16) -> i16 {
+fn arc_slider_value(angles: DialAngles, dx: i32, dy: i32, min: i16, max: i16) -> i16 {
     if min >= max {
         return min;
     }
-    let cx = (ev.size.width / 2) as i32;
-    let cy = (ev.size.height / 2) as i32;
-    let dx = ev.local.x - cx;
-    let dy = ev.local.y - cy;
     let deg_q4 = atan2_deg_q4(dy, dx);
-
-    // Sweep spans 135 deg -> 405 deg (= 45 deg), with bottom 90 deg dead-zone split at 90 deg.
-    let rel_q4 = if (45 * 16..90 * 16).contains(&deg_q4) {
-        270 * 16
-    } else if (90 * 16..135 * 16).contains(&deg_q4) {
+    let rel = ((deg_q4 - i32::from(angles.start_deg()) * 16)
+        * i32::from(angles.sweep_deg().signum()))
+    .rem_euclid(360 * 16) as u32;
+    let max_rel_q4 = u32::from(angles.sweep_deg().unsigned_abs()) * 16;
+    // Outside the active sweep, use the nearest endpoint.
+    let rel_q4 = if rel > max_rel_q4 && rel - max_rel_q4 >= 360 * 16 - rel {
         0
-    } else if deg_q4 < 45 * 16 {
-        deg_q4 + 360 * 16 - 135 * 16
     } else {
-        deg_q4 - 135 * 16
+        rel.min(max_rel_q4)
     };
 
     let span = (i32::from(max) - i32::from(min)) as u32;
-    let max_rel_q4 = 270u32 * 16;
-    let raw_offset = (span * (rel_q4 as u32) + max_rel_q4 / 2) / max_rel_q4;
-    liuli::core::input::snap_stepped_value(
-        min,
-        max,
-        step,
-        (i32::from(min) + raw_offset as i32) as i16,
-    )
+    let raw_offset = (span * rel_q4 + max_rel_q4 / 2) / max_rel_q4;
+    (i32::from(min) + raw_offset as i32) as i16
 }
 
 #[inline]

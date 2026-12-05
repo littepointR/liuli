@@ -167,10 +167,10 @@ mod bound_readout {
                     |tree| {
                         page! { children(tree) {
                             theme: Theme::DARK;
-                            widget slider_readout {
-                                key: GAIN; range: -20..=20; step: 2; fonts: &face();
+                            liuli_widgets::dsl::SliderReadout(GAIN) {
+                                range: -20..=20; step: 2; fonts: &face();
                                 reading: bind!(values, Inputs::Gain, "{} dB");
-                            };
+                            }
                         }}
                     },
                 )

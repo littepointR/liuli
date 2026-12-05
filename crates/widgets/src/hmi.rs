@@ -257,7 +257,10 @@ pub fn form_row(
 
 /// Declare a collapsible [`accordion_header`] trigger row (`ChevronDown` vs `ChevronRight`).
 #[track_caller]
-#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
+#[cfg_attr(
+    feature = "output-routing",
+    liuli::core::output::page_widget(explicit_key)
+)]
 pub fn accordion_header(
     ui: &mut Children<'_, '_>,
     key: Key,

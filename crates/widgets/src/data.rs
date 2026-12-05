@@ -369,15 +369,48 @@ fn table_body<C: Copy + Into<TextRef>>(
     })
 }
 
+/// A shareable gauge face. Its geometry lives in ROM, independent of the reading.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GaugeDial(WidgetGeometry);
+
+impl GaugeDial {
+    pub const DEFAULT: Self = Self::new(135, 270);
+
+    pub const fn new(start_deg: i16, sweep_deg: i16) -> Self {
+        let geometry = WidgetGeometry {
+            dial: crate::DialAngles::new(start_deg, sweep_deg),
+            ..WidgetGeometry::new(Outline::Circle)
+        };
+        #[cfg(feature = "widget-behaviors")]
+        let geometry = geometry.with_behavior(&GAUGE_BEHAVIOR);
+        Self(geometry)
+    }
+}
+
 /// Configuration for a dial [`gauge`] with radial ticks and indicator needle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct GaugeSpec {
+pub struct GaugeSpec<'a> {
+    pub dial: &'a GaugeDial,
     pub min: i16,
     pub max: i16,
     pub value: i16,
     pub ticks: u8,
     pub diameter: u16,
     pub label: TextRef,
+}
+
+impl Default for GaugeSpec<'_> {
+    fn default() -> Self {
+        Self {
+            dial: &GaugeDial::DEFAULT,
+            min: 0,
+            max: 100,
+            value: 0,
+            ticks: 6,
+            diameter: 88,
+            label: TextRef::Static(""),
+        }
+    }
 }
 
 #[cfg(feature = "widget-behaviors")]
@@ -388,6 +421,7 @@ fn paint_gauge_behavior(
 ) -> Result<PaintOverride, BuildError> {
     let sz = canvas.size();
     let spec = GaugeSpec {
+        dial: &GaugeDial(*props.geometry.unwrap_or(&GaugeDial::DEFAULT.0)),
         min: props.min,
         max: props.max,
         value: props.value,
@@ -407,20 +441,13 @@ static GAUGE_BEHAVIOR: WidgetBehavior = WidgetBehavior {
     on_pointer: None,
 };
 
-#[cfg(feature = "widget-behaviors")]
-static GAUGE_GEOMETRY: WidgetGeometry =
-    WidgetGeometry::new(Outline::Circle).with_behavior(&GAUGE_BEHAVIOR);
-
-#[cfg(not(feature = "widget-behaviors"))]
-static GAUGE_GEOMETRY: WidgetGeometry = WidgetGeometry::new(Outline::Circle);
-
 /// Declare a dial gauge widget (`NodeKind::Custom`) painted with [`paint_gauge`].
 #[track_caller]
 #[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn gauge(
     ui: &mut Children<'_, '_>,
     key: Key,
-    spec: GaugeSpec,
+    spec: GaugeSpec<'static>,
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
     let theme = theme.borrow();
@@ -431,7 +458,7 @@ pub fn gauge(
         key,
         NodeProps {
             series: spec.ticks,
-            geometry: Some(&GAUGE_GEOMETRY),
+            geometry: Some(&spec.dial.0),
             monochrome: Some(theme.is_monochrome()),
             ..NodeProps::new()
                 .width(Length::Px(u32::from(spec.diameter)))
@@ -448,9 +475,9 @@ pub fn gauge(
     )
 }
 
-/// Render a 270-degree dial gauge with ticks, arc indicator, and needle.
+/// Render a dial gauge with ticks, arc indicator, and needle.
 pub fn paint_gauge(
-    spec: GaugeSpec,
+    spec: GaugeSpec<'_>,
     props: &StoredProps,
     canvas: &mut WidgetCanvas<'_>,
 ) -> Result<(), BuildError> {
@@ -470,23 +497,32 @@ pub fn paint_gauge(
         || track == props.accent
         || contrast_ratio_x10(track, props.accent) < 12;
 
+    let angles = spec.dial.0.dial;
     if mono_track {
         canvas.circle(Point::new(cx, cy), radius, None, Some(props.fg), 1)?;
     } else {
-        canvas.arc(Point::new(cx, cy), radius, 135, 270, stroke_w, true, track)?;
-    }
-    let sweep = if props.has_state_motion() {
-        ((270 * canvas.state.anim_progress.clamp(0, 1000) + 500) / 1000) as i16
-    } else {
-        let span = spec.max.abs_diff(spec.min).max(1) as u32;
-        let rel = spec.value.clamp(spec.min, spec.max).abs_diff(spec.min) as u32;
-        ((270 * rel + span / 2) / span) as i16
-    };
-    if sweep > 0 {
         canvas.arc(
             Point::new(cx, cy),
             radius,
-            135,
+            angles.start_deg(),
+            angles.sweep_deg(),
+            stroke_w,
+            true,
+            track,
+        )?;
+    }
+    let sweep = if props.has_state_motion() {
+        angles.travel(canvas.state.anim_progress.clamp(0, 1000) as u16, 1000)
+    } else {
+        let span = spec.max.abs_diff(spec.min);
+        let rel = spec.value.clamp(spec.min, spec.max).abs_diff(spec.min);
+        angles.travel(rel, span)
+    };
+    if sweep != 0 {
+        canvas.arc(
+            Point::new(cx, cy),
+            radius,
+            angles.start_deg(),
             sweep,
             stroke_w,
             true,
@@ -497,15 +533,21 @@ pub fn paint_gauge(
     let tick_count = spec.ticks.max(2);
     let r_out = i32::from(radius);
     let r_in = (r_out - 5).max(1);
+    let intervals = if angles.sweep_deg().unsigned_abs() == 360 {
+        tick_count
+    } else {
+        tick_count - 1
+    };
     for t in 0..tick_count {
-        let deg = 135 + (270 * i32::from(t)) / i32::from(tick_count - 1);
+        let deg = i32::from(angles.start_deg())
+            + i32::from(angles.sweep_deg()) * i32::from(t) / i32::from(intervals);
         let (s, c) = sin_cos_q12(deg);
         let p0 = Point::new(cx + ((r_in * c) >> 12), cy + ((r_in * s) >> 12));
         let p1 = Point::new(cx + ((r_out * c) >> 12), cy + ((r_out * s) >> 12));
         canvas.line(p0, p1, props.fg, 1, false)?;
     }
 
-    let needle_deg = 135 + i32::from(sweep);
+    let needle_deg = i32::from(angles.start_deg()) + i32::from(sweep);
     let (ns, nc) = sin_cos_q12(needle_deg);
     let r_needle = (r_out - 4).max(2);
     let tip = Point::new(cx + ((r_needle * nc) >> 12), cy + ((r_needle * ns) >> 12));

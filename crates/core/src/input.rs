@@ -217,7 +217,7 @@ impl InputSpec {
         ..Self::READ_ONLY
     };
 
-    /// Focusable 2D pointer-captured control (`arc_knob`, XY pad, interactive chart).
+    /// Focusable 2D pointer-captured control (arc slider, XY pad, interactive chart).
     pub const CANVAS_2D: Self = Self {
         focusable: true,
         editable: true,

@@ -9,35 +9,115 @@ use syn::{
 pub fn declaration(attr: TokenStream, function: ItemFn) -> Result<TokenStream> {
     // A themed parent can be constructed by the provider without the page
     // compiler depending on the widgets crate (or its Cargo dependency name).
-    let adapter = if attr.is_empty() {
-        None
-    } else {
-        let path: Path = syn::parse2(attr)?;
-        Some(quote!($crate::#path))
-    };
+    use syn::parse::Parser;
+    let options =
+        syn::punctuated::Punctuated::<syn::Meta, Token![,]>::parse_terminated.parse2(attr)?;
+    let mut adapter = None;
+    let mut explicit_key = false;
+    let mut component = false;
+    let mut alias = None;
+    for option in options {
+        if let syn::Meta::NameValue(n) = &option
+            && n.path.is_ident("name")
+            && let Expr::Path(p) = &n.value
+            && let Some(id) = p.path.get_ident()
+        {
+            if !id.to_string().starts_with(char::is_uppercase)
+                || alias.replace(id.clone()).is_some()
+            {
+                return Err(Error::new_spanned(
+                    id,
+                    "expected one uppercase control name",
+                ));
+            }
+            continue;
+        }
+        let syn::Meta::Path(path) = option else {
+            return Err(Error::new_spanned(
+                option,
+                "expected a control name, parent adapter or component",
+            ));
+        };
+        if path.is_ident("explicit_key") {
+            if explicit_key {
+                return Err(Error::new_spanned(path, "duplicate explicit_key option"));
+            }
+            explicit_key = true;
+        } else if path.is_ident("component") {
+            if component {
+                return Err(Error::new_spanned(path, "duplicate component option"));
+            }
+            component = true;
+        } else if path.leading_colon.is_some() && adapter.is_none() {
+            adapter = Some(quote!(#path));
+        } else if adapter.is_none() {
+            adapter = Some(quote!($crate::#path));
+        } else {
+            return Err(Error::new_spanned(path, "expected one parent adapter"));
+        }
+    }
     let name = &function.sig.ident;
     let visibility = &function.vis;
+    let export = matches!(visibility, syn::Visibility::Public(_)).then(|| quote!(#[macro_export]));
     let schema = format_ident!("__liuli_widget_{}", name);
+    let parent = if component {
+        if adapter.is_some() {
+            return Err(Error::new_spanned(
+                name,
+                "a component factory has no parent adapter",
+            ));
+        }
+        None
+    } else {
+        if function.sig.inputs.is_empty() {
+            return Err(Error::new_spanned(
+                name,
+                "expected a parent argument, or a component factory",
+            ));
+        }
+        Some(function.sig.inputs.iter().position(is_parent).unwrap_or(0))
+    };
     let mut fields = Vec::new();
-    for arg in function.sig.inputs.iter().skip(1) {
+    for (i, arg) in function.sig.inputs.iter().enumerate() {
         let FnArg::Typed(arg) = arg else {
             return Err(Error::new_spanned(arg, "expected a free widget builder"));
         };
+        if Some(i) == parent {
+            continue;
+        }
         let Pat::Ident(pat) = &*arg.pat else {
             return Err(Error::new_spanned(arg, "widget arguments need names"));
         };
         fields.push(&pat.ident);
     }
+    let alias = alias.map(|id| quote!(#visibility use #name as #id;));
     Ok(quote! {
         #function
         #[doc(hidden)]
-        #[macro_export]
+        #export
         macro_rules! #schema {
-            ([$($emit:tt)*] $($args:tt)*) => { $($emit)*!([#adapter] [#(#fields),*] $($args)*) };
+            ([$($emit:tt)*] $($args:tt)*) => { $($emit)*!([#adapter] [#parent] #explicit_key [#(#fields),*] $($args)*) };
         }
         #[doc(hidden)]
         #visibility use #schema as #name;
+        #alias
     })
+}
+
+fn is_parent(arg: &FnArg) -> bool {
+    let FnArg::Typed(arg) = arg else { return false };
+    let syn::Type::Reference(reference) = &*arg.ty else {
+        return false;
+    };
+    let syn::Type::Path(ty) = &*reference.elem else {
+        return false;
+    };
+    reference.mutability.is_some()
+        && ty
+            .path
+            .segments
+            .last()
+            .is_some_and(|s| s.ident == "Children" || s.ident == "ThemedUi")
 }
 
 pub struct Call(pub TokenStream);
@@ -51,6 +131,13 @@ impl Parse for Call {
         } else {
             Some(adapter.parse()?)
         };
+        let position;
+        bracketed!(position in input);
+        let position = position
+            .parse::<Option<syn::LitInt>>()?
+            .map(|n| n.base10_parse::<usize>())
+            .transpose()?;
+        let explicit_key: syn::LitBool = input.parse()?;
         let schema;
         bracketed!(schema in input);
         let names = schema.parse_terminated(Ident::parse, Token![,])?;
@@ -59,6 +146,24 @@ impl Parse for Call {
         let parent: Expr = input.parse()?;
         input.parse::<Token![,]>()?;
         let theme: Expr = input.parse()?;
+        input.parse::<Token![,]>()?;
+        let default_key;
+        bracketed!(default_key in input);
+        let needs_target = default_key.parse::<Option<Token![!]>>()?.is_some();
+        if needs_target && !names.iter().any(|id| id == "key") {
+            return Err(Error::new_spanned(
+                &path,
+                "this control routes actions from its parts; supply a decoder after the control",
+            ));
+        }
+        let mut default_key: Option<Expr> = if default_key.is_empty() {
+            None
+        } else {
+            Some(default_key.parse()?)
+        };
+        if explicit_key.value {
+            default_key = None;
+        }
         input.parse::<Token![,]>()?;
         let body;
         braced!(body in input);
@@ -80,27 +185,38 @@ impl Parse for Call {
         } else {
             parent
         };
-        let mut args = vec![parent];
+        let mut args = Vec::new();
         for mut id in names {
             if id == "t" {
                 id = Ident::new("theme", id.span());
             }
-            let value = match fields.remove(&id) {
-                Some(v) => v,
-                None if id == "theme" => theme.clone(),
-                None => {
-                    return Err(Error::new_spanned(
-                        &path,
-                        format!("missing widget property `{id}`"),
-                    ));
-                }
-            };
+            let value = fields
+                .remove(&id)
+                .or_else(|| match id.to_string().as_str() {
+                    "theme" => Some(theme.clone()),
+                    "key" => default_key.take(),
+                    _ => None,
+                })
+                .ok_or_else(|| {
+                    Error::new_spanned(&path, format!("missing widget property `{id}`"))
+                })?;
             args.push(value);
         }
         if let Some(id) = fields.keys().next() {
             return Err(Error::new(id.span(), "unknown widget property"));
         }
-        Ok(Self(quote!(#path(#(#args),*))))
+        if let Some(index) = position {
+            if index > args.len() {
+                return Err(Error::new_spanned(
+                    path,
+                    "invalid parent position in control declaration",
+                ));
+            }
+            args.insert(index, parent);
+            Ok(Self(quote!(#path(#(#args),*))))
+        } else {
+            Ok(Self(quote!(#parent.show(#path(#(#args),*)))))
+        }
     }
 }
 
@@ -115,9 +231,29 @@ mod tests {
             ("key: A; key: B;", "duplicate widget property"),
             ("key: A; typo: 2;", "unknown widget property"),
         ] {
-            let call = format!("[] [key, theme] controls::show, ui, theme, {{ {fields} }}");
+            let call =
+                format!("[] [0] false [key, theme] controls::show, ui, theme, [], {{ {fields} }}");
             let error = syn::parse_str::<Call>(&call).err().unwrap();
             assert_eq!(error.to_string(), diagnostic);
+        }
+    }
+
+    #[test]
+    fn generated_key_requires_a_single_implicit_key_contract() {
+        let implicit = "[] [0] false [key] Control, ui, theme, [!AUTO], {}";
+        assert!(syn::parse_str::<Call>(implicit).is_ok());
+        for (call, diagnostic) in [
+            (
+                implicit.replace("false", "true"),
+                "missing widget property `key`",
+            ),
+            (
+                implicit.replace("[key]", "[keys]"),
+                "this control routes actions from its parts",
+            ),
+        ] {
+            let error = syn::parse_str::<Call>(&call).err().unwrap();
+            assert!(error.to_string().starts_with(diagnostic));
         }
     }
 }

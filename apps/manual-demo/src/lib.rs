@@ -209,7 +209,7 @@ const SCENE_HERO_U545: u32 = 0;
 const SCENE_BUTTON: u32 = 1;
 const SCENE_SWITCH_CHECK: u32 = 2;
 const SCENE_SLIDER: u32 = 3;
-const SCENE_ARC_KNOB: u32 = 4;
+const SCENE_ARC_SLIDER: u32 = 4;
 const SCENE_DROPDOWN_ROLLER: u32 = 5;
 const SCENE_SPINBOX: u32 = 6;
 const SCENE_SEGMENTED: u32 = 7;
@@ -405,7 +405,7 @@ fn read_scene(m: &DocModel, source: Source) -> Option<SourceValue<'_>> {
         SCENE_SCROLLING => ScrollInputs::read(m, source),
         SCENE_SWITCH_CHECK | SCENE_THEMES => CheckInputs::read(m, source),
         SCENE_SLIDER => SlideInputs::read(m, source),
-        SCENE_ARC_KNOB => KnobInputs::read(m, source),
+        SCENE_ARC_SLIDER => KnobInputs::read(m, source),
         SCENE_CHART => ChartInputs::read(m, source),
         SCENE_TRANSACTIONS => TxInputs::read(m, source),
         SCENE_INDEV_FOCUS => FocusInputs::read(m, source),
@@ -1124,8 +1124,8 @@ impl App for DocApp {
                 ),
                 (SCENE_SLIDER, 1) => SlideInputs::Value.set(m, arg.clamp(0, 100) as i16),
                 (SCENE_SLIDER, 2) => SlideInputs::Kelvin.set(m, arg.clamp(2700, 6500) as i16),
-                (SCENE_ARC_KNOB, 1) => KnobInputs::Gain.set(m, arg.clamp(0, 100) as i16),
-                (SCENE_ARC_KNOB, 2) => KnobInputs::Mix.set(m, arg.clamp(0, 100) as i16),
+                (SCENE_ARC_SLIDER, 1) => KnobInputs::Gain.set(m, arg.clamp(0, 100) as i16),
+                (SCENE_ARC_SLIDER, 2) => KnobInputs::Mix.set(m, arg.clamp(0, 100) as i16),
                 (SCENE_SPINBOX, 1) => SpinInputs::State.edit(m, |s| s.step_by(arg)),
                 (SCENE_SPINBOX, 2) => SpinInputs::State.edit(m, |s| {
                     s.cycle_digit_cursor(3);
@@ -1261,7 +1261,6 @@ impl App for DocApp {
         let wants = match m.scene {
             SCENE_BUTTON => k == 109,
             SCENE_SLIDER => k == 103,
-            SCENE_ARC_KNOB => k == 110 || k == 111,
             SCENE_DROPDOWN_ROLLER => k == 120,
             SCENE_SPINBOX => k == 100,
             SCENE_SEGMENTED => matches!(k, 101 | 102 | 103),
@@ -1382,18 +1381,6 @@ impl App for DocApp {
                 SCENE_SLIDER => {
                     if key == Key(103) {
                         SlideInputs::Range.edit(m, |s| s.on_pointer(ev.size, ev))
-                    } else {
-                        Change::Unchanged
-                    }
-                }
-                SCENE_ARC_KNOB => {
-                    if matches!(ev.phase, PointerPhase::Down | PointerPhase::Move) {
-                        let v = arc_knob_from_pointer(ev, 0, 100, 1);
-                        if key == Key(110) {
-                            KnobInputs::Gain.set(m, v)
-                        } else {
-                            KnobInputs::Mix.set(m, v)
-                        }
                     } else {
                         Change::Unchanged
                     }
@@ -1529,16 +1516,11 @@ impl App for DocApp {
                     }
                     _ => return Change::Unchanged,
                 },
-                SCENE_ARC_KNOB => {
-                    let delta = match ev.kind {
-                        ActionKind::Adjust(d) => d * 4,
-                        ActionKind::Activate => 10,
-                        _ => return Change::Unchanged,
-                    };
-                    if ev.key == Key(111) {
-                        KnobInputs::Mix.set(m, (m.knob_mix + delta).rem_euclid(101))
-                    } else {
-                        KnobInputs::Gain.set(m, (m.knob_gain + delta).rem_euclid(101))
+                SCENE_ARC_SLIDER => {
+                    match (ev.key, ev.kind) {
+                        (Key(110), ActionKind::SetValue(v)) => KnobInputs::Gain.set(m, v),
+                        (Key(111), ActionKind::SetValue(v)) => KnobInputs::Mix.set(m, v),
+                        _ => Change::Unchanged,
                     }
                 }
                 SCENE_DROPDOWN_ROLLER => {
@@ -2023,7 +2005,6 @@ impl App for DocApp {
             (SCENE_SWITCH_CHECK, 104..=106) => paint_radio(props, st, canvas),
             (SCENE_SLIDER, 103) => paint_range_slider(m.range, props, st, canvas),
             (SCENE_SLIDER, 104) => paint_color_temp_slider(props, st, canvas),
-            (SCENE_ARC_KNOB, 110..=111) => paint_arc_knob(props, st, canvas),
             (SCENE_DROPDOWN_ROLLER, 120) => paint_roller(m.roller, props, st, canvas),
             (SCENE_SPINBOX, 100) => paint_spin_box(m.spin, props, st, canvas),
             (SCENE_SEGMENTED, 101) => paint_pin_input(&m.pin, props, st, canvas),
@@ -2062,6 +2043,7 @@ impl App for DocApp {
                 };
                 paint_gauge(
                     GaugeSpec {
+                        dial: &GaugeDial::DEFAULT,
                         min: 0,
                         max: 100,
                         value: m.gauge_val,
@@ -2188,6 +2170,7 @@ impl App for DocApp {
                 let d = if m.is_micro() { 44 } else { 70 };
                 paint_gauge(
                     GaugeSpec {
+                        dial: &GaugeDial::DEFAULT,
                         min: 0,
                         max: 100,
                         value: 64,
@@ -2261,35 +2244,35 @@ fn doc_view(m: &DocModel) -> impl Scene {
         padding: EdgeInsets::all(pad);
         bg: theme.background;
         match m.scene {
-            SCENE_BUTTON => { mount |ui| view_buttons(m, &mut ThemedUi::new(ui, theme)); }
-            SCENE_SWITCH_CHECK => { mount |ui| view_switch_check(m, &mut ThemedUi::new(ui, theme)); }
-            SCENE_SLIDER => { mount |ui| view_slider(m, &mut ThemedUi::new(ui, theme)); }
-            SCENE_ARC_KNOB => { mount |ui| view_arc_knob(m, &mut ThemedUi::new(ui, theme)); }
-            SCENE_DROPDOWN_ROLLER => { mount |ui| view_dropdown_roller(m, &mut ThemedUi::new(ui, theme)); }
-            SCENE_SPINBOX => { mount |ui| view_spinbox(m, &mut ThemedUi::new(ui, theme)); }
-            SCENE_SEGMENTED => { mount |ui| view_segmented(m, &mut ThemedUi::new(ui, theme)); }
-            SCENE_DATETIME => { mount |ui| view_datetime(m, &mut ThemedUi::new(ui, theme)); }
-            SCENE_CALENDAR => { mount |ui| view_calendar(m, &mut ThemedUi::new(ui, theme)); }
-            SCENE_TEXTBOX_IME => { mount |ui| view_textbox_ime(m, &mut ThemedUi::new(ui, theme)); }
-            SCENE_RICHTEXT => { mount |ui| view_richtext(m, &mut ThemedUi::new(ui, theme)); }
-            SCENE_GAUGE => { mount |ui| view_gauge(m, &mut ThemedUi::new(ui, theme)); }
-            SCENE_CHART => { mount |ui| view_chart(m, &mut ThemedUi::new(ui, theme)); }
-            SCENE_WAVEFORM => { mount |ui| view_waveform(m, &mut ThemedUi::new(ui, theme)); }
-            SCENE_TABLE_LIST => { mount |ui| view_table_list(m, &mut ThemedUi::new(ui, theme)); }
-            SCENE_TABS_NAV => { mount |ui| view_tabs_nav(m, &mut ThemedUi::new(ui, theme)); }
-            SCENE_MENU | SCENE_HERO_U545 | SCENE_MONO_XRAY => { mount |ui| view_menu(m, &mut ThemedUi::new(ui, theme)); }
-            SCENE_HMI => { mount |ui| view_hmi(m, &mut ThemedUi::new(ui, theme)); }
-            SCENE_OVERLAYS => { mount |ui| view_overlays(m, &mut ThemedUi::new(ui, theme)); }
-            SCENE_QRCODE => { mount |ui| view_qrcode(m, &mut ThemedUi::new(ui, theme)); }
-            SCENE_TRANSACTIONS => { mount |ui| view_transactions(m, &mut ThemedUi::new(ui, theme)); }
-            SCENE_LAYOUT => { mount |ui| view_layout(m, &mut ThemedUi::new(ui, theme)); }
-            SCENE_SCROLLING => { mount |ui| view_scrolling(m, &mut ThemedUi::new(ui, theme)); }
-            SCENE_INDEV_FOCUS => { mount |ui| view_indev(m, &mut ThemedUi::new(ui, theme)); }
-            SCENE_THEMES => { mount |ui| view_themes(m, &mut ThemedUi::new(ui, theme)); }
-            SCENE_ANIMATIONS => { mount |ui| view_animations(m, &mut ThemedUi::new(ui, theme)); }
-            SCENE_FONTS_I18N => { mount |ui| view_fonts(m, &mut ThemedUi::new(ui, theme)); }
-            SCENE_IMAGES_LAYERS => { mount |ui| view_layers(m, &mut ThemedUi::new(ui, theme)); }
-            _ => { mount |ui| view_dma_sample(m, &mut ThemedUi::new(ui, theme)); }
+            SCENE_BUTTON => { Buttons { m: m; theme: theme; } }
+            SCENE_SWITCH_CHECK => { SwitchCheck { m: m; theme: theme; } }
+            SCENE_SLIDER => { SliderDemo { m: m; theme: theme; } }
+            SCENE_ARC_SLIDER => { ArcSliderDemo { m: m; theme: theme; } }
+            SCENE_DROPDOWN_ROLLER => { DropdownRoller { m: m; theme: theme; } }
+            SCENE_SPINBOX => { SpinBoxDemo { m: m; theme: theme; } }
+            SCENE_SEGMENTED => { Segmented { m: m; theme: theme; } }
+            SCENE_DATETIME => { Datetime { m: m; theme: theme; } }
+            SCENE_CALENDAR => { CalendarDemo { m: m; theme: theme; } }
+            SCENE_TEXTBOX_IME => { TextboxIme { m: m; theme: theme; } }
+            SCENE_RICHTEXT => { RichTextDemo { m: m; theme: theme; } }
+            SCENE_GAUGE => { Gauge { m: m; theme: theme; } }
+            SCENE_CHART => { ChartDemo { m: m; theme: theme; } }
+            SCENE_WAVEFORM => { Waveform { m: m; theme: theme; } }
+            SCENE_TABLE_LIST => { TableList { m: m; theme: theme; } }
+            SCENE_TABS_NAV => { TabsNavigation { m: m; theme: theme; } }
+            SCENE_MENU | SCENE_HERO_U545 | SCENE_MONO_XRAY => { MenuDemo { m: m; theme: theme; } }
+            SCENE_HMI => { Hmi { m: m; theme: theme; } }
+            SCENE_OVERLAYS => { Overlays { m: m; theme: theme; } }
+            SCENE_QRCODE => { Qrcode { m: m; theme: theme; } }
+            SCENE_TRANSACTIONS => { Transactions { m: m; theme: theme; } }
+            SCENE_LAYOUT => { LayoutDemo { m: m; theme: theme; } }
+            SCENE_SCROLLING => { Scrolling { m: m; theme: theme; } }
+            SCENE_INDEV_FOCUS => { Indev { m: m; theme: theme; } }
+            SCENE_THEMES => { Themes { m: m; theme: theme; } }
+            SCENE_ANIMATIONS => { Animations { m: m; theme: theme; } }
+            SCENE_FONTS_I18N => { Fonts { m: m; theme: theme; } }
+            SCENE_IMAGES_LAYERS => { Layers { m: m; theme: theme; } }
+            _ => { DmaSample { m: m; theme: theme; } }
         }
     }}
 }
@@ -2314,14 +2297,18 @@ const BUTTON_STATUS: Output = text_output!(
     if off { "OFF" } else { "ON" }
 );
 
+#[liuli::page_widget(::liuli_widgets::ThemedUi, name = Buttons)]
 fn view_buttons(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError> {
+    let read = |s| read_scene(m, s);
+    let values = OutputValues::new(&read);
     let t = ui.theme();
     let idx = (m.btn_variant_idx as usize) % BUTTON_VARIANTS.len();
     if m.is_micro() {
         return page! { children(ui.raw()) {
+            values: values;
             Column(Key(10)) {
                 width: Fill; height: Fill; gap: 2; monochrome: t.is_monochrome();
-                mount |ui| with_values(m, |v| { ui.output(Key(100), t.caption(), v, &BUTTON_STATUS) });
+                Label(Key(100)) { props: t.caption(); output: &BUTTON_STATUS; }
                 Row(Key(20)) {
                     width: Fill; height: Content; gap: 3; monochrome: t.is_monochrome();
                     let b0 = t.button_state(BUTTON_VARIANTS[idx].0, !m.disabled_btn);
@@ -2342,7 +2329,13 @@ fn view_buttons(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Build
                         props: t.button(ButtonVariant::Outline).into(); checked: m.disabled_btn;
                         text: TextRef::Static(if m.disabled_btn { "Enable" } else { "Disable" });
                     }
-                    mount badge_button([Key(108), Key(109), Key(110)], TextRef::Static("Alarm"), TextRef::Static("12"), t.danger, t);
+                    liuli_widgets::dsl::BadgeButton {
+                        keys: [Key(108), Key(109), Key(110)];
+                        label: TextRef::Static("Alarm");
+                        badge_text: TextRef::Static("12");
+                        badge_bg: t.danger;
+                        theme: t;
+                    }
                 }
             }
         }};
@@ -2365,9 +2358,10 @@ fn view_buttons(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Build
         28
     };
     page! { children(ui.raw()) {
+        values: values;
         Column(Key(10)) {
             width: Fill; height: Fill; gap: gap; monochrome: t.is_monochrome();
-            mount |ui| with_values(m, |v| { ui.output(Key(100), t.caption(), v, &BUTTON_STATUS) });
+            Label(Key(100)) { props: t.caption(); output: &BUTTON_STATUS; }
             Grid(Key(20)) {
                 width: Fill; height: Content; gap: gap; grid_cols: cols;
                 monochrome: t.is_monochrome();
@@ -2390,18 +2384,26 @@ fn view_buttons(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Build
                     checked: m.disabled_btn;
                     text: TextRef::Static(if m.disabled_btn { "Enable" } else { "Disable" });
                 }
-                mount badge_button([Key(108), Key(109), Key(110)], TextRef::Static("Alarms"), TextRef::Static("12"), t.danger, t);
+                liuli_widgets::dsl::BadgeButton {
+                    keys: [Key(108), Key(109), Key(110)];
+                    label: TextRef::Static("Alarms");
+                    badge_text: TextRef::Static("12");
+                    badge_bg: t.danger;
+                    theme: t;
+                }
             }
         }
     }}
 }
 
+#[liuli::page_widget(::liuli_widgets::ThemedUi, name = SwitchCheck)]
 fn view_switch_check(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError> {
     let read = |s| read_scene(m, s);
     let values = OutputValues::new(&read);
     let t = ui.theme();
     if m.is_micro() {
         page! { children(ui.raw()) {
+            values: values;
             Column(Key(10)) {
                 width: Fill; height: Fill; gap: 3; monochrome: t.is_monochrome();
                 Row(Key(11)) {
@@ -2410,19 +2412,27 @@ fn view_switch_check(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), 
                     Row(Key(201)) {
                         width: Fill; height: Content; gap: 3; align_cross: Align::Center;
                         Label(Key(211)) { width: Fill; height: Content; fg: t.text; font: t.font(); text: "Auto"; }
-                        mount |ui| ThemedUi::new(ui, t).toggle(Key(101), liuli_widgets::bind!(values, CheckInputs::A));
+                        Toggle(Key(101)) { props: t.toggle(false); output: const { &Output::toggle(CheckInputs::A.source()) }; }
                     }
                     Row(Key(202)) {
                         width: Fill; height: Content; gap: 3; align_cross: Align::Center;
                         Label(Key(212)) { width: Fill; height: Content; fg: t.text; font: t.font(); text: "Sync"; }
-                        mount |ui| ThemedUi::new(ui, t).toggle(Key(102), liuli_widgets::bind!(values, CheckInputs::B));
+                        Toggle(Key(102)) { props: t.toggle(false); output: const { &Output::toggle(CheckInputs::B.source()) }; }
                     }
                 }
-                mount checkbox(Key(103), TextRef::Static("Write Lock"), m.chk_a, t);
+                liuli_widgets::dsl::Checkbox(Key(103)) {
+                    label: TextRef::Static("Write Lock");
+                    checked: m.chk_a;
+                    theme: t;
+                }
                 Row(Key(13)) {
                     width: Fill; height: Content; gap: 2; monochrome: t.is_monochrome();
                     for i in 0..3 {
-                        mount radio(Key(104 + i as u32), TextRef::Static(["Lo", "Md", "Hi"][i]), m.radio_idx as usize == i, t);
+                        liuli_widgets::dsl::Radio(Key(104 + i as u32)) {
+                            label: TextRef::Static(["Lo", "Md", "Hi"][i]);
+                            selected: m.radio_idx as usize == i;
+                            theme: t;
+                        }
                     }
                 }
             }
@@ -2441,27 +2451,38 @@ fn view_switch_check(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), 
             ["Slow", "Mid", "Fast"]
         };
         page! { children(ui.raw()) {
+            values: values;
             Column(Key(10)) {
                 width: Fill; height: Fill; gap: gap; monochrome: t.is_monochrome();
-                mount |ui| ThemedUi::new(ui, t).toggle_row(
-                    Key(11),
-                    Key(201),
-                    Key(101),
-                    TextRef::Static(m.txt("Auto Sync", "自动同步")),
-                    liuli_widgets::bind!(values, CheckInputs::A),
-                );
-                mount |ui| ThemedUi::new(ui, t).toggle_row(
-                    Key(12),
-                    Key(202),
-                    Key(102),
-                    TextRef::Static(m.txt("High Contrast", "高对比模式")),
-                    liuli_widgets::bind!(values, CheckInputs::B),
-                );
-                mount checkbox(Key(103), TextRef::Static(m.txt("Write Protect", "锁定关键参数")), m.chk_a, t);
+                liuli_widgets::dsl::ToggleRow {
+                    row_key: Key(11);
+                    label_key: Key(201);
+                    toggle_key: Key(101);
+                    label: TextRef::Static(m.txt("Auto Sync", "自动同步"));
+                    checked: liuli_widgets::bind!(values, CheckInputs::A);
+                    theme: t;
+                }
+                liuli_widgets::dsl::ToggleRow {
+                    row_key: Key(12);
+                    label_key: Key(202);
+                    toggle_key: Key(102);
+                    label: TextRef::Static(m.txt("High Contrast", "高对比模式"));
+                    checked: liuli_widgets::bind!(values, CheckInputs::B);
+                    theme: t;
+                }
+                liuli_widgets::dsl::Checkbox(Key(103)) {
+                    label: TextRef::Static(m.txt("Write Protect", "锁定关键参数"));
+                    checked: m.chk_a;
+                    theme: t;
+                }
                 Row(Key(13)) {
                     width: Fill; height: Content; gap: 4; monochrome: t.is_monochrome();
                     for i in 0..3 {
-                        mount radio(Key(104 + i as u32), TextRef::Static(r_labels[i]), m.radio_idx as usize == i, t);
+                        liuli_widgets::dsl::Radio(Key(104 + i as u32)) {
+                            label: TextRef::Static(r_labels[i]);
+                            selected: m.radio_idx as usize == i;
+                            theme: t;
+                        }
                     }
                 }
             }
@@ -2516,6 +2537,7 @@ fn view_switch_check(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), 
     })
 }
 
+#[liuli::page_widget(::liuli_widgets::ThemedUi, name = SliderDemo)]
 fn view_slider(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError> {
     let t = ui.theme();
     let gap = if m.is_micro() || m.is_compact_h() {
@@ -2533,13 +2555,18 @@ fn view_slider(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildE
             Column(Key(10)) {
                 width: Fill; height: Fill; gap: gap; monochrome: t.is_monochrome();
                 Label(Key(100)) { props: t.caption(); output: if m.is_micro() { &SHORT } else { &LONG }; }
-                mount |ui| with_values(m, |v| number_editor(ui, Key(101), 0..=100, liuli_widgets::bind!(v, SlideInputs::Value), 5, t));
+                liuli_widgets::dsl::NumberEditor(Key(101)) { range: 0..=100; value: liuli_widgets::bind!(values, SlideInputs::Value); step: 5; theme: t; }
                 if !m.is_micro() {
-                    mount |ui| with_values(m, |v| number_editor(ui, Key(102), 0..=100, liuli_widgets::bind!(v, SlideInputs::Tick), 10, t));
+                    liuli_widgets::dsl::NumberEditor(Key(102)) { range: 0..=100; value: liuli_widgets::bind!(values, SlideInputs::Tick); step: 10; theme: t; }
                 }
-                mount range_slider(Key(103), m.range, Length::Fill(1), t);
+                liuli_widgets::dsl::RangeSlider(Key(103)) { state: m.range; width: Length::Fill(1); theme: t; }
                 if !m.is_micro() {
-                    mount color_temp_slider(Key(104), m.kelvin, 2700, 6500, t);
+                    liuli_widgets::dsl::ColorTempSlider(Key(104)) {
+                        kelvin: m.kelvin;
+                        min_k: 2700;
+                        max_k: 6500;
+                        theme: t;
+                    }
                 }
             }
         }}
@@ -2563,7 +2590,8 @@ fn view_slider(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildE
     })
 }
 
-fn view_arc_knob(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError> {
+#[liuli::page_widget(::liuli_widgets::ThemedUi, name = ArcSliderDemo)]
+fn view_arc_slider(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError> {
     let t = ui.theme();
     let d: u16 = if m.is_micro() {
         42
@@ -2591,27 +2619,33 @@ fn view_arc_knob(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Buil
                 Row(Key(11)) {
                     width: Fill; height: Fill; justify: Justify::SpaceAround;
                     align_cross: Align::Center; monochrome: t.is_monochrome();
-                    mount arc_knob(Key(110), d, 0..=100, m.knob_gain, 5, TextRef::Static("GAIN"), t);
-                    mount arc_knob(Key(111), d, 0..=100, m.knob_mix, 5, TextRef::Static("MIX"), t);
+                    Slider(Key(110)) {
+                        props: t.slider(0);
+                        track: SliderTrack::ARC;
+                        size: (Px(u32::from(d)), Px(u32::from(d)));
+                        range: 0..=100;
+                        value: m.knob_gain;
+                        step: 5;
+                        text: "GAIN"; fg: t.text; font: t.font();
+                        output: &const { output!(value(NodeKind::Slider), [x = KnobInputs::Gain.source()], x) };
+                    }
+                    Slider(Key(111)) {
+                        props: t.slider(0);
+                        track: SliderTrack::ARC;
+                        size: (Px(u32::from(d)), Px(u32::from(d)));
+                        range: 0..=100;
+                        value: m.knob_mix;
+                        step: 5;
+                        text: "MIX"; fg: t.text; font: t.font();
+                        output: &const { output!(value(NodeKind::Slider), [x = KnobInputs::Mix.source()], x) };
+                    }
                 }
             }
         }}
-    })?;
-    with_values(m, |v| {
-        ui.raw().bind_output(
-            Key(110),
-            v,
-            &const { output!(value(NodeKind::Custom), [x = KnobInputs::Gain.source()], x) },
-        )?;
-        ui.raw().bind_output(
-            Key(111),
-            v,
-            &const { output!(value(NodeKind::Custom), [x = KnobInputs::Mix.source()], x) },
-        )?;
-        Ok(())
     })
 }
 
+#[liuli::page_widget(::liuli_widgets::ThemedUi, name = DropdownRoller)]
 fn view_dropdown_roller(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError> {
     let t = ui.theme();
     let micro_opts = [
@@ -2634,9 +2668,20 @@ fn view_dropdown_roller(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(
                 Column(Key(11)) {
                     width: Fill; height: Content; gap: 3; monochrome: t.is_monochrome();
                     Label(Key(101)) { props: t.caption(); text: TextRef::Static("UART Baud"); }
-                    mount dropdown([Key(102), Key(103), Key(104)], 110, &micro_opts, m.dropdown, t);
+                    liuli_widgets::dsl::Dropdown {
+                        keys: [Key(102), Key(103), Key(104)];
+                        item_base_key: 110;
+                        options: &micro_opts;
+                        state: m.dropdown;
+                        theme: t;
+                    }
                 }
-                mount roller(Key(120), Length::Px(54), 54, m.roller, t);
+                liuli_widgets::dsl::Roller(Key(120)) {
+                    width: Length::Px(54);
+                    height: 54;
+                    state: m.roller;
+                    theme: t;
+                }
             }
         }};
     }
@@ -2656,9 +2701,20 @@ fn view_dropdown_roller(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(
                         "UART Baud (Dropdown)"
                     });
                 }
-                mount dropdown([Key(102), Key(103), Key(104)], 110, &full_opts, m.dropdown, t);
+                liuli_widgets::dsl::Dropdown {
+                    keys: [Key(102), Key(103), Key(104)];
+                    item_base_key: 110;
+                    options: &full_opts;
+                    state: m.dropdown;
+                    theme: t;
+                }
             }
-            mount roller(Key(120), Length::Px(roller_w), roller_h, m.roller, t);
+            liuli_widgets::dsl::Roller(Key(120)) {
+                width: Length::Px(roller_w);
+                height: roller_h;
+                state: m.roller;
+                theme: t;
+            }
         }
     }}
 }
@@ -2677,6 +2733,7 @@ impl core::fmt::Display for SpinReading<'_> {
     }
 }
 
+#[liuli::page_widget(::liuli_widgets::ThemedUi, name = SpinBoxDemo)]
 fn view_spinbox(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError> {
     let t = ui.theme();
     const SHORT: Output =
@@ -2690,7 +2747,7 @@ fn view_spinbox(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Build
                 width: Fill; height: Fill; gap: if m.is_micro() { 3 } else { 8 };
                 justify: Justify::Center; monochrome: t.is_monochrome();
                 Label(Key(99)) { props: t.caption(); output: if m.is_micro() { &SHORT } else { &LONG }; }
-                mount spin_box(Key(100), m.spin, Length::Fill(1), t);
+                liuli_widgets::dsl::SpinBox(Key(100)) { state: m.spin; width: Length::Fill(1); theme: t; }
                 if m.is_micro() {
                     Row(Key(11)) {
                         width: Fill; height: Content; gap: 3; monochrome: t.is_monochrome();
@@ -2708,15 +2765,16 @@ fn view_spinbox(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Build
     })
 }
 
+#[liuli::page_widget(::liuli_widgets::ThemedUi, name = Segmented)]
 fn view_segmented(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError> {
     let t = ui.theme();
     page! { children(ui.raw()) {
         Column(Key(10)) {
             width: Fill; height: Fill; justify: Justify::Center; monochrome: t.is_monochrome();
             gap: if m.is_compact_h() { 3 } else { 4 };
-            if !m.is_micro() { mount pin_input(Key(101), &m.pin, Length::Fill(1), t); }
-            mount ipv4_input(Key(102), m.ipv4, Length::Fill(1), t);
-            mount hex_input(Key(103), m.hex, Length::Fill(1), t);
+            if !m.is_micro() { liuli_widgets::dsl::PinInput(Key(101)) { state: &m.pin; width: Length::Fill(1); theme: t; } }
+            liuli_widgets::dsl::Ipv4Input(Key(102)) { state: m.ipv4; width: Fill; theme: t; }
+            liuli_widgets::dsl::HexInput(Key(103)) { state: m.hex; width: Length::Fill(1); theme: t; }
         }
     }}?;
     with_values(m, |v| {
@@ -2729,6 +2787,7 @@ fn view_segmented(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Bui
     })
 }
 
+#[liuli::page_widget(::liuli_widgets::ThemedUi, name = Datetime)]
 fn view_datetime(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError> {
     let t = ui.theme();
     if m.is_micro() {
@@ -2736,8 +2795,13 @@ fn view_datetime(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Buil
             Column(Key(10)) {
                 width: Fill; height: Fill; gap: 4; justify: Justify::Center;
                 monochrome: t.is_monochrome();
-                mount date_picker(Key(101), m.date, Length::Fill(1), 24, t);
-                mount weekday_repeat(Key(104), m.repeat, Length::Fill(1), t);
+                liuli_widgets::dsl::DatePicker(Key(101)) {
+                    state: m.date;
+                    width: Length::Fill(1);
+                    height: 24;
+                    theme: t;
+                }
+                liuli_widgets::dsl::WeekdayRepeat(Key(104)) { state: m.repeat; width: Length::Fill(1); theme: t; }
             }
         }}
     } else {
@@ -2751,11 +2815,21 @@ fn view_datetime(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Buil
                 Row(Key(11)) {
                     width: Fill; height: Px(u32::from(picker_h) + 2); gap: gap;
                     monochrome: t.is_monochrome();
-                    mount date_picker(Key(101), m.date, Length::Fill(1), picker_h, t);
-                    mount time_picker(Key(102), m.time, Length::Fill(1), picker_h, t);
+                    liuli_widgets::dsl::DatePicker(Key(101)) {
+                        state: m.date;
+                        width: Length::Fill(1);
+                        height: picker_h;
+                        theme: t;
+                    }
+                    liuli_widgets::dsl::TimePicker(Key(102)) {
+                        state: m.time;
+                        width: Length::Fill(1);
+                        height: picker_h;
+                        theme: t;
+                    }
                 }
-                mount duration_picker(Key(103), m.dur, Length::Fill(1), t);
-                mount weekday_repeat(Key(104), m.repeat, Length::Fill(1), t);
+                liuli_widgets::dsl::DurationPicker(Key(103)) { state: m.dur; width: Length::Fill(1); theme: t; }
+                liuli_widgets::dsl::WeekdayRepeat(Key(104)) { state: m.repeat; width: Length::Fill(1); theme: t; }
             }
         }}
     }?;
@@ -2765,6 +2839,7 @@ fn view_datetime(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Buil
     })
 }
 
+#[liuli::page_widget(::liuli_widgets::ThemedUi, name = CalendarDemo)]
 fn view_calendar(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError> {
     let t = ui.theme();
     let cal_height = if m.is_micro() {
@@ -2788,13 +2863,19 @@ fn view_calendar(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Buil
             Column(Key(10)) {
                 width: Fill; height: Fill; gap: 4; monochrome: t.is_monochrome();
                 Native(Key(99)) { kind: DATE.kind(); props: t.caption(); output: &DATE; }
-                mount calendar(Key(100), m.cal, Length::Fill(1), cal_height, t);
-                mount |ui| ui.bind_output(Key(100), v, &GRID);
+                liuli_widgets::dsl::Calendar(Key(100)) {
+                    state: m.cal;
+                    width: Length::Fill(1);
+                    height: cal_height;
+                    theme: t;
+                    output: &GRID;
+                }
             }
         }}
     })
 }
 
+#[liuli::page_widget(::liuli_widgets::ThemedUi, name = TextboxIme)]
 fn view_textbox_ime(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError> {
     const EDITOR: Output = output!(widget(NodeKind::Custom), [ref c = ImeInputs::Editor.source()],
         LeafUpdate::new().revision(c.editor.revision()).text(format_args!("{}", c.editor.display_or("input..."))));
@@ -2865,13 +2946,13 @@ fn view_textbox_ime(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), B
                         padding: EdgeInsets::ZERO; text: "Clr";
                     }
                 }
-                mount soft_keyboard(Key(102), &m.ime_ctrl.ime, kb_h, t);
-                mount |ui| ui.bind_output(Key(102), values, &KEYBOARD);
+                liuli_widgets::dsl::SoftKeyboard(Key(102)) { state: &m.ime_ctrl.ime; height: kb_h; theme: t; output: &KEYBOARD; }
             }
         }}
     })
 }
 
+#[liuli::page_widget(::liuli_widgets::ThemedUi, name = RichTextDemo)]
 fn view_richtext(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError> {
     let t = ui.theme();
     let narrow_w = (m.w / 2).clamp(72, 140);
@@ -2929,6 +3010,7 @@ fn view_richtext(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Buil
     }}
 }
 
+#[liuli::page_widget(::liuli_widgets::ThemedUi, name = Gauge)]
 fn view_gauge(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError> {
     let t = ui.theme();
     let d: u32 = if m.is_micro() {
@@ -2985,7 +3067,7 @@ fn view_gauge(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildEr
                     width: Px(d); height: Px(d); fg: t.text; accent: t.accent; bg: t.surface_alt;
                     font: t.font();
                 }
-                mount spinner(Key(104), spin_d, m.now, t);
+                liuli_widgets::dsl::Spinner(Key(104)) { diameter: spin_d; now: m.now; theme: t; }
             }
             Custom(Key(103)) {
                 width: Fill; height: Px(meter_h); range: 0..=100; step: 1; value: m.gauge_val;
@@ -3042,6 +3124,7 @@ fn view_gauge(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildEr
     })
 }
 
+#[liuli::page_widget(::liuli_widgets::ThemedUi, name = ChartDemo)]
 fn view_chart(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError> {
     let t = ui.theme();
     const READING: Output = text_output!(
@@ -3099,6 +3182,7 @@ fn view_chart(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildEr
     })
 }
 
+#[liuli::page_widget(::liuli_widgets::ThemedUi, name = Waveform)]
 fn view_waveform(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError> {
     let t = ui.theme();
     let bot_h = if m.is_micro() {
@@ -3165,6 +3249,7 @@ fn view_waveform(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Buil
     })
 }
 
+#[liuli::page_widget(::liuli_widgets::ThemedUi, name = TableList)]
 fn view_table_list(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError> {
     let t = ui.theme();
     let gap = if m.is_micro() { 2 } else { 4 };
@@ -3179,21 +3264,19 @@ fn view_table_list(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Bu
                 }
             } else {
                 let icon = if m.is_round() { IconKind::None } else { IconKind::Sliders };
-                mount |ui| ThemedUi::new(ui, t).button(
-                    Key(101),
-                    if m.vlist_mode {
+                Button(Key(101)) {
+                    props: t.button(ButtonVariant::Secondary).into(); text: TextRef::from(if m.vlist_mode {
                         "VirtualList (1000 rows)"
                     } else {
                         "DataTable (selectable)"
-                    },
-                    icon,
-                    ButtonVariant::Secondary,
-                );
+                    }); icon: icon;
+                    apply: t.apply_button_hover();
+                }
             }
             if m.vlist_mode {
                 let vp = if m.is_micro() { 40u16 } else if m.is_compact_h() { 96 } else if m.is_round() { 128 } else { 142 };
                 let rh = NonZeroU16::new(if m.is_micro() { 15 } else if m.is_compact_h() { 22 } else { 26 }) .unwrap();
-                widget virtual_list_with_policy {
+                liuli_widgets::dsl::VirtualListWithPolicy {
                     keys: [Key(720), Key(721), Key(722)]; count: 1000;
                     row_height: rh; offset: m.vlist_offset; viewport: vp; policy: ScrollPolicy::FREE;
                     row: slot! { |idx|
@@ -3205,7 +3288,7 @@ fn view_table_list(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Bu
                             text: ui.text_fmt(format_args!("#{:04} CH{} OK", idx + 1, (idx % 4) + 1))?;
                         }
                     };
-                };
+                }
             } else {
                 let state_w = if m.is_micro() { 40 } else { 58 };
                 let cols = [
@@ -3217,12 +3300,13 @@ fn view_table_list(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Bu
                 let r2: &[&str] = &["CAN_2", "12ms"];
                 let rows: &[&[&str]] = if m.is_micro() { &[r0, r1] } else { &[r0, r1, r2] };
                 let row_h = if m.is_micro() { 14 } else if m.is_compact_h() { 20 } else { 26 };
-                mount |ui| with_values(m, |values| { DOC_TABLE.show(ui, values, &cols, rows, row_h, t) });
+                liuli_widgets::dsl::SelectableTable { table: &DOC_TABLE; values: OutputValues::new(&|s| read_scene(m, s)); cols: &cols; rows: rows; row_height: row_h; theme: t; }
             }
         }
     }}
 }
 
+#[liuli::page_widget(::liuli_widgets::ThemedUi, name = TabsNavigation)]
 fn view_tabs_nav(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError> {
     let t = ui.theme();
     let names = if m.w < 230 {
@@ -3248,10 +3332,16 @@ fn view_tabs_nav(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Buil
     page! { children(ui.raw()) {
         Column(Key(10)) {
             width: Fill; height: Fill; gap: if m.is_micro() { 2 } else { 6 }; monochrome: t.is_monochrome();
-            mount tab_strip(Key(100), &tabs, Key(110 + u32::from(m.tabs_idx)), TabLayout::Scroll, t);
-            mount |ui| ThemedUi::new(ui, t).card(card_key, SurfaceSpec::CARD, |card| {
-                if m.is_micro() {
-                    page! { children(card.raw()) {
+            liuli_widgets::dsl::TabStrip(Key(100)) {
+                items: &tabs;
+                selected: Key(110 + u32::from(m.tabs_idx));
+                layout: TabLayout::Scroll;
+                theme: t;
+            }
+            liuli_widgets::dsl::Card(card_key) {
+                spec: SurfaceSpec::CARD;
+                content: slot! {
+                    if m.is_micro() {
                         Row(Key(109)) {
                             width: Fill; height: Content; gap: 4; align_cross: Align::Center; monochrome: t.is_monochrome();
                             Label(label_key) { width: Fill; height: Content; fg: t.text; font: t.font(); text: TextRef::Static(if detail { "Depth = 1" } else { selected }); }
@@ -3260,17 +3350,22 @@ fn view_tabs_nav(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Buil
                                 text: TextRef::Static(if detail { "<-Back" } else { "Push->" });
                             }
                         }
-                    }}
-                } else {
-                    let icon = if m.is_round() { IconKind::None } else if detail { IconKind::Reset } else { IconKind::ChevronRight };
-                    card.paragraph(label_key, TextRef::Static(if detail { "Route Stack Depth = 1" } else { selected }))?;
-                    card.button(button_key, if detail { "<- Pop Back" } else { "Push Detail ->" }, icon, variant)
-                }
-            });
+                    } else {
+                        Label(label_key) { props: t.paragraph(); text: TextRef::Static(if detail { "Route Stack Depth = 1" } else { selected }); }
+                        Button(button_key) {
+                            props: t.button(variant).into(); text: TextRef::Static(if detail { "<- Pop Back" } else { "Push Detail ->" });
+                            icon: if m.is_round() { IconKind::None } else if detail { IconKind::Reset } else { IconKind::ChevronRight };
+                            apply: t.apply_button_hover();
+                        }
+                    }
+                };
+                theme: t;
+            }
         }
     }}
 }
 
+#[liuli::page_widget(::liuli_widgets::ThemedUi, name = MenuDemo)]
 fn view_menu(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError> {
     if m.uses_mono_page() {
         const fn page(p: u8) -> Output {
@@ -3337,6 +3432,7 @@ fn view_menu(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildErr
     })
 }
 
+#[liuli::page_widget(::liuli_widgets::ThemedUi, name = Hmi)]
 fn view_hmi(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError> {
     let t = ui.theme();
     let compact = m.is_compact_h();
@@ -3349,17 +3445,40 @@ fn view_hmi(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildErro
             } else {
                 FormRowSpec::new(TextRef::Static("Sample Rate")).with_icon(IconKind::Sliders)
             };
-            mount form_row(240, form_spec, t, |tr| { tr.toggle(Key(250), t.toggle(m.form_toggle)) });
-            mount accordion_header(Key(200), TextRef::Static(if m.is_micro() { "Diag" } else { "Diagnostics" }), Some(TextRef::Static("2 ch")), m.accordion_open, t);
+            liuli_widgets::dsl::FormRow {
+                base_key: 240;
+                spec: form_spec;
+                theme: t;
+                trailing: slot! { Toggle(Key(250)) { props: t.toggle(m.form_toggle); } };
+            }
+            liuli_widgets::dsl::AccordionHeader(Key(200)) {
+                title: TextRef::Static(if m.is_micro() { "Diag" } else { "Diagnostics" });
+                summary: Some(TextRef::Static("2 ch"));
+                expanded: m.accordion_open;
+                theme: t;
+            }
             if !m.is_micro() {
                 if !compact {
-                    mount tree_row(Key(210), TreeNodeSpec::new(TextRef::Static("Sensor Bus"), 1)
+                    liuli_widgets::dsl::TreeRow(Key(210)) {
+                        spec: TreeNodeSpec::new(TextRef::Static("Sensor Bus"), 1)
                     .with_children(true, m.tree_expanded)
-                    .with_selected(m.tree_expanded), t);
+                    .with_selected(m.tree_expanded);
+                        theme: t;
+                    }
                 }
-                mount wizard_steps(Key(220), &["Init", "Cal", "Run"], m.wizard_step, if compact { 20 } else { 26 }, t);
+                liuli_widgets::dsl::WizardSteps(Key(220)) {
+                    steps: &["Init", "Cal", "Run"];
+                    current: m.wizard_step;
+                    height: if compact { 20 } else { 26 };
+                    theme: t;
+                }
             }
-            mount softkey_bar(280, &["F1", "F2", "F3"], Some(m.wizard_step as usize % 3), t);
+            liuli_widgets::dsl::SoftkeyBar {
+                base_key: 280;
+                labels: &["F1", "F2", "F3"];
+                active_idx: Some(m.wizard_step as usize % 3);
+                theme: t;
+            }
         }
     }}?;
     with_values(m, |v| {
@@ -3372,6 +3491,7 @@ fn view_hmi(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildErro
     })
 }
 
+#[liuli::page_widget(::liuli_widgets::ThemedUi, name = Overlays)]
 fn view_overlays(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError> {
     let t = ui.theme();
     let items = [
@@ -3390,15 +3510,11 @@ fn view_overlays(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Buil
     } else {
         30
     };
-    m.drawer.view(
-        ui.raw(),
-        [Key(950), Key(951), Key(952), Key(953)],
-        &items,
-        m.w as u16,
-        t,
-        |content| {
-            let mut content = ThemedUi::new(content, t);
-            page! { children(content.raw()) {
+    page! { children(ui.raw()) {
+        liuli_widgets::dsl::NavigationDrawer {
+            controller: &m.drawer; keys: [Key(950), Key(951), Key(952), Key(953)];
+            items: &items; viewport_width: m.w as u16; theme: t;
+            content: slot! {
                 Column(Key(10)) {
                     width: Fill; height: Fill; gap: gap; justify: Justify::Center;
                     monochrome: t.is_monochrome();
@@ -3424,29 +3540,27 @@ fn view_overlays(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Buil
                         }
                     }
                     if m.overlay_mode == 1 {
-                        mount dialog(DialogKeys::new([Key(930), Key(933), Key(931), Key(932)]), DialogSpec::confirm(
+                        liuli_widgets::dsl::Dialog {
+                            keys: DialogKeys::new([Key(930), Key(933), Key(931), Key(932)]);
+                            spec: DialogSpec::confirm(
                             if m.is_micro() { "OK" } else { "Confirm Save" },
                             "Cancel",
-                        ), t);
+                        );
+                            theme: t;
+                        }
                     } else {
                         if m.overlay_mode == 2 {
-                            mount |ui| m.sheet.view_responsive(
-                                ui,
-                                [Key(940), Key(941), Key(942)],
-                                t,
-                                |s| {
-                                    s.button(
-                                        Key(945),
-                                        t.primary_button().padding(EdgeInsets::ZERO).text(
-                                            TextRef::Static(if m.is_micro() {
-                                                "Saved"
-                                            } else {
-                                                "Snapshot Saved"
-                                            }),
-                                        ),
-                                    )
-                                },
-                            );
+                            liuli_widgets::dsl::BottomSheet {
+                                controller: &m.sheet;
+                                keys: [Key(940), Key(941), Key(942)];
+                                theme: t;
+                                content: slot! {
+                                    Button(Key(945)) {
+                                        props: t.primary_button().into(); padding: 0;
+                                        text: TextRef::Static(if m.is_micro() { "Saved" } else { "Snapshot Saved" });
+                                    }
+                                };
+                            }
                         }
                     }
                     if m.toast_until.is_some() {
@@ -3454,15 +3568,19 @@ fn view_overlays(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Buil
                             width: Fill; height: Fill; stack_align: StackAlign::BottomCenter;
                             padding: EdgeInsets::all(if m.is_micro() { 3 } else { 8 });
                             overlay_policy: OverlayPolicy::Modeless;
-                            mount toast(Key(960), TextRef::Static(if m.is_micro() { "Saved" } else { "Action Saved" }), t);
+                            liuli_widgets::dsl::Toast(Key(960)) {
+                                text: TextRef::Static(if m.is_micro() { "Saved" } else { "Action Saved" });
+                                theme: t;
+                            }
                         }
                     }
                 }
-            }}
-        },
-    )
+            };
+        }
+    }}
 }
 
+#[liuli::page_widget(::liuli_widgets::ThemedUi, name = Qrcode)]
 fn view_qrcode(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError> {
     let t = ui.theme();
     let qr_sz = if m.is_micro() {
@@ -3493,20 +3611,26 @@ fn view_qrcode(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildE
             Row(Key(10)) {
                 width: Fill; height: Fill; gap: if m.is_micro() { 4 } else { 8 };
                 align_cross: Align::Center; monochrome: t.is_monochrome();
-                mount qr_code(Key(100), &m.qr, qr_sz, t);
-                mount |ui| ui.bind_output(Key(100), values, &MATRIX);
+                liuli_widgets::dsl::QrCode(Key(100)) { qr: &m.qr; side_px: qr_sz; theme: t; output: &MATRIX; }
                 Column(Key(11)) {
                     width: Fill; height: Content; gap: if m.is_micro() { 3 } else { 6 };
                     monochrome: t.is_monochrome();
                     Label(Key(99)) { props: t.caption(); output: if m.is_micro() { &SHORT } else { &LONG }; }
-                    mount |ui| ThemedUi::new(ui, t).button(Key(101), if m.w < 220 { "Next" } else { "Next Payload" }, icon_n, ButtonVariant::Primary);
-                    mount |ui| ThemedUi::new(ui, t).button(Key(102), if m.w < 220 { "ECC" } else { "Toggle ECC" }, icon_e, ButtonVariant::Outline);
+                    Button(Key(101)) {
+                        props: t.button(ButtonVariant::Primary).into(); text: TextRef::from(if m.w < 220 { "Next" } else { "Next Payload" }); icon: icon_n;
+                        apply: t.apply_button_hover();
+                    }
+                    Button(Key(102)) {
+                        props: t.button(ButtonVariant::Outline).into(); text: TextRef::from(if m.w < 220 { "ECC" } else { "Toggle ECC" }); icon: icon_e;
+                        apply: t.apply_button_hover();
+                    }
                 }
             }
         }}
     })
 }
 
+#[liuli::page_widget(::liuli_widgets::ThemedUi, name = Transactions)]
 fn view_transactions(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError> {
     let t = ui.theme();
     const SHORT: Output = text_output!(
@@ -3548,8 +3672,14 @@ fn view_transactions(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), 
                     } else {
                         let icon_p = if m.is_round() { IconKind::None } else { IconKind::Check };
                         let icon_m = if m.is_round() { IconKind::None } else { IconKind::Reset };
-                        mount |ui| ThemedUi::new(ui, t).button(Key(101), "+10 Commit", icon_p, ButtonVariant::Primary);
-                        mount |ui| ThemedUi::new(ui, t).button(Key(102), "-5 Commit", icon_m, ButtonVariant::Secondary);
+                        Button(Key(101)) {
+                            props: t.button(ButtonVariant::Primary).into(); text: TextRef::from("+10 Commit"); icon: icon_p;
+                            apply: t.apply_button_hover();
+                        }
+                        Button(Key(102)) {
+                            props: t.button(ButtonVariant::Secondary).into(); text: TextRef::from("-5 Commit"); icon: icon_m;
+                            apply: t.apply_button_hover();
+                        }
                     }
                 }
             }
@@ -3571,6 +3701,7 @@ fn view_transactions(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), 
     })
 }
 
+#[liuli::page_widget(::liuli_widgets::ThemedUi, name = LayoutDemo)]
 fn view_layout(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError> {
     let t = ui.theme();
     let cols = if m.is_micro() || m.w >= 280 { 3 } else { 2 };
@@ -3601,6 +3732,7 @@ fn view_layout(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildE
     }}
 }
 
+#[liuli::page_widget(::liuli_widgets::ThemedUi, name = Scrolling)]
 fn view_scrolling(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError> {
     let t = ui.theme();
     let gap = if m.is_micro() { 2 } else { 4 };
@@ -3615,7 +3747,9 @@ fn view_scrolling(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Bui
             Column(Key(10)) {
                 width: Fill; height: Fill; gap: gap; monochrome: t.is_monochrome();
                 Label(Key(99)) { props: t.caption(); output: &OFFSET; }
-                mount |ui| ThemedUi::new(ui, t).scroll_y(Key(500), scroll, |list| page! { children(list.raw()) {
+                ScrollY(Key(500)) {
+                    props: scroll; monochrome: t.is_monochrome();
+                    parts: t.parts.resolve(WidgetClass::SCROLLBAR); scroll_policy: t.scroll_policy(ScrollPolicy::FREE);
                     for i in 0..8 {
                         let selected = m.scroll_sel == i as u32;
                         let text = if m.is_micro() { ui.text_fmt(format_args!("Row #{} OK", i + 1))? } else { ui.text_fmt(format_args!("Telemetry Row #{}", i + 1))? };
@@ -3625,18 +3759,20 @@ fn view_scrolling(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Bui
                             icon: if m.is_micro() { IconKind::None } else { IconKind::Waveform };
                         }
                     }
-                }});
+                }
             }
         }}
     })
 }
 
+#[liuli::page_widget(::liuli_widgets::ThemedUi, name = Indev)]
 fn view_indev(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError> {
     let read = |s| read_scene(m, s);
     let values = OutputValues::new(&read);
     let t = ui.theme();
     if m.is_micro() {
         page! { children(ui.raw()) {
+            values: values;
             Column(Key(10)) {
                 width: Fill; height: Fill; gap: 3; justify: Justify::Center;
                 monochrome: t.is_monochrome();
@@ -3646,37 +3782,55 @@ fn view_indev(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildEr
                     Label(Key(200)) {
                         width: Fill; height: Content; fg: t.text; font: t.font(); text: "Focus En";
                     }
-                    mount |ui| ThemedUi::new(ui, t).toggle(Key(101), liuli_widgets::bind!(values, FocusInputs::Checked));
+                    Toggle(Key(101)) { props: t.toggle(false); output: const { &Output::toggle(FocusInputs::Checked.source()) }; }
                 }
-                mount number_editor(Key(102), 0..=100, liuli_widgets::bind!(values, FocusInputs::Value), 5, t);
+                liuli_widgets::dsl::NumberEditor(Key(102)) {
+                    range: 0..=100;
+                    value: liuli_widgets::bind!(values, FocusInputs::Value);
+                    step: 5;
+                    theme: t;
+                }
                 Button(Key(103)) { props: t.button(ButtonVariant::Primary).into(); text: "Reset"; }
             }
         }}
     } else {
         page! { children(ui.raw()) {
+            values: values;
             Column(Key(10)) {
                 width: Fill; height: Fill; gap: 6; justify: Justify::Center;
                 monochrome: t.is_monochrome();
-                mount |ui| ThemedUi::new(ui, t).toggle_row(
-                    Key(11),
-                    Key(200),
-                    Key(101),
-                    TextRef::Static(m.txt("Focus Enable", "焦点链路")),
-                    liuli_widgets::bind!(values, FocusInputs::Checked),
-                );
-                mount number_editor(Key(102), 0..=100, liuli_widgets::bind!(values, FocusInputs::Value), 5, t);
-                mount |ui| ThemedUi::new(ui, t).button( Key(103), "Reset Value", IconKind::Reset, ButtonVariant::Primary, );
+                liuli_widgets::dsl::ToggleRow {
+                    row_key: Key(11);
+                    label_key: Key(200);
+                    toggle_key: Key(101);
+                    label: TextRef::Static(m.txt("Focus Enable", "焦点链路"));
+                    checked: liuli_widgets::bind!(values, FocusInputs::Checked);
+                    theme: t;
+                }
+                liuli_widgets::dsl::NumberEditor(Key(102)) {
+                    range: 0..=100;
+                    value: liuli_widgets::bind!(values, FocusInputs::Value);
+                    step: 5;
+                    theme: t;
+                }
+                Button(Key(103)) {
+                    props: t.button(ButtonVariant::Primary).into(); text: TextRef::from("Reset Value"); icon: IconKind::Reset;
+                    apply: t.apply_button_hover();
+                }
             }
         }}
     }
 }
 
+#[liuli::page_widget(::liuli_widgets::ThemedUi, name = Themes)]
 fn view_themes(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError> {
     let t = ui.theme();
     let names = ["Liuli", "MD1", "MD2", "MD3", "iOS", "Fluent", "Mono"];
     let idx = (m.theme_preset_idx as usize) % names.len();
     if m.is_micro() {
+        let read = |s| read_scene(m, s);
         page! { children(ui.raw()) {
+            values: OutputValues::new(&read);
             Column(Key(10)) {
                 width: Fill; height: Fill; gap: 3; justify: Justify::Center;
                 monochrome: t.is_monochrome();
@@ -3693,28 +3847,17 @@ fn view_themes(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildE
                         text: TextRef::Static(if m.dark { "Light" } else { "Dark" });
                     }
                 }
-                mount |ui| ThemedUi::new(ui, t).card(Key(110), SurfaceSpec::CARD, |card| {
-                    card.row(
-                        Key(115),
-                        NodeProps::new()
-                            .width(Length::Fill(1))
-                            .height(Length::Content)
-                            .gap(4)
-                            .align_cross(Align::Center),
-                        |r| {
-                            with_values(m, |v| {
-                                r.toggle(Key(113), liuli_widgets::bind!(v, CheckInputs::A))
-                            })?;
-                            r.raw().button(
-                                Key(112),
-                                t.button(ButtonVariant::Primary)
-                                    .width(Length::Fill(1))
-                                    .padding(EdgeInsets::symmetric(4, 1))
-                                    .text(TextRef::Static("Action")),
-                            )
-                        },
-                    )
-                });
+                liuli_widgets::dsl::Card(Key(110)) {
+                    spec: SurfaceSpec::CARD;
+                    content: slot! {
+                        Row(Key(115)) {
+                            width: Fill; height: Content; gap: 4; align_cross: Align::Center; monochrome: t.is_monochrome();
+                            Toggle(Key(113)) { props: t.toggle(false); output: const { &Output::toggle(CheckInputs::A.source()) }; }
+                            Button(Key(112)) { props: t.primary_button().into(); width: Fill; padding: EdgeInsets::symmetric(4, 1); text: "Action"; }
+                        }
+                    };
+                    theme: t;
+                }
             }
         }}
     } else {
@@ -3799,6 +3942,7 @@ fn view_themes(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildE
     }
 }
 
+#[liuli::page_widget(::liuli_widgets::ThemedUi, name = Animations)]
 fn view_animations(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError> {
     let t = ui.theme();
     let names = ["SlideLeft", "SlideUp", "ZoomIn", "Pop", "Bounce", "Flip"];
@@ -3823,18 +3967,21 @@ fn view_animations(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Bu
                     text: TextRef::Static(if narrow { "Next ->" } else { "Trigger ->" });
                 }
             }
-            mount |ui| ThemedUi::new(ui, t).card(Key(700), SurfaceSpec::CARD, |card| {
-                let s = card
-                    .raw()
-                    .text_fmt(format_args!("Page #{}", m.anim_page_num))?;
-                card.title(Key(701), s)?;
-                card.progress_bar(Key(702), ((m.anim_page_num as i16) * 33).min(100))
-            });
-            mount |ui| m.trans.frame().apply(ui, Key(700));
+            liuli_widgets::dsl::Card(Key(700)) {
+                apply: m.trans.frame().apply();
+                spec: SurfaceSpec::CARD;
+                content: slot! {
+                    Label(Key(701)) { props: t.title(); text: ui.text_fmt(format_args!("Page #{}", m.anim_page_num))?; }
+                    ProgressBar(Key(702)) { props: t.progress_bar(((m.anim_page_num as i16) * 33).min(100)); }
+                };
+                theme: t;
+            }
+
         }
     }}
 }
 
+#[liuli::page_widget(::liuli_widgets::ThemedUi, name = Fonts)]
 fn view_fonts(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError> {
     let t = ui.theme();
     page! { children(ui.raw()) {
@@ -3862,18 +4009,20 @@ fn view_fonts(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildEr
                     checked: m.font_script == 2; text: "Deva";
                 }
             }
-            Custom(Key(110)) { width: Fill; height: Fill; bg: t.surface; clickable: true; }
             let rev = u32::from(m.field.as_ref().map_or(1, |f| f.revision() + 1)) + u32::from(m.font_script) * 100;
-            mount |ui| ui.set_custom_rev(Key(110), rev);
+            Custom(Key(110)) { width: Fill; height: Fill; bg: t.surface; clickable: true; revision: rev; }
             if !m.is_micro() && !m.is_compact_h() {
-                mount |ui| ThemedUi::new(ui, t).card(Key(120), SurfaceSpec::CARD, |card| {
-                    card.caption(Key(121), TextRef::Static("GlyphCache + BiDi Shaping"))
-                });
+                liuli_widgets::dsl::Card(Key(120)) {
+                    spec: SurfaceSpec::CARD;
+                    content: slot! { Label(Key(121)) { props: t.caption(); text: "GlyphCache + BiDi Shaping"; } };
+                    theme: t;
+                }
             }
         }
     }}
 }
 
+#[liuli::page_widget(::liuli_widgets::ThemedUi, name = Layers)]
 fn view_layers(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError> {
     let t = ui.theme();
     let narrow = m.w < 260;
@@ -3919,33 +4068,27 @@ fn view_layers(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildE
                         output: &STAMP;
                     }
                 }
-                mount |ui| ThemedUi::new(ui, t).with_effects(
-                    if m.panel.is_monochrome() {
+                liuli_widgets::dsl::EffectsScope {
+                    effects: if m.panel.is_monochrome() {
                         EffectsConfig::FLAT
                     } else {
                         EffectsConfig::GLASS
-                    },
-                    |gc| {
-                        gc.surface_column(
-                            Key(99),
-                            spec,
-                            NodeProps::new()
-                                .size(Length::Fill(1), Length::Fill(1))
-                                .padding(EdgeInsets::all(if m.is_micro() { 2 } else { 6 })),
-                            |inner| {
-                                inner.raw().custom(
-                                    Key(100),
-                                    NodeProps::new().size(Length::Fill(1), Length::Fill(1)),
-                                )
-                            },
-                        )
-                    },
-                );
+                    };
+                    content: slot! {
+                        liuli_widgets::dsl::SurfaceColumn(Key(99)) {
+                            spec: spec;
+                            base: NodeProps::new().size(Length::Fill(1), Length::Fill(1)).padding(EdgeInsets::all(if m.is_micro() { 2 } else { 6 }));
+                            content: slot! { Custom(Key(100)) { width: Fill; height: Fill; } };
+                        }
+                    };
+                    theme: t;
+                }
             }
         }}
     })
 }
 
+#[liuli::page_widget(::liuli_widgets::ThemedUi, name = DmaSample)]
 fn view_dma_sample(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError> {
     let t = ui.theme();
     page! { children(ui.raw()) {

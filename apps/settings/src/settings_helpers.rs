@@ -45,6 +45,7 @@ pub(crate) fn setting_row_props(t: &Theme, density: RowDensity, clickable: bool)
     row_p
 }
 
+#[liuli::page_widget(name = AddRowLabel)]
 pub(crate) fn add_row_label(
     ui: &mut Children<'_, '_>,
     key: Key,
@@ -87,6 +88,7 @@ pub(crate) const fn reset_dialog_keys(
         .with_actions_row(actions)
 }
 
+#[liuli::page_widget(name = ResetModal)]
 pub(crate) fn build_reset_modal(
     ui: &mut Children<'_, '_>,
     dialog_keys: DialogKeys,

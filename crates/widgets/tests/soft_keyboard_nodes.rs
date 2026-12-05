@@ -341,7 +341,7 @@ fn wizard_steps_row_supports_more_than_six_steps_and_long_cjk_labels() {
 }
 
 #[test]
-fn multiline_zero_height_self_measures_and_theme_measured_helpers_scale() {
+fn multiline_respects_explicit_height_and_measures_content_with_widget_behaviors() {
     let f = fonts();
     let t = Theme::LIGHT;
     let small_ctl = t.min_control_height_measured(&f, FontId::Small12);
@@ -355,7 +355,10 @@ fn multiline_zero_height_self_measures_and_theme_measured_helpers_scale() {
             >= TextMeasurer::line_height(&f, FontId::Body16) as u16
     );
 
-    struct MleModel(MultiLineState<64>);
+    struct MleModel {
+        state: MultiLineState<64>,
+        height: u16,
+    }
     struct MleApp;
     impl App for MleApp {
         type Model = MleModel;
@@ -374,7 +377,16 @@ fn multiline_zero_height_self_measures_and_theme_measured_helpers_scale() {
             layout(
                 Key(1),
                 Props::new().size(Length::Fill(1), Length::Fill(1)),
-                move |ui| multi_line_editor(ui, Key(2), Length::Fill(1), 0, &m.0, Theme::LIGHT),
+                move |ui| {
+                    multi_line_editor(
+                        ui,
+                        Key(2),
+                        Length::Fill(1),
+                        m.height,
+                        &m.state,
+                        Theme::LIGHT,
+                    )
+                },
             )
         }
 
@@ -385,18 +397,18 @@ fn multiline_zero_height_self_measures_and_theme_measured_helpers_scale() {
             canvas: &mut WidgetCanvas<'_>,
         ) -> Result<(), BuildError> {
             if key == Key(2) {
-                paint_multi_line_editor(&m.0, props, canvas.state, canvas)?;
+                paint_multi_line_editor(&m.state, props, canvas.state, canvas)?;
             }
             Ok(())
         }
     }
 
-    let measure_mle = |txt: &str, font: FontId| -> u32 {
+    let measure_mle = |txt: &str, font: FontId, height: u16| -> u32 {
         let mut storage = Box::new(Storage::new());
         let state = MultiLineState::<64>::from_text(txt).with_font(font);
         let mut app = AppSession::<MleApp>::new(
             &mut storage,
-            MleModel(state),
+            MleModel { state, height },
             fonts(),
             Size::new(200, 200),
             InstantMs(0),
@@ -412,9 +424,13 @@ fn multiline_zero_height_self_measures_and_theme_measured_helpers_scale() {
             .h
     };
 
-    let h1 = measure_mle("one", FontId::Small12);
-    let h3 = measure_mle("one\ntwo\nthree", FontId::Small12);
-    let h1_body = measure_mle("one", FontId::Body16);
-    assert!(h3 > h1);
-    assert!(h1_body >= h1);
+    assert_eq!(measure_mle("one\ntwo\nthree", FontId::Small12, 36), 36);
+    #[cfg(feature = "widget-behaviors")]
+    {
+        let h1 = measure_mle("one", FontId::Small12, 0);
+        let h3 = measure_mle("one\ntwo\nthree", FontId::Small12, 0);
+        let h1_body = measure_mle("one", FontId::Body16, 0);
+        assert!(h3 > h1);
+        assert!(h1_body >= h1);
+    }
 }

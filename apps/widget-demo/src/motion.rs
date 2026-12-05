@@ -83,11 +83,21 @@ impl Motion {
         page! { children(ui.raw()) {
             Row(Key(405)) {
                 width: Fill; height: Px(t.control_height().into()); gap: t.spacing(); monochrome: t.is_monochrome();
-                mount |ui| ThemedUi::new(ui, t).button(Key(406), label, IconKind::None, ButtonVariant::Primary);
-                mount |ui| ThemedUi::new(ui, t).button(Key(407), "Rewind", IconKind::Reset, ButtonVariant::Secondary);
+                Button(Key(406)) {
+                    props: t.button(ButtonVariant::Primary).into(); text: TextRef::from(label); icon: IconKind::None;
+                    apply: t.apply_button_hover();
+                }
+                Button(Key(407)) {
+                    props: t.button(ButtonVariant::Secondary).into(); text: TextRef::from("Rewind"); icon: IconKind::Reset;
+                    apply: t.apply_button_hover();
+                }
             }
             Label(Key(408)) { props: t.caption(); text: "Fade length"; }
-            mount |ui| ThemedUi::new(ui, t).tabs(Key(409), &DURATIONS_UI, DURATIONS_UI[self.duration].0);
+            liuli_widgets::dsl::Tabs(Key(409)) {
+                items: &DURATIONS_UI;
+                selected: DURATIONS_UI[self.duration].0;
+                theme: t;
+            }
         }}
     }
 }

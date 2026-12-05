@@ -82,6 +82,7 @@ pub fn build(
                 |hero| {
                     // Left: Retained Material::GLASS + Projection(12) RLE L565 Cassette Bitmap
                     page! { children(hero) {
+                        values: values;
                         Column(Key(730)) {
                             width: Fill;
                             height: if model.scrollable() { Length::Px((h * 42 / 100).clamp(156, 232)) } else { Length::Fill(1) };
@@ -99,24 +100,11 @@ pub fn build(
                             } else {
                                 Compositor::default()
                             });
-                            mount |ui| ThemedUi::new(ui, theme.with_effects(EffectsConfig::GLASS))
-                            .surface_column(
-                                Key(731),
-                                spec,
-                                NodeProps::new()
-                                    .width(Length::Fill(1))
-                                    .height(Length::Fill(1))
-                                    .padding(EdgeInsets::all(6)),
-                                |inner| {
-                                    inner.custom(
-                                        IMAGE,
-                                        NodeProps::new()
-                                            .size(Length::Fill(1), Length::Fill(1))
-                                            .clickable(true),
-                                    )?;
-                                    inner.raw().bind_output(IMAGE, values, &IMAGE_OUTPUT)
-                                },
-                            );
+                            liuli_widgets::dsl::SurfaceColumn(Key(731)) {
+                                spec: spec; theme: theme.with_effects(EffectsConfig::GLASS);
+                                base: NodeProps::new().width(Length::Fill(1)).height(Length::Fill(1)).padding(EdgeInsets::all(6));
+                                content: slot! { Custom(IMAGE) { width: Fill; height: Fill; clickable: true; monochrome: theme.is_monochrome(); output: &IMAGE_OUTPUT; } };
+                            }
                             Row(Key(733)) {
                                 width: Fill; height: Content; gap: 6;
                                 Button(Key(734)) {
@@ -166,8 +154,8 @@ pub fn build(
                                     stack_align: StackAlign::Center; text_align: TextAlign::Center; bg: theme.accent;
                                     fg: model.accent_fg(theme); radius: 8; font: FontId::Body16;
                                     text: TextRef::Static(crate::transition_name( TransitionKind::ALL[model.preset_index], ));
+                                    apply: model.preview.frame().apply();
                                 }
-                                mount |ui| model.preview.frame().apply(ui, Key(475));
                             }
                         }
                     }}
@@ -311,73 +299,18 @@ pub fn build(
                                     )
                                 },
                             )?;
-                            let build_footer = |r: &mut Children<'_, '_>, tight: bool| {
-                                let bw = if tight {
-                                    Length::Content
-                                } else {
-                                    Length::Fill(1)
-                                };
-                                let px = if tight { 8 } else { 0 };
-                                r.button(
-                                    Key(604),
-                                    model
-                                        .styled_button(ButtonVariant::Outline, theme)
-                                        .width(bw)
-                                        .height(Length::Px(btn_h))
-                                        .padding(EdgeInsets::symmetric(px, 0))
-                                        .font(FontId::Small12)
-                                        .text(TextRef::Static(if model.local_slow {
-                                            c.motion_local_slow
-                                        } else {
-                                            c.motion_local_inherit
-                                        })),
-                                )?;
-                                r.button(
-                                    Key(611),
-                                    model
-                                        .styled_button(ButtonVariant::Outline, theme)
-                                        .width(bw)
-                                        .height(Length::Px(btn_h))
-                                        .padding(EdgeInsets::symmetric(px, 0))
-                                        .font(FontId::Small12)
-                                        .text(TextRef::Static(
-                                            i18n::CURVE_NAMES[model.curve_preset as usize],
-                                        )),
-                                )?;
-                                const MOTION: Output = output!(
-                                    widget(NodeKind::Button),
-                                    [index = super::GraphicsField::PageMotion.source()],
-                                    LeafUpdate::new().text(format_args!(
-                                        "{}",
-                                        i18n::PAGE_TRANS_NAMES
-                                            [index % i18n::PAGE_TRANS_NAMES.len()]
-                                    ))
-                                );
-                                r.output(
-                                    Key(615),
-                                    model
-                                        .styled_button(ButtonVariant::Outline, theme)
-                                        .width(bw)
-                                        .height(Length::Px(btn_h))
-                                        .padding(EdgeInsets::symmetric(px, 0))
-                                        .font(FontId::Small12)
-                                        .into(),
-                                    values,
-                                    &MOTION,
-                                )
-                            };
                             if model.is_narrow() {
                                 page! { children(mcol) {
                                     Grid(Key(616)) {
                                         width: Fill; height: Content; gap: 4; grid_cols: 2;
-                                        mount build_footer(false);
+                                        MotionFooter { model: model; theme: theme; btn_h: btn_h; tight: false; }
                                     }
                                 }}
                             } else {
                                 page! { children(mcol) {
                                     Row(Key(616)) {
                                         width: Fill; height: Content; gap: 6;
-                                        mount build_footer(true);
+                                        MotionFooter { model: model; theme: theme; btn_h: btn_h; tight: true; }
                                     }
                                 }}
                             }
@@ -471,4 +404,69 @@ pub fn paint(
         606 => paint_meter(props, canvas),
         _ => Ok(()),
     }
+}
+
+#[liuli::page_widget(name = MotionFooter)]
+fn motion_footer(
+    r: &mut Children<'_, '_>,
+    model: &super::ShowcaseView<'_, '_>,
+    theme: Theme,
+    btn_h: u32,
+    tight: bool,
+) -> Result<(), BuildError> {
+    let c = i18n::copy(model.locale);
+    let values = model.outputs;
+
+    let bw = if tight {
+        Length::Content
+    } else {
+        Length::Fill(1)
+    };
+    let px = if tight { 8 } else { 0 };
+    r.button(
+        Key(604),
+        model
+            .styled_button(ButtonVariant::Outline, theme)
+            .width(bw)
+            .height(Length::Px(btn_h))
+            .padding(EdgeInsets::symmetric(px, 0))
+            .font(FontId::Small12)
+            .text(TextRef::Static(if model.local_slow {
+                c.motion_local_slow
+            } else {
+                c.motion_local_inherit
+            })),
+    )?;
+    r.button(
+        Key(611),
+        model
+            .styled_button(ButtonVariant::Outline, theme)
+            .width(bw)
+            .height(Length::Px(btn_h))
+            .padding(EdgeInsets::symmetric(px, 0))
+            .font(FontId::Small12)
+            .text(TextRef::Static(
+                i18n::CURVE_NAMES[model.curve_preset as usize],
+            )),
+    )?;
+    const MOTION: Output = output!(
+        widget(NodeKind::Button),
+        [index = super::GraphicsField::PageMotion.source()],
+        LeafUpdate::new().text(format_args!(
+            "{}",
+            i18n::PAGE_TRANS_NAMES[index % i18n::PAGE_TRANS_NAMES.len()]
+        ))
+    );
+    r.output(
+        Key(615),
+        model
+            .styled_button(ButtonVariant::Outline, theme)
+            .width(bw)
+            .height(Length::Px(btn_h))
+            .padding(EdgeInsets::symmetric(px, 0))
+            .font(FontId::Small12)
+            .into(),
+        values,
+        &MOTION,
+    )
 }

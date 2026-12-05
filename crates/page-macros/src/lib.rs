@@ -20,7 +20,11 @@ mod theme;
 mod widgets;
 
 /// Publish the names of a widget builder's arguments alongside the function.
-/// Its first argument is the parent. No runtime registration is needed.
+/// `name = ControlName` exports a name for page declarations. Builders receive
+/// `Children` or `ThemedUi`; `component` publishes a factory returning `Component`
+/// with its own capacity contract. No runtime registration is needed.
+/// Use `explicit_key` for a builder that derives part keys from `key`.
+/// A parent adapter such as `ThemedUi` can be specified alongside it.
 #[proc_macro_attribute]
 pub fn page_widget(attr: TokenStream, input: TokenStream) -> TokenStream {
     widgets::declaration(attr.into(), parse_macro_input!(input as syn::ItemFn))

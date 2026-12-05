@@ -1,8 +1,9 @@
+use crate::settings_helpers::ResetModal;
 use liuli::prelude::*;
 
 use crate::model::{SettingsModel, SettingsMsg};
 use crate::pages;
-use crate::settings_helpers::{build_reset_modal, reset_dialog_keys, resolve_reset_modal};
+use crate::settings_helpers::{reset_dialog_keys, resolve_reset_modal};
 use crate::theme::{DARK_THEME, LIGHT_THEME, Theme};
 
 pub const SAMPLE_INTERVAL_MS: u64 = 1000;
@@ -624,22 +625,23 @@ fn terminal_layout(
             width: Fill; height: Fill;
             Column(tk::MAIN_COL) {
                 width: Fill; height: Fill; align_cross: Align::Stretch;
-                mount build_tab_bar(model.active_page, t);
+                PageTabBar { active_page: model.active_page; theme: t; }
                 match model.active_page {
-                    PageId::Dashboard => { mount |ui| pages::dashboard::build_dashboard(model, values, ui, t); }
-                    PageId::Settings => { mount |ui| pages::settings::build_settings(model, values, ui, t); }
-                    PageId::Diagnostics => { mount |ui| pages::diagnostics::build_diagnostics(model, values, ui, t); }
+                    PageId::Dashboard => { pages::dashboard::Dashboard { _layout: model; values: values; theme: t; } }
+                    PageId::Settings => { pages::settings::Settings { model: model; values: values; theme: t; } }
+                    PageId::Diagnostics => { pages::diagnostics::Diagnostics { model: model; values: values; theme: t; } }
                 }
-                mount build_footer(t);
+                PageFooter { theme: t; }
             }
-            if model.toast.is_some() { mount build_toast_overlay(model.toast.unwrap_or(""), t); }
-            if model.settings.reset_modal_open { mount build_reset_modal(MODAL_DIALOG_KEYS, t); }
+            if model.toast.is_some() { ToastOverlay { text: model.toast.unwrap_or(""); theme: t; } }
+            if model.settings.reset_modal_open { ResetModal { dialog_keys: MODAL_DIALOG_KEYS; theme: t; } }
         }
     }}
     .build(out)
 }
 
 #[inline(never)]
+#[liuli::page_widget(name = PageTabBar)]
 fn build_tab_bar(
     ui: &mut Children<'_, '_>,
     active_page: PageId,
@@ -690,6 +692,7 @@ fn build_tab_bar(
 }
 
 #[inline(never)]
+#[liuli::page_widget(name = PageFooter)]
 fn build_footer(ui: &mut Children<'_, '_>, t: &Theme) -> Result<(), BuildError> {
     use terminal_keys as tk;
     let mut footer_p = NodeProps::new();
@@ -712,6 +715,7 @@ fn build_footer(ui: &mut Children<'_, '_>, t: &Theme) -> Result<(), BuildError> 
 }
 
 #[inline(never)]
+#[liuli::page_widget(name = ToastOverlay)]
 fn build_toast_overlay(
     ui: &mut Children<'_, '_>,
     text: &'static str,

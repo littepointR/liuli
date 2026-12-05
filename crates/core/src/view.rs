@@ -3843,6 +3843,28 @@ impl<'a, 'b> Children<'a, 'b> {
             .ok_or_else(|| b.fail(BuildError::InvalidRange))
     }
 
+    /// Enable gestures requested by a page handler on a provider-built node.
+    /// Keep its focus, edit, capture and disabled state as mounted by the provider.
+    #[cfg(feature = "output-routing")]
+    #[doc(hidden)]
+    pub fn page_gestures(&mut self, key: Key, gestures: InputSpec) -> Result<(), BuildError> {
+        let slot = self.resolve_slot(key)?;
+        let props = &mut self.builder.draft.nodes[slot].props;
+        if gestures.long_press {
+            props.flags |= FLAG_LONG_PRESS;
+        }
+        if gestures.swipeable {
+            props.flags |= FLAG_SWIPE;
+        }
+        if gestures.nav_2d {
+            props.flags |= FLAG_NAV_2D;
+        }
+        if gestures.toggle && props.pointer_capture() == PointerCaptureMode::None {
+            props.ext_flags |= EXT_CAPTURE_TOGGLE;
+        }
+        Ok(())
+    }
+
     /// Decorate an already declared node without changing its layout or order.
     #[cfg_attr(feature = "inspector", track_caller)]
     pub fn decorate(
@@ -4742,8 +4764,14 @@ impl crate::scene::Properties for MountedProperty<'_, '_> {
         props.value = value.clamp(bounds.min, bounds.max);
         Ok(())
     }
-    fn value(&mut self, _: Key, _: NodeKind, value: i16) -> Result<(), BuildError> {
+    fn value(&mut self, _: Key, kind: NodeKind, value: i16) -> Result<(), BuildError> {
         self.builder.record_property_slot(self.slot);
+        let value = if kind == NodeKind::Slider {
+            let range = self.builder.draft.numeric_range(self.slot);
+            value.clamp(range.min, range.max)
+        } else {
+            value
+        };
         self.builder.draft.nodes[self.slot].props.value = value;
         Ok(())
     }

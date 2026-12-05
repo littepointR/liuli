@@ -3,5 +3,8 @@ name = "product-controls"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+page-dsl = ["liuli/output-routing"]
+
 [dependencies]
 liuli = { version = "=1.0.0", path = "../../../crates/liuli", features = ["part-painters"] }

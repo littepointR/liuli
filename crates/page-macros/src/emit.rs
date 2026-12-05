@@ -268,7 +268,7 @@ impl<'a> Compiler<'a> {
             builder.extend(quote!(.input(#input)));
         }
         for (prop, value) in n.props.values() {
-            if crate::native::extension(self, prop, value) {
+            if crate::native::extension(self, n, prop, value) {
                 continue;
             }
             let name = prop.to_string();
@@ -478,7 +478,7 @@ fn child_handles(c: &Child) -> bool {
 fn has_handlers(n: &Node) -> bool {
     !n.handlers.is_empty() || n.children.iter().any(child_handles)
 }
-pub fn handlers(page: &Page, node: &Node, key: &Tokens, locals: &[Ident]) -> Tokens {
+pub fn handlers<P>(page: &Page, node: &Node<P>, key: &Tokens, locals: &[Ident]) -> Tokens {
     if node.handlers.is_empty() {
         return Tokens::new();
     }

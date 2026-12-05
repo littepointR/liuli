@@ -165,8 +165,12 @@ pub(super) fn view(
                     props: full(Length::Content); monochrome: theme.is_monochrome();
                     Column(Key(4)) {
                         width: Fill; height: Content; align_cross: Align::Stretch; monochrome: theme.is_monochrome();
-                        mount |ui| ThemedUi::new(ui, theme).tab_strip(Key(5), &tabs, tabs[page as usize].0,
-                            if locale == Locale::English && !m.presentation.large_text { TabLayout::Columns(3) } else { TabLayout::Scroll });
+                        liuli_widgets::dsl::TabStrip(Key(5)) {
+                            items: &tabs;
+                            selected: tabs[page as usize].0;
+                            layout: if locale == Locale::English && !m.presentation.large_text { TabLayout::Columns(3) } else { TabLayout::Scroll };
+                            theme: theme;
+                        }
                     }
                     Button(Key(13)) {
                         props: theme.button(ButtonVariant::Outline).into(); width: Content;
@@ -177,36 +181,36 @@ pub(super) fn view(
                     Row(Key(80)) {
                         props: full(Length::Content); monochrome: theme.is_monochrome();
                         for i in 0..3 {
-                            mount |ui| ThemedUi::new(ui, theme).button(Key(81 + i as u32),
-                                locale.text(["Ocean", "Leaf", "Plum"][i]), IconKind::None, ButtonVariant::Secondary);
+                            Button(Key(81 + i as u32)) {
+                                props: theme.button(ButtonVariant::Secondary).into(); text: TextRef::from(locale.text(["Ocean", "Leaf", "Plum"][i])); icon: IconKind::None;
+                                apply: theme.apply_button_hover();
+                            }
                         }
                     }
                 }
             }
-            mount |ui| {
-                let viewport = full(Length::Fill(1));
-                let viewport = m.tour.as_ref().map_or(viewport, |tour| viewport.scroll_offset(tour.offset));
-                ThemedUi::new(ui, theme).scroll_y(Key(6 + page as u32), viewport, |ui| {
-                    ui.column(Key(20), Props::new().size(Length::Fill(1), Length::Content)
-                        .align_cross(Align::Stretch).gap(8).padding(EdgeInsets::all(8)), |ui| match page {
-                            Page::Profile => profile(m, ui, values),
-                            Page::Analytics => analytics(m, ui, values),
-                            Page::Shop => shop(m, ui, values),
-                        })
-                })
-            };
+            PageViewport { m: m; values: values; page: page; theme: theme; }
             if m.editing.is_some() && page == Page::Profile {
-                mount |ui| build_keyboard(ui, m, values, keyboard_header, control, theme);
+                Keyboard {
+                    m: m;
+                    values: values;
+                    keyboard_header: keyboard_header;
+                    control: control;
+                    theme: theme;
+                }
             }
         }
-        mount |ui| m.birthday.overlay_with_day_fields(ui, theme, &date_labels, |ui, key| {
-            let program = if key == m.birthday.calendar_key() { &BIRTH_GRID } else { &BIRTH_MONTH };
-            ui.bind_output(key, values, program)
-        });
+        liuli_widgets::dsl::DateFieldOverlay {
+            controller: &m.birthday; theme: theme; labels: &date_labels;
+            day_fields: slot! { |_, key|
+                bind key => if key == m.birthday.calendar_key() { &BIRTH_GRID } else { &BIRTH_MONTH };
+            };
+        }
     }}
     .build(out)
 }
 
+#[liuli::page_widget(name = Keyboard)]
 fn build_keyboard(
     ui: &mut Children<'_, '_>,
     m: &Model,
@@ -268,8 +272,13 @@ fn profile(
             Label(Key(27)) { props: t.paragraph(); text: locale.text("Embedded systems designer").into(); }
             Label(Key(28)) { props: t.caption(); text: locale.text("elena@smith.com").into(); }
             Label(Key(29)) { props: t.caption(); text: locale.text("+79 246 123 4567").into(); }
-            mount |ui| ThemedUi::new(ui, t).button(Key(30), locale.text("Log out"), IconKind::None, ButtonVariant::Secondary);
-            mount |ui| ThemedUi::new(ui, t).button_enabled(Key(31), locale.text("Invite"), IconKind::None, ButtonVariant::Secondary, false);
+            Button(Key(30)) {
+                props: t.button(ButtonVariant::Secondary).into(); text: TextRef::from(locale.text("Log out")); icon: IconKind::None;
+                apply: t.apply_button_hover();
+            }
+            Button(Key(31)) {
+                props: t.button_state(ButtonVariant::Secondary, false).into(); text: TextRef::from(locale.text("Invite")); icon: IconKind::None;
+            }
         }
         Column(Key(40)) {
             props: panel; monochrome: t.is_monochrome();
@@ -279,22 +288,48 @@ fn profile(
             Label(Key(51)) { props: t.caption(); text: locale.text("Password").into(); }
             Custom(PROFILE_PASSWORD) { props: liuli_widgets::ime::text_box_props(&t); checked: m.editing == Some(PROFILE_PASSWORD); output: &PASSWORD_TEXT; }
             Label(Key(53)) { props: t.caption(); text: locale.text("Gender").into(); }
-            mount |ui| ThemedUi::new(ui, t).dropdown([Key(54), Key(55), Key(56)], 59, &["Male", "Female", "Other"].map(|s| locale.text(s)), m.gender);
+            liuli_widgets::dsl::Dropdown {
+                keys: [Key(54), Key(55), Key(56)];
+                item_base_key: 59;
+                options: &["Male", "Female", "Other"].map(|s| locale.text(s));
+                state: m.gender;
+                theme: t;
+            }
             Label(Key(63)) { props: t.caption(); text: locale.text("Birthday").into(); }
-            mount |ui| m.birthday.field(&mut ThemedUi::new(ui, t));
+            liuli_widgets::dsl::DateField { controller: &m.birthday; theme: t; }
         }
         Column(Key(64)) {
             props: panel; monochrome: t.is_monochrome();
             Label(Key(65)) { props: t.title(); text: locale.text("Your skills").into(); }
             Label(Key(66)) { props: t.caption(); text: locale.text("Experience").into(); }
-            mount |ui| liuli_widgets::slider_readout(&mut ThemedUi::new(ui, t), Key(67), 0..=100, 1,
-                liuli_widgets::bind!(values, ProfileInputs::Experience, "{}%"), m.measurer());
-            mount |ui| ThemedUi::new(ui, t).toggle_row(Key(71), Key(72), Key(68), locale.text("Team player").into(), liuli_widgets::bind!(values, ProfileInputs::TeamPlayer));
-            mount |ui| ThemedUi::new(ui, t).toggle_row(Key(73), Key(74), Key(69), locale.text("Hard-working").into(), liuli_widgets::bind!(values, ProfileInputs::HardWorking));
+            liuli_widgets::dsl::SliderReadout(Key(67)) {
+                range: 0..=100;
+                step: 1;
+                reading: liuli_widgets::bind!(values, ProfileInputs::Experience, "{}%");
+                fonts: m.measurer();
+                theme: t;
+            }
+            liuli_widgets::dsl::ToggleRow {
+                row_key: Key(71);
+                label_key: Key(72);
+                toggle_key: Key(68);
+                label: locale.text("Team player").into();
+                checked: liuli_widgets::bind!(values, ProfileInputs::TeamPlayer);
+                theme: t;
+            }
+            liuli_widgets::dsl::ToggleRow {
+                row_key: Key(73);
+                label_key: Key(74);
+                toggle_key: Key(69);
+                label: locale.text("Hard-working").into();
+                checked: liuli_widgets::bind!(values, ProfileInputs::HardWorking);
+                theme: t;
+            }
         }
     }}
 }
 
+#[liuli::page_widget(::liuli_widgets::ThemedUi, name = ChartDemo)]
 fn chart(
     values: OutputValues<'_>,
     m: &Model,
@@ -342,8 +377,8 @@ fn analytics(
         values: values;
         Grid(Key(200)) {
             grid_cols: columns; props: full(Length::Content); monochrome: t.is_monochrome();
-            mount |ui| chart(values, m, &mut ThemedUi::new(ui, t), REVENUE, "Revenue");
-            mount |ui| chart(values, m, &mut ThemedUi::new(ui, t), VISITORS, "Unique visitors");
+            ChartDemo(REVENUE) { values: values; m: m; title: "Revenue"; theme: t; }
+            ChartDemo(VISITORS) { values: values; m: m; title: "Unique visitors"; theme: t; }
         }
         Grid(Key(210)) {
             grid_cols: if columns == 2 { 3 } else { 1 }; props: full(Length::Content); monochrome: t.is_monochrome();
@@ -397,11 +432,11 @@ fn shop(
             }
             Label(Key(284)) { props: t.caption(); text: locale.text("17% growth this week").into(); }
         }
-        mount |ui| chart(values, m, &mut ThemedUi::new(ui, t), SUMMARY, "Sales by category");
+        ChartDemo(SUMMARY) { values: values; m: m; title: "Sales by category"; theme: t; }
         Column(Key(290)) {
             props: card(t).into(); monochrome: t.is_monochrome();
             Label(Key(291)) { props: t.title(); text: locale.text("Top products").into(); }
-            mount |ui| super::products::product_rows(&mut ThemedUi::new(ui, t), m.products, m.presentation);
+            super::products::ProductRows { products: m.products; presentation: m.presentation; theme: t; }
         }
         Column(Key(390)) {
             props: card(t).into(); monochrome: t.is_monochrome();
@@ -409,10 +444,44 @@ fn shop(
             for i in 0..NOTICE_OUTPUTS.len() {
                 let key = Key(400 + i as u32);
                 let program = NOTICE_OUTPUTS[i];
-                mount liuli_widgets::inputs::checkbox_enabled(key, locale.text(notifications[i]).into(),
-                    program.is_none() && m.notices[i], program.is_some(), t);
-                mount |ui| match program { Some(p) => ui.bind_output(key, values, p), None => Ok(()) };
+                liuli_widgets::dsl::CheckboxEnabled(key) {
+                    label: locale.text(notifications[i]).into();
+                    checked: program.is_none() && m.notices[i];
+                    enabled: program.is_some();
+                    theme: t;
+                    output: program;
+                }
             }
         }
     }}
+}
+
+#[liuli::page_widget(name = PageViewport)]
+fn page_viewport(
+    ui: &mut Children<'_, '_>,
+    m: &Model,
+    values: OutputValues<'_>,
+    page: Page,
+    theme: Theme,
+) -> Result<(), BuildError> {
+    let viewport = full(Length::Fill(1));
+    let viewport = m
+        .tour
+        .as_ref()
+        .map_or(viewport, |tour| viewport.scroll_offset(tour.offset));
+    ThemedUi::new(ui, theme).scroll_y(Key(6 + page as u32), viewport, |ui| {
+        ui.column(
+            Key(20),
+            Props::new()
+                .size(Length::Fill(1), Length::Content)
+                .align_cross(Align::Stretch)
+                .gap(8)
+                .padding(EdgeInsets::all(8)),
+            |ui| match page {
+                Page::Profile => profile(m, ui, values),
+                Page::Analytics => analytics(m, ui, values),
+                Page::Shop => shop(m, ui, values),
+            },
+        )
+    })
 }

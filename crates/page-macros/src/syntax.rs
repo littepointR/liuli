@@ -13,9 +13,6 @@ mod kw {
     syn::custom_keyword!(fragment);
     syn::custom_keyword!(bounded);
     syn::custom_keyword!(variants);
-    syn::custom_keyword!(show);
-    syn::custom_keyword!(mount);
-    syn::custom_keyword!(widget);
     syn::custom_keyword!(include);
     syn::custom_keyword!(bind);
     syn::custom_keyword!(from);
@@ -61,11 +58,7 @@ pub enum Dynamic {
     },
     NamedWidget {
         path: Path,
-        props: Vec<(Ident, Expr)>,
-        action: Option<Box<Expr>>,
-    },
-    Call {
-        call: Box<Expr>,
+        node: Box<Node<Vec<(Ident, Expr)>>>,
         action: Option<Box<Expr>>,
     },
     Match {
@@ -85,11 +78,6 @@ pub enum Dynamic {
         sample: Option<Box<Expr>>,
         children: Vec<Child>,
     },
-    Widget {
-        component: bool,
-        build: Box<Expr>,
-        action: Option<Box<Expr>>,
-    },
 }
 
 pub struct Handler {
@@ -98,10 +86,22 @@ pub struct Handler {
     pub message: Expr,
 }
 
-pub struct Node {
+impl Handler {
+    pub fn input_flag(&self) -> Option<&'static str> {
+        match self.variant.to_string().as_str() {
+            "LongPress" => Some("long_press"),
+            "SwipeLeft" | "SwipeRight" => Some("swipeable"),
+            "Toggle" => Some("toggle"),
+            "Nav" => Some("nav_2d"),
+            _ => None,
+        }
+    }
+}
+
+pub struct Node<P = BTreeMap<String, (Ident, Expr)>> {
     pub kind: Ident,
     pub key: Option<Expr>,
-    pub props: BTreeMap<String, (Ident, Expr)>,
+    pub props: P,
     pub handlers: Vec<Handler>,
     pub children: Vec<Child>,
 }
@@ -130,7 +130,7 @@ impl Parse for Page {
         } else {
             None
         };
-        let mut root = node(input, Ident::new("Root", name.span()))?;
+        let mut root = native_node(input, Ident::new("Root", name.span()))?;
         let inputs = match root.props.remove("inputs") {
             Some((_, Expr::Path(path))) => Some(path.path),
             Some((_, expr)) => {
@@ -291,55 +291,6 @@ fn child(input: ParseStream) -> Result<Child> {
         let fragment = input.parse()?;
         input.parse::<Token![;]>()?;
         Ok(Child::Dynamic(Dynamic::Include(fragment)))
-    } else if input.peek(kw::show) || input.peek(kw::mount) || input.peek(kw::widget) {
-        let component = input.peek(kw::show);
-        let call = input.peek(kw::widget);
-        input.parse::<Ident>()?;
-        let fork = input.fork();
-        if call && fork.call(Path::parse_mod_style).is_ok() && fork.peek(syn::token::Brace) {
-            let path = input.call(Path::parse_mod_style)?;
-            let body;
-            braced!(body in input);
-            let mut props = Vec::new();
-            while !body.is_empty() {
-                let name = body.parse()?;
-                body.parse::<Token![:]>()?;
-                props.push((name, body.parse()?));
-                body.parse::<Token![;]>()?;
-            }
-            let action = if input.peek(Token![=>]) {
-                input.parse::<Token![=>]>()?;
-                Some(input.parse()?)
-            } else {
-                None
-            };
-            input.parse::<Token![;]>()?;
-            return Ok(Child::Dynamic(Dynamic::NamedWidget {
-                path,
-                props,
-                action,
-            }));
-        }
-        let build = Box::new(input.parse()?);
-        let action = if input.peek(Token![=>]) {
-            input.parse::<Token![=>]>()?;
-            Some(Box::new(input.parse()?))
-        } else {
-            None
-        };
-        input.parse::<Token![;]>()?;
-        Ok(Child::Dynamic(if call {
-            Dynamic::Call {
-                call: build,
-                action,
-            }
-        } else {
-            Dynamic::Widget {
-                component,
-                build,
-                action,
-            }
-        }))
     } else if input.peek(Token![for]) {
         input.parse::<Token![for]>()?;
         let index = input.parse()?;
@@ -392,27 +343,40 @@ fn child(input: ParseStream) -> Result<Child> {
             children: children(input)?,
         })
     } else {
-        let kind: Ident = input.parse()?;
-        if !is_container(&kind)
-            && !matches!(
-                kind.to_string().as_str(),
-                "Button"
-                    | "Label"
-                    | "Slider"
-                    | "Toggle"
-                    | "ProgressBar"
-                    | "Sparkline"
-                    | "Tab"
-                    | "Custom"
-            )
-            || kind == "Root"
-        {
+        let path: Path = input.parse()?;
+        let kind = path.segments.last().unwrap().ident.clone();
+        if !kind.to_string().starts_with(char::is_uppercase) || path.is_ident("Root") {
             return Err(Error::new(
                 kind.span(),
-                "expected a native control or container; use `show` or `mount` for a composite widget",
+                "expected a control name such as Button or Checkbox",
             ));
         }
-        Ok(Child::Node(Box::new(node(input, kind)?)))
+        let native = path.get_ident().is_some()
+            && (is_container(&kind)
+                || matches!(
+                    kind.to_string().as_str(),
+                    "Button"
+                        | "Label"
+                        | "Slider"
+                        | "Toggle"
+                        | "ProgressBar"
+                        | "Sparkline"
+                        | "Tab"
+                        | "Custom"
+                ));
+        if native {
+            return Ok(Child::Node(Box::new(native_node(input, kind)?)));
+        }
+        let node = Box::new(control_body(input, kind, false)?);
+        let action = if input.peek(Token![=>]) {
+            input.parse::<Token![=>]>()?;
+            let decoder = input.parse()?;
+            input.parse::<Token![;]>()?;
+            Some(decoder)
+        } else {
+            None
+        };
+        Ok(Child::Dynamic(Dynamic::NamedWidget { path, node, action }))
     }
 }
 
@@ -435,30 +399,39 @@ pub fn is_container(kind: &Ident) -> bool {
     )
 }
 
-fn node(input: ParseStream, kind: Ident) -> Result<Node> {
+/// Keep property order for provider slots: when two decoders accept an
+/// event, dispatch follows the order in which the slots were declared.
+fn control_body(
+    input: ParseStream,
+    kind: Ident,
+    container: bool,
+) -> Result<Node<Vec<(Ident, Expr)>>> {
     let key = paren_expr(input)?;
     let body;
     braced!(body in input);
     let mut node = Node {
         kind,
         key,
-        props: BTreeMap::new(),
+        props: Vec::new(),
         handlers: Vec::new(),
         children: Vec::new(),
     };
     while !body.is_empty() {
-        if body.peek(Ident) && body.peek2(Token![:]) {
+        if body.peek(Ident) && body.peek2(Token![:]) && !body.peek2(Token![::]) {
             let prop: Ident = body.parse()?;
+            if prop == "key" {
+                return Err(Error::new(
+                    prop.span(),
+                    "write the key after the control name: Control(KEY) { ... }",
+                ));
+            }
             body.parse::<Token![:]>()?;
             let value = body.parse()?;
             body.parse::<Token![;]>()?;
-            if node
-                .props
-                .insert(prop.to_string(), (prop.clone(), value))
-                .is_some()
-            {
+            if node.props.iter().any(|(name, _)| *name == prop) {
                 return Err(Error::new(prop.span(), "duplicate page property"));
             }
+            node.props.push((prop, value));
         } else if body.peek(Ident) && {
             let fork = body.fork();
             let name: Ident = fork.parse()?;
@@ -468,7 +441,7 @@ fn node(input: ParseStream, kind: Ident) -> Result<Node> {
             let event: Ident = body.parse()?;
             let (variant, takes_arg) = match event.to_string().as_str() {
                 "activated" => ("Activate", false),
-                "changed" if node.kind != "Button" && node.kind != "Label" => ("SetValue", true),
+                "changed" => ("SetValue", true),
                 "toggled" => ("Toggle", false),
                 "dismissed" => ("Dismiss", false),
                 "swiped_left" => ("SwipeLeft", false),
@@ -506,7 +479,7 @@ fn node(input: ParseStream, kind: Ident) -> Result<Node> {
                 arg,
                 message,
             });
-        } else if is_container(&node.kind) {
+        } else if container {
             node.children.push(child(&body)?);
         } else {
             return Err(Error::new(
@@ -515,19 +488,72 @@ fn node(input: ParseStream, kind: Ident) -> Result<Node> {
             ));
         }
     }
-    if !node.props.contains_key("input") {
-        for h in &node.handlers {
-            let flag = match h.variant.to_string().as_str() {
-                "LongPress" => "long_press",
-                "SwipeLeft" | "SwipeRight" => "swipeable",
-                "Toggle" if node.kind != "Toggle" => "toggle",
-                "Nav" => "nav_2d",
-                _ => continue,
-            };
+    Ok(node)
+}
+
+fn native_node(input: ParseStream, kind: Ident) -> Result<Node> {
+    let container = is_container(&kind);
+    let Node {
+        kind,
+        key,
+        props,
+        handlers,
+        children,
+    } = control_body(input, kind, container)?;
+    let mut node = Node {
+        kind,
+        key,
+        props: props
+            .into_iter()
+            .map(|(id, expr)| (id.to_string(), (id, expr)))
+            .collect::<BTreeMap<_, _>>(),
+        handlers,
+        children,
+    };
+    for h in &node.handlers {
+        if h.variant == "SetValue" && (node.kind == "Button" || node.kind == "Label") {
+            return Err(Error::new(
+                h.variant.span(),
+                "event is not supported by this control",
+            ));
+        }
+        if !node.props.contains_key("input")
+            && let Some(flag) = h.input_flag()
+        {
+            if flag == "toggle" && node.kind == "Toggle" {
+                continue;
+            }
             node.props
                 .entry(flag.to_owned())
                 .or_insert_with(|| (Ident::new(flag, h.variant.span()), syn::parse_quote!(true)));
         }
     }
     Ok(node)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn control_declarations_reject_implementation_specific_prefixes() {
+        assert!(
+            syn::parse_str::<super::Page>("[core] page P { Checkbox(K) { checked: false; } }")
+                .is_ok()
+        );
+        for body in [
+            "widget checkbox { key: K; };",
+            "widget checkbox(K);",
+            "show record(id);",
+            "mount drawer.view(keys);",
+            "mount |ui| f(ui);",
+        ] {
+            assert!(syn::parse_str::<super::Page>(&format!("[core] page P {{ {body} }}")).is_err());
+        }
+    }
+
+    #[test]
+    fn qualified_controls_use_the_providers_contract_even_with_a_native_name() {
+        let provider = "[core] page P { kit::Button(K) { changed(v) => Msg::Set(v); } }";
+        assert!(syn::parse_str::<super::Page>(provider).is_ok());
+        assert!(syn::parse_str::<super::Page>(&provider.replace("kit::", "")).is_err());
+    }
 }

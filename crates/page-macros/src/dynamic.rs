@@ -33,28 +33,8 @@ fn call_args(expr: &mut Expr) -> Result<&mut syn::punctuated::Punctuated<Expr, s
         Expr::MethodCall(call) => Ok(&mut call.args),
         _ => Err(Error::new_spanned(
             expr,
-            "expected a widget function or method call",
+            "expected a modifier function or method call",
         )),
-    }
-}
-
-/// `_` places the parent in a non-leading argument or a ThemedUi receiver.
-/// Only expression holes are replaced; type inference (`collect::<Vec<_>>`)
-/// and ignored closure parameters retain their Rust meanings.
-struct ParentArgument<'a> {
-    ui: &'a Ident,
-    supplied: bool,
-}
-
-impl syn::visit_mut::VisitMut for ParentArgument<'_> {
-    fn visit_expr_mut(&mut self, expr: &mut Expr) {
-        if matches!(expr, Expr::Infer(_)) {
-            self.supplied = true;
-            let ui = self.ui;
-            *expr = syn::parse_quote!(#ui);
-        } else {
-            syn::visit_mut::visit_expr_mut(self, expr);
-        }
     }
 }
 
@@ -291,47 +271,6 @@ fn borrow_theme(expr: &Expr) -> Tokens {
 }
 
 impl DynamicPage<'_> {
-    fn widget(&mut self, expr: &Expr, action: Option<&Expr>) -> Result<Code> {
-        use syn::visit_mut::VisitMut;
-        let ui = Ident::new("ui", self.nodes.page.name.span());
-        let mut call = expr.clone();
-        let mut parent = ParentArgument {
-            ui: &ui,
-            supplied: false,
-        };
-        if let Expr::MethodCall(m) = &mut call {
-            parent.visit_expr_mut(&mut m.receiver);
-            *m.receiver = self.runtime(&m.receiver);
-        }
-        let args = call_args(&mut call)?;
-        let mut actions = Tokens::new();
-        for arg in args.iter_mut() {
-            if let Expr::Macro(m) = arg
-                && m.mac.path.is_ident("slot")
-            {
-                let slot = m.mac.parse_body::<Slot>()?;
-                let (callback, routes) = self.slot(slot, &ui)?;
-                *arg = syn::parse2(callback)?;
-                actions.extend(routes);
-            } else {
-                parent.visit_expr_mut(arg);
-                *arg = self.runtime(arg);
-            }
-        }
-        if !parent.supplied {
-            args.insert(0, syn::parse_quote!(#ui));
-        }
-        if let Some(handler) = action {
-            let handler = self.decoder(handler);
-            actions
-                .extend(quote!(if let Some(msg) = (#handler)(__liuli_event) { return Some(msg); }));
-        }
-        Ok(Code {
-            build: quote!(#call?;),
-            actions,
-        })
-    }
-
     fn slot(&mut self, slot: Slot, ui: &Ident) -> Result<(Tokens, Tokens)> {
         let args = slot.args;
         let outer = self.nodes.indices.len();
@@ -421,12 +360,9 @@ impl DynamicPage<'_> {
         e
     }
 
-    fn node(&mut self, n: &Node) -> Result<Code> {
+    fn control_key(&mut self, explicit: Option<&Expr>, ordinal: u32) -> Option<Tokens> {
         let core = &self.nodes.page.core;
-        let ui = Ident::new("ui", self.nodes.page.name.span());
-        let ordinal = self.ordinal;
-        self.ordinal += 1;
-        let key = if let Some(k) = &n.key {
+        Some(if let Some(k) = explicit {
             let k = self.runtime(k);
             quote!(#k)
         } else if let Some(anchor) = self.row_site {
@@ -435,17 +371,43 @@ impl DynamicPage<'_> {
             quote!(__liuli_row_key.sub(#offset + #stride * __LIULI_PAGE_SITES))
         } else if self.repeated != 0 || self.nodes.page.scene && self.nodes.page.name == "children"
         {
-            return Err(Error::new(
-                n.kind.span(),
-                "give a fragment or dynamic row node a stable key",
-            ));
+            return None;
         } else if self.nodes.page.scene && self.nodes.page.name == "fragment" {
             let stride = &self.stride;
             quote!(__liuli_base.sub(1 + #ordinal + #stride * __LIULI_PAGE_SITES))
         } else {
             let stride = &self.stride;
             quote!(#core::view::Key(u32::MAX - (#ordinal + #stride * __LIULI_PAGE_SITES)))
-        };
+        })
+    }
+
+    fn modifier(&mut self, modifier: &Expr, ui: &Ident, key: &Tokens) -> Result<Tokens> {
+        let mut call = self.runtime(modifier);
+        let args = call_args(&mut call)?;
+        args.insert(0, syn::parse_quote!(#key));
+        args.insert(0, syn::parse_quote!(#ui));
+        Ok(quote!(#call?;))
+    }
+
+    fn bind(&mut self, ui: &Ident, key: &Tokens, output: &Expr) -> Tokens {
+        let core = &self.nodes.page.core;
+        let program = self.runtime(output);
+        quote!(if let Some(__liuli_program) = Option::<&'static #core::output::Output>::from(#program) {
+            #ui.bind_output(#key, __liuli_values, __liuli_program)?;
+        })
+    }
+
+    fn node(&mut self, n: &Node) -> Result<Code> {
+        let core = &self.nodes.page.core;
+        let ui = Ident::new("ui", self.nodes.page.name.span());
+        let ordinal = self.ordinal;
+        self.ordinal += 1;
+        let key = self.control_key(n.key.as_ref(), ordinal).ok_or_else(|| {
+            Error::new(
+                n.kind.span(),
+                "give a fragment or dynamic row node a stable key",
+            )
+        })?;
         let mut props = n.props.clone();
         // The output engine assigns one owner to the body and one to the
         // palette. A second independent body input participates in the mount.
@@ -483,11 +445,7 @@ impl DynamicPage<'_> {
         let mut decorations = Tokens::new();
         if let Some((_, modifier)) = props.remove("apply") {
             self.fixed = false;
-            let mut call = self.runtime(&modifier);
-            let args = call_args(&mut call)?;
-            args.insert(0, syn::parse_quote!(__liuli_key));
-            args.insert(0, syn::parse_quote!(#ui));
-            decorations.extend(quote!(#call?;));
+            decorations.extend(self.modifier(&modifier, &ui, &quote!(__liuli_key))?);
         }
         // These are post-mount operations: they allocate in the owner's pools
         // and must go through Children, including during capacity planning.
@@ -504,6 +462,7 @@ impl DynamicPage<'_> {
             ("proximity_hover", "set_proximity_hover"),
             ("edge_pan", "set_edge_pan"),
             ("surface", "decorate"),
+            ("part_overlay", "style_parts"),
             ("revision", "set_custom_rev"),
             ("custom_target", "set_custom_target"),
             ("layout_motion", "set_layout_motion"),
@@ -707,21 +666,63 @@ impl DynamicPage<'_> {
             Child::Dynamic(Dynamic::Local(_)) => unreachable!("scoped in children"),
             Child::Dynamic(Dynamic::Bind { target, output }) => {
                 let key = self.runtime(target);
-                let output = self.runtime(output);
                 Ok(Code {
-                    build: quote!(#ui.bind_output(#key, __liuli_values, #output)?;),
+                    build: self.bind(&ui, &quote!(#key), output),
                     actions: Tokens::new(),
                 })
             }
-            Child::Dynamic(Dynamic::NamedWidget {
-                path,
-                props,
-                action,
-            }) => {
+            Child::Dynamic(Dynamic::NamedWidget { path, node, action }) => {
                 let core = &self.nodes.page.core;
+                let mut schema = path.clone();
+                schema.segments.last_mut().unwrap().arguments = syn::PathArguments::None;
                 let mut fields = Tokens::new();
                 let mut actions = Tokens::new();
-                for (name, expr) in props {
+                let mut modifier = Tokens::new();
+                let mut outputs = Tokens::new();
+                let ordinal = self.ordinal;
+                self.ordinal += 1;
+                let key = self.control_key(node.key.as_ref(), ordinal);
+                let row_root = self.repeated != 0 && self.row_site.is_none() && node.key.is_some();
+                let anchor = row_root.then(|| quote!(let __liuli_row_key = #key;));
+                let mounted_key = node
+                    .key
+                    .as_ref()
+                    .map(|_| quote!(let __liuli_widget_key = #key;));
+                let mounted = if mounted_key.is_some() {
+                    Some(quote!(__liuli_widget_key))
+                } else {
+                    key.clone()
+                };
+                let build_anchor =
+                    row_root.then(|| quote!(let __liuli_row_key = __liuli_widget_key;));
+                let auto_key = if node.key.is_some() {
+                    fields.extend(quote!(key: __liuli_widget_key;));
+                    None
+                } else {
+                    key.as_ref()
+                };
+                if row_root {
+                    self.row_site = Some(ordinal);
+                }
+                for (name, expr) in &node.props {
+                    if name == "apply" || name == "output" || name == "outputs" {
+                        let target = mounted.as_ref().ok_or_else(|| {
+                            Error::new(name.span(), "give the control a stable target key")
+                        })?;
+                        if name == "apply" {
+                            modifier = self.modifier(expr, &ui, target)?;
+                        } else if name == "output" {
+                            outputs.extend(self.bind(&ui, target, expr));
+                        } else {
+                            let Expr::Array(programs) = expr else {
+                                return Err(Error::new_spanned(expr, "expected [&PROGRAM, ...]"));
+                            };
+                            for program in &programs.elems {
+                                outputs.extend(self.bind(&ui, target, program));
+                            }
+                        }
+                        continue;
+                    }
                     let value = if let Expr::Macro(m) = expr
                         && m.mac.path.is_ident("slot")
                     {
@@ -730,9 +731,45 @@ impl DynamicPage<'_> {
                         callback
                     } else {
                         let value = self.runtime(expr);
-                        quote!(#value)
+                        if name == "width" || name == "height" {
+                            crate::native::length(core, &value)
+                        } else {
+                            quote!(#value)
+                        }
                     };
                     fields.extend(quote!(#name: #value;));
+                }
+                if row_root {
+                    self.row_site = None;
+                }
+                let needs_target =
+                    (!node.handlers.is_empty() || !modifier.is_empty() || !outputs.is_empty())
+                        .then(|| quote!(!));
+                if !node.handlers.is_empty() {
+                    let target = key.as_ref().ok_or_else(|| {
+                        Error::new(
+                            node.kind.span(),
+                            "give the control a stable key, or supply a decoder for its part keys",
+                        )
+                    })?;
+                    if !node.props.iter().any(|(name, _)| name == "input") {
+                        let flags = node
+                            .handlers
+                            .iter()
+                            .filter_map(|h| h.input_flag())
+                            .collect::<BTreeSet<_>>();
+                        if !flags.is_empty() {
+                            let flags = flags
+                                .into_iter()
+                                .map(|flag| Ident::new(flag, node.kind.span()));
+                            modifier.extend(
+                                quote!(#ui.page_gestures(#mounted, #core::input::InputSpec {
+                                #(#flags: true,)* ..#core::input::InputSpec::READ_ONLY
+                            })?;),
+                            );
+                        }
+                    }
+                    actions.extend(handlers(self.nodes.page, node, target, &self.nodes.indices));
                 }
                 if let Some(handler) = action {
                     let handler = self.decoder(handler);
@@ -740,9 +777,10 @@ impl DynamicPage<'_> {
                         quote!(if let Some(msg) = (#handler)(__liuli_event) { return Some(msg); }),
                     );
                 }
+                let actions = (!actions.is_empty()).then(|| quote!({ #anchor #actions }));
                 Ok(Code {
-                    build: quote!(#path!([#core::output::widget_call] #path, #ui, __liuli_theme, {#fields})?;),
-                    actions,
+                    build: quote!({ #mounted_key #build_anchor #schema!([#core::output::widget_call] #path, #ui, __liuli_theme, [#needs_target #auto_key], {#fields})?; #modifier #outputs }),
+                    actions: quote!(#actions),
                 })
             }
             Child::Dynamic(Dynamic::Include(expr)) => {
@@ -753,7 +791,6 @@ impl DynamicPage<'_> {
                     actions: quote!(if let Some(msg) = #core::scene::ActionRoute::dispatch(&(#fragment), __liuli_event) { return Some(msg); }),
                 })
             }
-            Child::Dynamic(Dynamic::Call { call, action }) => self.widget(call, action.as_deref()),
             Child::Node(n) => self.node(n),
             Child::Repeat {
                 index,
@@ -878,30 +915,6 @@ impl DynamicPage<'_> {
                         "use bounded(MAX, sample_at) to plan rows even when the collection is empty",
                     ));
                 };
-                Ok(Code {
-                    build,
-                    actions: quote!(#actions),
-                })
-            }
-            Child::Dynamic(Dynamic::Widget {
-                component,
-                build,
-                action,
-            }) => {
-                let e = self.runtime(build);
-                let build = if *component {
-                    quote!(#ui.show(#e)?;)
-                } else if let Expr::Call(call) = e {
-                    let f = call.func;
-                    let args = call.args;
-                    quote!(#f(#ui, #args)?;)
-                } else {
-                    quote!(#ui.mount_with(#e)?;)
-                };
-                let actions = action.as_ref().map(|handler| {
-                    let handler = self.decoder(handler);
-                    quote!(if let Some(msg) = (#handler)(__liuli_event) { return Some(msg); })
-                });
                 Ok(Code {
                     build,
                     actions: quote!(#actions),

@@ -335,8 +335,8 @@ pub fn build(
                                     240,
                                 );
                                 text: TextRef::Static(if zh { "切块按钮" } else { "Cut Button" });
+                                surface: md2::cut_button_surface(variant);
                             }
-                            mount |ui| ui.decorate(Key(262), md2::cut_button_surface(variant));
                             Button(Key(263)) {
                                 props: theme.control();
                                 border: (theme.border, 0); parts: md2::outlined_input_parts();
@@ -413,13 +413,13 @@ pub fn build(
                             Button(Key(262)) {
                                 props: theme.button(ButtonVariant::Surface).into();
                                 text: TextRef::Static(if zh { "近点高亮" } else { "Reveal Border" });
+                                proximity_hover: 72;
                             }
-                            mount |ui| ui.set_proximity_hover(Key(262), 72);
                             Button(Key(263)) {
                                 props: theme.button(ButtonVariant::Secondary).into();
                                 text: TextRef::Static( if zh { "明亮色块" } else { "Top-Lit Rim" }, );
+                                proximity_hover: 72;
                             }
-                            mount |ui| ui.set_proximity_hover(Key(263), 72);
                         }
                     }}?;
                     #[cfg(feature = "enhanced")]

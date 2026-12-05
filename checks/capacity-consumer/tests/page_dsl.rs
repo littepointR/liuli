@@ -31,23 +31,201 @@ fn badge_action(_: &Model, e: UiAction) -> Option<Msg> {
     (e.key == Key(501) && e.kind == ActionKind::Activate).then_some(Msg::Open)
 }
 
-#[liuli::core::output::page_widget]
-fn accessories(
-    ui: &mut Children<'_, '_>,
-    leading: impl FnOnce(&mut Children<'_, '_>) -> Result<(), BuildError>,
-    trailing: impl FnOnce(&mut Children<'_, '_>) -> Result<(), BuildError>,
-) -> Result<(), BuildError> {
-    leading(ui)?;
-    trailing(ui)
+#[test]
+fn radial_tracks_share_native_slider_values_and_keep_the_full_turn_seam() {
+    use liuli::core::paint::PaintCmd;
+    use liuli_widgets::{GaugeDial, GaugeSpec, SliderTrack};
+
+    const ARC: Key = Key(41);
+    const LINE: Key = Key(42);
+    const GAUGE: Key = Key(43);
+    const RING: SliderTrack = SliderTrack::arc(-90, 360);
+    struct Screen;
+    page! { page DIALS(ROOT) {
+        inputs: Fields;
+        theme: Theme::DARK;
+        Column {
+            Slider(ARC) {
+                track: if open { &SliderTrack::LINEAR } else { &RING };
+                text: "{level} RPM"; size: (Px(64), Px(64));
+                range: 0..=100; step: 5; value: level; changed(v) => Msg::Level(v);
+            }
+            Slider(LINE) {
+                size: (Px(64), Px(20)); range: 0..=100; step: 5; value: level;
+                changed(v) => Msg::Level(v);
+            }
+            liuli_widgets::dsl::Gauge(GAUGE) {
+                spec: GaugeSpec {
+                    dial: &const { GaugeDial::new(45, -360) },
+                    min: 0, max: 100, value: 50, diameter: 64, ticks: 8,
+                    label: TextRef::Static("RPM"),
+                };
+            }
+        }
+    }}
+    impl App for Screen {
+        type Model = Model;
+        type Msg = Msg;
+        DIALS!();
+        fn update(m: &mut Model, msg: Msg, _: InstantMs) -> Change {
+            match msg {
+                Msg::Level(v) => Fields::Level.set(m, v),
+                _ => Change::Unchanged,
+            }
+        }
+    }
+    let model = Model {
+        level: 150,
+        ..Model::default()
+    };
+    assert_eq!(
+        liuli::scene::capacity_full::<Screen>(&model)
+            .unwrap()
+            .tree
+            .nodes,
+        5
+    );
+    let mut storage = Box::new(Storage::new());
+    let mut engine = Engine::<Screen>::new_in_place(
+        &mut storage,
+        model,
+        liuli::text::misc_fixed::MEDIUM_6X10,
+        Rect::new(0, 0, 96, 160),
+        InstantMs(0),
+    )
+    .unwrap();
+    let arc = engine.active_tree().node_by_key(ARC).unwrap();
+    assert_eq!((arc.kind, arc.props.value), (NodeKind::Slider, 100));
+    assert_eq!(arc.props.pointer_capture(), PointerCaptureMode::Free);
+    let rect = arc.layout_rect;
+    let line = engine.active_tree().node_by_key(LINE).unwrap();
+    assert_eq!(
+        (line.props.pointer_capture(), line.props.value),
+        (PointerCaptureMode::LinearX, 100)
+    );
+    let arcs = engine.active_commands().as_slice();
+    assert!(arcs.iter().any(|c| matches!(
+        c,
+        PaintCmd::Arc {
+            start_deg: 45,
+            sweep_deg: -360,
+            ..
+        }
+    )));
+    assert!(arcs.iter().any(|c| matches!(
+        c,
+        PaintCmd::Arc {
+            start_deg: 45,
+            sweep_deg: -180,
+            ..
+        }
+    )));
+
+    let id = PointerId(1);
+    let point = |x, y| Point::new(rect.x + 32 + x, rect.y + 32 + y);
+    for (i, (input, expected)) in [
+        (
+            RawInput::PointerDown {
+                id,
+                pos: point(28, 0),
+            },
+            25,
+        ),
+        (
+            RawInput::PointerMove {
+                id,
+                pos: point(0, 28),
+            },
+            50,
+        ),
+        (
+            RawInput::PointerMove {
+                id,
+                pos: point(-28, 0),
+            },
+            75,
+        ),
+        (
+            RawInput::PointerMove {
+                id,
+                pos: point(-3, -28),
+            },
+            100,
+        ),
+        (
+            RawInput::PointerMove {
+                id,
+                pos: point(0, 0),
+            },
+            100,
+        ),
+        (
+            RawInput::PointerMove {
+                id,
+                pos: point(3, -28),
+            },
+            100,
+        ),
+        (
+            RawInput::PointerUp {
+                id,
+                pos: point(3, -28),
+            },
+            100,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        engine
+            .try_dispatch(input, InstantMs(1 + i as u64), false)
+            .unwrap();
+        assert_eq!(engine.model().level, expected);
+        for key in [LINE, ARC] {
+            assert_eq!(
+                engine.active_tree().node_by_key(key).unwrap().props.value,
+                expected
+            );
+        }
+        let tree = engine.active_tree();
+        assert_eq!(
+            tree.text_str(tree.node_by_key(ARC).unwrap().props.text()),
+            format!("{expected} RPM")
+        );
+    }
+    engine
+        .try_dispatch(RawInput::Activate, InstantMs(10), false)
+        .unwrap();
+    engine
+        .try_dispatch(RawInput::Adjust(-1), InstantMs(11), false)
+        .unwrap();
+    assert_eq!(engine.model().level, 95);
+
+    engine.try_with_model(|m| m.open = true).unwrap();
+    engine.commit_view(InstantMs(12)).unwrap();
+    let slider = engine.active_tree().node_by_key(ARC).unwrap();
+    assert_eq!(
+        (
+            slider.kind,
+            slider.props.pointer_capture(),
+            slider.props.value
+        ),
+        (NodeKind::Slider, PointerCaptureMode::LinearX, 95)
+    );
+    engine
+        .try_dispatch(RawInput::Adjust(-1), InstantMs(13), false)
+        .unwrap();
+    assert_eq!(engine.model().level, 90);
 }
 
 #[test]
 fn widget_slots_and_reusable_fragments_share_keys_values_and_actions() {
+    use product_controls::Accessories;
     fn panel(model: &Model) -> impl Fragment<Msg> + '_ {
         page! { fragment(Key(300)) {
             inputs: Fields;
             theme: Theme::DARK;
-            widget accessories {
+            Accessories {
                 trailing: slot! {
                     if open {
                         let level = ui.text_fmt(format_args!("{}", model.level))?;
@@ -59,14 +237,17 @@ fn widget_slots_and_reusable_fragments_share_keys_values_and_actions() {
                     }
                 };
                 leading: slot! { ProgressBar(METER) { value: level; } };
-            };
-            widget liuli_widgets::virtual_list {
+            }
+            liuli_widgets::dsl::VirtualList {
                 keys: [Key(70), Key(71), Key(72)]; count: 1000;
                 viewport: 48; offset: 0; row_height: core::num::NonZeroU16::new(16).unwrap();
-                row: slot! { |index| from |key: Key| key.0.checked_sub(1000).filter(|i| *i < 1000);
-                    Button(Key(1000 + index)) { height: Px(16); text: "Row {index}"; activated => Msg::Select(index); }
+                row: slot! { |index| from |key: Key| key.0.checked_sub(row_key(0).0).map(|v| v / 8).filter(|i| *i < 1000);
+                    Accessories(row_key(index)) {
+                        leading: slot! { Button { height: Px(16); text: "Row {index}"; activated => Msg::Select(index); } };
+                        trailing: slot! {};
+                    }
                 };
-            };
+            }
         }}
     }
     page! { page WITH_PANEL(ROOT) { include panel(model); } }
@@ -107,14 +288,20 @@ fn widget_slots_and_reusable_fragments_share_keys_values_and_actions() {
         engine.active_tree().node_by_key(METER).unwrap().props.value,
         43
     );
-    assert!(engine.active_tree().node_by_key(Key(1001)).is_some());
-    assert!(engine.active_tree().node_by_key(Key(1999)).is_none());
+    let row_button = row_key(1).sub(1);
+    assert!(engine.active_tree().node_by_key(row_button).is_some());
+    assert!(engine.active_tree().node_by_key(row_key(999)).is_none());
     assert_eq!(
-        Screen::on_action(engine.model(), click(Key(1001))),
+        Screen::on_action(engine.model(), click(row_button)),
         Some(Msg::Select(1))
     );
-    let button = Key(300).sub(1);
-    assert!(engine.active_tree().node_by_key(button).is_some());
+    let tree = engine.active_tree();
+    let button = tree
+        .nodes
+        .iter()
+        .find(|n| n.occupied && n.kind == NodeKind::Button && tree.text_str(n.props.text()) == "43")
+        .unwrap()
+        .key;
     assert_eq!(
         Screen::on_action(engine.model(), click(button)),
         Some(Msg::Select(91))
@@ -133,7 +320,133 @@ fn widget_slots_and_reusable_fragments_share_keys_values_and_actions() {
     assert_eq!(panel(&model).dispatch(click(button)), None);
     let model = &model;
     let scene = page! { scene(ROOT) { include panel(model); }};
-    assert_eq!(scene.dispatch(click(Key(1001))), Some(Msg::Select(1)));
+    assert_eq!(scene.dispatch(click(row_button)), Some(Msg::Select(1)));
+}
+
+#[test]
+fn native_and_library_controls_route_raw_input_with_the_same_declaration() {
+    use liuli_widgets::dsl::Checkbox;
+    struct Screen;
+    const CHECKED: Output = output!(
+        checked(NodeKind::Custom),
+        [open = Fields::Open.source()],
+        open
+    );
+    page! { page CHOICES(ROOT) {
+        inputs: Fields;
+        theme: Theme::DARK;
+        Column {
+            Button(TOGGLE) { text: "Reset"; activated => Msg::Level(0); }
+            Checkbox {
+                label: TextRef::Static("Remember"); checked: false; output: &CHECKED;
+                activated => Msg::Open; long_pressed => Msg::Level(7);
+            }
+        }
+    }}
+    impl App for Screen {
+        type Model = Model;
+        type Msg = Msg;
+        CHOICES!();
+        fn update(m: &mut Model, msg: Msg, _: InstantMs) -> Change {
+            match msg {
+                Msg::Open => return Fields::Open.set(m, !m.open),
+                Msg::Level(level) => m.level = level,
+                _ => {}
+            }
+            Change::View
+        }
+    }
+    let mut storage = Box::new(Storage::new());
+    let mut engine = Engine::<Screen>::new_in_place(
+        &mut storage,
+        Model::default(),
+        liuli::text::misc_fixed::MEDIUM_6X10,
+        Rect::new(0, 0, 200, 120),
+        InstantMs(0),
+    )
+    .unwrap();
+    let checkbox = engine
+        .active_tree()
+        .nodes
+        .iter()
+        .find(|n| n.occupied && n.kind == NodeKind::Custom)
+        .unwrap();
+    let key = checkbox.key;
+    let pos = Point::new(checkbox.layout_rect.x + 2, checkbox.layout_rect.y + 2);
+    for (time, ev) in [
+        (
+            1,
+            RawInput::PointerDown {
+                id: PointerId(1),
+                pos,
+            },
+        ),
+        (
+            2,
+            RawInput::PointerUp {
+                id: PointerId(1),
+                pos,
+            },
+        ),
+    ] {
+        engine.try_dispatch(ev, InstantMs(time), false).unwrap();
+    }
+    assert!(engine.model().open);
+    engine
+        .try_dispatch(
+            RawInput::PointerDown {
+                id: PointerId(1),
+                pos,
+            },
+            InstantMs(10),
+            false,
+        )
+        .unwrap();
+    engine.tick(InstantMs(1210)).unwrap();
+    engine
+        .try_dispatch(
+            RawInput::PointerUp {
+                id: PointerId(1),
+                pos,
+            },
+            InstantMs(1211),
+            false,
+        )
+        .unwrap();
+    assert_eq!(engine.model().level, 7);
+    assert!(
+        engine
+            .active_tree()
+            .node_by_key(key)
+            .unwrap()
+            .props
+            .checked()
+    );
+    assert_eq!(
+        Screen::on_action(
+            engine.model(),
+            UiAction {
+                key: TOGGLE,
+                kind: ActionKind::Activate
+            }
+        ),
+        Some(Msg::Level(0))
+    );
+}
+
+#[liuli::page_widget(name = DecodedButton)]
+fn decoded_button(ui: &mut Children<'_, '_>, model: &Model) -> Result<(), BuildError> {
+    let decode = page! { children(ui) {
+        Button(Key(902)) { activated => Msg::Select(model.level as u32); }
+    }}?;
+    assert_eq!(
+        decode(UiAction {
+            key: Key(902),
+            kind: ActionKind::Activate
+        }),
+        Some(Msg::Select(61))
+    );
+    Ok(())
 }
 
 #[test]
@@ -146,17 +459,15 @@ fn a_themed_slot_inherits_the_local_style_and_children_can_return_a_decoder() {
     let scene = page! { scene(ROOT) {
         inputs: Fields;
         theme: Theme::DARK;
-        widget liuli_widgets::ThemedUi::new(_, theme).with_theme(Theme::LIGHT, slot! {
+        liuli_widgets::dsl::ThemeScope {
+            style: Theme::LIGHT;
+            content: slot! {
             Label(Key(901)) { text: "Light"; }
             ProgressBar(METER) { value: level; }
-            mount |ui| {
-                let decode = page! { children(ui) {
-                    Button(Key(902)) { activated => Msg::Select(model.level as u32); }
-                }}?;
-                assert_eq!(decode(UiAction { key: Key(902), kind: ActionKind::Activate }), Some(Msg::Select(61)));
-                Ok(())
-            };
-        });
+            DecodedButton { model: model; }
+        };
+            theme: theme;
+        }
     }};
     let mut draft = DraftTree::new();
     let mut pools = ScenePools::new();
@@ -236,20 +547,22 @@ fn guarded_editor_and_gesture_routes_follow_live_focus_eligibility() {
     assert_eq!(Screen::on_scroll(&m, METER, 28), Some(Msg::Level(28)));
 }
 
+const LEVEL: Output = Output::progress(Fields::Level.source());
+#[liuli::page_widget(name = BoundMeter)]
+fn meter(ui: &mut Children<'_, '_>, values: OutputValues<'_>) -> Result<(), BuildError> {
+    page! { children(ui) {
+        values: values;
+        let base = Theme::DARK.progress_bar(5);
+        ProgressBar(METER) { props: base; padding: 0; value: 7; output: &LEVEL; }
+    }}
+}
+
 #[test]
 fn scene_and_fragment_share_the_callers_output_values() {
     use liuli::core::{node::ScenePools, view::DraftTree};
-    const LEVEL: Output = Output::progress(Fields::Level.source());
-    fn meter(ui: &mut Children<'_, '_>, values: OutputValues<'_>) -> Result<(), BuildError> {
-        page! { children(ui) {
-            values: values;
-            let base = Theme::DARK.progress_bar(5);
-            ProgressBar(METER) { props: base; padding: 0; value: 7; output: &LEVEL; }
-        }}
-    }
     page! {
         page PANEL(ROOT) {
-            Row(Key(10)) { mount meter(values); }
+            Row(Key(10)) { BoundMeter { values: values; } }
         }
     }
     struct Panel;
@@ -268,7 +581,7 @@ fn scene_and_fragment_share_the_callers_output_values() {
     let read = |source| Fields::read(&model, source);
     let values = OutputValues::new(&read);
     let scene = page! { scene(ROOT) {
-        Row(Key(10)) { mount meter(values); }
+        Row(Key(10)) { BoundMeter { values: values; } }
     }};
     let inspect = |scene: &DraftTree| {
         assert_eq!(scene.count, 3);
@@ -317,10 +630,15 @@ page! {
             } else {
                 Label { text: "Closed"; }
             }
-            show product_controls::record(3) => |e: UiAction|
+            product_controls::Record { id: 3; } => |e: UiAction|
                 (e.key == Key(111) && e.kind == ActionKind::Activate).then_some(Msg::Select(3));
-            mount liuli_widgets::badge_button([Key(500),Key(501),Key(502)],
-                TextRef::Static("Details"), TextRef::Static("!"), theme.accent, theme);
+            liuli_widgets::dsl::BadgeButton {
+                keys: [Key(500),Key(501),Key(502)];
+                label: TextRef::Static("Details");
+                badge_text: TextRef::Static("!");
+                badge_bg: theme.accent;
+                theme: theme;
+            }
         }
     }
 }
@@ -455,7 +773,7 @@ fn named_native_nodes_use_fixed_tables_and_share_the_input_contract() {
             Column {
                 Row { gap: 2; Label { text: "{level}"; letter_spacing: 0; } }
                 Stack { Button { activated => Msg::Level(level); } }
-                Wrap { Slider { value: level; } }
+                Wrap { Slider { track: liuli_widgets::SliderTrack::ARC; value: level; } }
                 ScrollX { Toggle(TOGGLE) { checked: on; toggled => Msg::Open; } }
                 ScrollY { ProgressBar(METER) { value: level; padding: 0; } }
                 Grid { grid_cols: 2; Sparkline { samples: samples; } }
@@ -504,6 +822,8 @@ fn named_native_nodes_use_fixed_tables_and_share_the_input_contract() {
     assert!(find(NodeKind::Toggle).props.checked());
     assert_eq!(find(NodeKind::Toggle).props.accent, Theme::DARK.accent);
     assert_eq!(find(NodeKind::ProgressBar).props.value, 45);
+    assert_eq!(find(NodeKind::Slider).props.pointer_capture(), PointerCaptureMode::Free);
+    assert_eq!(find(NodeKind::Slider).props.value, 45);
     assert_eq!(find(NodeKind::Custom).props.value, 45);
     let action = |k, kind| {
         Screen::on_action(

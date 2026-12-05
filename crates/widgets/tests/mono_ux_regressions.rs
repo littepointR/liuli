@@ -580,11 +580,21 @@ impl App for CircleParityModel {
                                 radio(c, Key(102), TextRef::Static("B"), true, t)
                             },
                         )?;
-                        arc_knob(r, Key(103), 38, 0..=100, 62, 5, TextRef::Static("K"), t)?;
+                        r.leaf(
+                            Key(103),
+                            NodeKind::Slider,
+                            SliderTrack::ARC.apply(
+                                t.slider(62)
+                                    .range(0, 100, 5)
+                                    .size(Length::Px(38), Length::Px(38))
+                                    .text(TextRef::Static("K")),
+                            ),
+                        )?;
                         gauge(
                             r,
                             Key(104),
                             GaugeSpec {
+                                dial: &GaugeDial::DEFAULT,
                                 min: 0,
                                 max: 100,
                                 value: 45,
@@ -600,6 +610,21 @@ impl App for CircleParityModel {
         )
     }
 
+    fn paint_override(
+        _: &Self::Model,
+        key: Key,
+        _: NodeKind,
+        props: &StoredProps,
+        state: PaintState,
+        canvas: &mut WidgetCanvas<'_>,
+    ) -> Result<PaintOverride, BuildError> {
+        if key != Key(103) {
+            return Ok(PaintOverride::Default);
+        }
+        paint_arc_slider(props, state, canvas)?;
+        Ok(PaintOverride::Handled)
+    }
+
     fn paint_model(
         _: &Self::Model,
         key: Key,
@@ -609,9 +634,9 @@ impl App for CircleParityModel {
         let st = canvas.state;
         match key.0 {
             101 | 102 => paint_radio(props, st, canvas),
-            103 => paint_arc_knob(props, st, canvas),
             104 => paint_gauge(
                 GaugeSpec {
+                    dial: &GaugeDial::DEFAULT,
                     min: 0,
                     max: 100,
                     value: 45,

@@ -4,8 +4,8 @@ use liuli::prelude::*;
 use liuli_menu_demo::{PAGE, Values, with_menu};
 use liuli_widgets::{
     BannerKind, ButtonVariant, TabLayout, TabPage, Tabs, Theme, TreeNodeSpec, banner,
-    paint_overscroll_glow, paint_qr_code, qr_code, rgb8, softkey_bar, tree_row,
-    virtual_list_with_policy, wizard_steps,
+    paint_overscroll_glow, paint_qr_code, rgb8, softkey_bar, virtual_list_with_policy,
+    wizard_steps,
 };
 
 #[derive(Clone, Copy, Eq, PartialEq, Debug, Default)]
@@ -99,13 +99,14 @@ fn build_list_snap(
             ScrollY(Key(408)) {
                 width: Fill; height: Fill; gap: 6; accent: theme.accent;
                 scroll_policy: theme.scroll_policy(ScrollPolicy::FREE);
-                mount |ui| build_list_snap_inner(model, theme, ui);
+                ListSnapInner { model: model; theme: theme; }
             }
         }};
     }
     build_list_snap_inner(model, theme, ui)
 }
 
+#[liuli::page_widget(name = ListSnapInner)]
 fn build_list_snap_inner(
     model: &super::ShowcaseView<'_, '_>,
     theme: Theme,
@@ -494,13 +495,14 @@ fn build_table_flex(
             ScrollY(Key(559)) {
                 width: Fill; height: Fill; gap: 6; accent: theme.accent;
                 scroll_policy: theme.scroll_policy(ScrollPolicy::FREE);
-                mount |ui| build_table_flex_inner(model, theme, ui);
+                TableFlexInner { model: model; theme: theme; }
             }
         }};
     }
     build_table_flex_inner(model, theme, ui)
 }
 
+#[liuli::page_widget(name = TableFlexInner)]
 fn build_table_flex_inner(
     model: &super::ShowcaseView<'_, '_>,
     theme: Theme,
@@ -532,10 +534,13 @@ fn build_table_flex_inner(
             Row(Key(577)) {
                 width: Fill; height: Content; gap: 8; align_cross: Align::Center;
                 let node_lbl = if zh { "主节点 · 采样" } else { "Node · Telemetry" };
-                mount tree_row(Key(578), TreeNodeSpec::new(TextRef::Static(node_lbl), 0)
+                liuli_widgets::dsl::TreeRow(Key(578)) {
+                    spec: TreeNodeSpec::new(TextRef::Static(node_lbl), 0)
                 .with_children(true, model.tree_expanded)
-                .with_selected(true), theme);
-                mount qr_code(Key(579), &model.qr, qr_side, theme);
+                .with_selected(true);
+                    theme: theme;
+                }
+                liuli_widgets::dsl::QrCode(Key(579)) { qr: &model.qr; side_px: qr_side; theme: theme; }
             }
         }}?;
         let softkeys: [&'static str; 3] = if zh {

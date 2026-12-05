@@ -213,7 +213,6 @@ pub fn dropdown_with_presence<O: Copy + Into<TextRef>>(
 /// Scale `content_key` smoothly down to `min_scale_permille` (`500..=1000`) when an overlay is open (`open_permille` in `0..=1000`).
 #[cfg(feature = "surfaces")]
 #[inline]
-#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn apply_modal_backdrop_scale(
     ui: &mut Children<'_, '_>,
     content_key: Key,

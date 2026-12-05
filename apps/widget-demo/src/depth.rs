@@ -112,40 +112,35 @@ pub(super) fn page(ui: &mut ThemedUi<'_, '_, '_>, m: &Model) -> Result<(), Build
                 ..NodeProps::new()
             };
             monochrome: t.is_monochrome();
-            mount |ui| ThemedUi::new(ui, t).custom(
-                Key(301),
-                NodeProps {
+            Custom(Key(301)) {
+                props: NodeProps {
                     width: Length::Fill(1),
                     height: Length::Fill(1),
                     theme_id: u16::from(d.stripes),
                     ..NodeProps::new()
-                },
-            );
+                };
+                monochrome: t.is_monochrome();
+            }
             Column(Key(302)) {
                 padding: EdgeInsets::symmetric(18, 18); width: Fill; height: Fill;
                 monochrome: t.is_monochrome();
-                mount |ui| ThemedUi::new(ui, t).surface_column(
-                    Key(303),
-                    spec,
-                    NodeProps {
+                liuli_widgets::dsl::SurfaceColumn(Key(303)) {
+                    spec: spec;
+                    base: NodeProps {
                         height: Length::Px(108),
                         ..t.card()
-                    },
-                    |card| {
-                        let text = card.text_fmt(format_args!(
+                    };
+                    content: slot! {
+                        let text = ui.text_fmt(format_args!(
                             "{} / Stamp {:02}",
                             if d.turn > 64 { "B" } else { "A" },
                             d.presses
                         ))?;
-                        card.title(Key(304), text)?;
-                        card.button_props(
-                            Key(305),
-                            t.primary_button()
-                                .width(Length::Px(88))
-                                .text(TextRef::Static("Stamp")),
-                        )
-                    },
-                );
+                        Label(Key(304)) { props: t.title(); text: text; }
+                        Button(Key(305)) { props: t.primary_button().into(); width: Px(88); text: "Stamp"; apply: t.apply_button_hover(); }
+                    };
+                    theme: t;
+                }
             }
         }
     }}?;

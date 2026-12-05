@@ -4,6 +4,7 @@ use liuli_widgets::bind;
 use crate::terminal::{TerminalLayout, terminal_keys as tk};
 use crate::theme::Theme;
 
+#[liuli::page_widget(name = Diagnostics)]
 pub fn build_diagnostics(
     model: &TerminalLayout,
     values: OutputValues<'_>,
@@ -33,15 +34,57 @@ pub fn build_diagnostics(
         values: values;
         ScrollY(tk::DIAG_SCROLL) {
             width: Fill; height: Fill; padding: EdgeInsets::symmetric(8, 3); gap: 3; accent: t.accent;
-            mount diag_row(tk::DIAG_ROW_SAMPLE, tk::DIAG_LBL_SAMPLE, tk::DIAG_VAL_SAMPLE, "采样状态", Value::Bound(values, &SAMPLE), t);
+            DiagRow {
+                row_key: tk::DIAG_ROW_SAMPLE;
+                lbl_key: tk::DIAG_LBL_SAMPLE;
+                val_key: tk::DIAG_VAL_SAMPLE;
+                label: "采样状态";
+                value: Value::Bound(values, &SAMPLE);
+                theme: t;
+            }
             let transfer = ui.text_fmt(format_args!("{} 条带 / {} 像素", d.last_bands, d.last_pixels))?;
-            mount diag_row(tk::DIAG_ROW_XFER, tk::DIAG_LBL_XFER, tk::DIAG_VAL_XFER, "帧传输", transfer, t);
+            DiagRow {
+                row_key: tk::DIAG_ROW_XFER;
+                lbl_key: tk::DIAG_LBL_XFER;
+                val_key: tk::DIAG_VAL_XFER;
+                label: "帧传输";
+                value: transfer;
+                theme: t;
+            }
             let frames = ui.text_fmt(format_args!("{} 帧 · CMD {}", d.total_frames, d.last_commands))?;
-            mount diag_row(tk::DIAG_ROW_FRAMES, tk::DIAG_LBL_FRAMES, tk::DIAG_VAL_FRAMES, "帧总计", frames, t);
-            mount diag_row(tk::DIAG_ROW_STORAGE, tk::DIAG_LBL_STORAGE, tk::DIAG_VAL_STORAGE, "存储状态", TextRef::Static("内存正常 · <80KB"), t);
-            mount diag_row(tk::DIAG_ROW_TEMP, tk::DIAG_LBL_TEMP, tk::DIAG_VAL_TEMP, "温度负载", Value::Bound(values, &TEMPERATURE_LOAD), t);
+            DiagRow {
+                row_key: tk::DIAG_ROW_FRAMES;
+                lbl_key: tk::DIAG_LBL_FRAMES;
+                val_key: tk::DIAG_VAL_FRAMES;
+                label: "帧总计";
+                value: frames;
+                theme: t;
+            }
+            DiagRow {
+                row_key: tk::DIAG_ROW_STORAGE;
+                lbl_key: tk::DIAG_LBL_STORAGE;
+                val_key: tk::DIAG_VAL_STORAGE;
+                label: "存储状态";
+                value: TextRef::Static("内存正常 · <80KB");
+                theme: t;
+            }
+            DiagRow {
+                row_key: tk::DIAG_ROW_TEMP;
+                lbl_key: tk::DIAG_LBL_TEMP;
+                val_key: tk::DIAG_VAL_TEMP;
+                label: "温度负载";
+                value: Value::Bound(values, &TEMPERATURE_LOAD);
+                theme: t;
+            }
             let time = ui.text_fmt(format_args!("{} ms · MEAS {}", d.captured_at_ms, d.last_measured))?;
-            mount diag_row(tk::DIAG_ROW_TIME, tk::DIAG_LBL_TIME, tk::DIAG_VAL_TIME, "当前时间", time, t);
+            DiagRow {
+                row_key: tk::DIAG_ROW_TIME;
+                lbl_key: tk::DIAG_LBL_TIME;
+                val_key: tk::DIAG_VAL_TIME;
+                label: "当前时间";
+                value: time;
+                theme: t;
+            }
             Row(tk::DIAG_ACT_ROW) {
                 width: Fill; height: Px(34); padding: EdgeInsets::symmetric(4, 3); gap: 8; align_cross: Align::Center;
                 Button(tk::DIAG_BTN_REFRESH) {
@@ -69,6 +112,7 @@ impl From<TextRef> for Value<'_> {
     }
 }
 
+#[liuli::page_widget(name = DiagRow)]
 fn diag_row<'a>(
     ui: &mut Children<'_, '_>,
     row_key: Key,
@@ -86,16 +130,26 @@ fn diag_row<'a>(
                 width: Px(84); height: Content; fg: t.text_muted; font: FontId::Small12;
                 text: TextRef::Static(label); max_lines: 1;
             }
-            let val = Props::<Label>::new()
-                .size(Length::Fill(1), Length::Content)
-                .font(FontId::Small12)
-                .text_align(TextAlign::End)
-                .max_lines(1)
-                .fg(t.text);
-            mount |ui| match value.into() {
-                Value::Text(text) => ui.label(val_key, val.text(text)),
-                Value::Bound(values, program) => ui.label(val_key, val.text(bind!(values => program))),
-            };
+            DiagnosticValue(val_key) { value: value.into(); theme: t; }
         }
     }}
+}
+
+#[liuli::page_widget(name = DiagnosticValue)]
+fn diagnostic_value(
+    ui: &mut Children<'_, '_>,
+    key: Key,
+    value: Value<'_>,
+    t: &Theme,
+) -> Result<(), BuildError> {
+    let props = Props::<Label>::new()
+        .size(Length::Fill(1), Length::Content)
+        .font(FontId::Small12)
+        .text_align(TextAlign::End)
+        .max_lines(1)
+        .fg(t.text);
+    match value {
+        Value::Text(text) => ui.label(key, props.text(text)),
+        Value::Bound(values, program) => ui.label(key, props.text(bind!(values => program))),
+    }
 }

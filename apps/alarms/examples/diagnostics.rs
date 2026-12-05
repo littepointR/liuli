@@ -17,6 +17,13 @@ struct Model {
     extra_rows: u32,
 }
 
+#[liuli::page_widget(component, name = DiagnosticRows)]
+fn diagnostic_rows(count: u32) -> impl liuli::component::Component {
+    liuli::component::Bounded::<8>::rows(Key(100), 0..count, |i| {
+        liuli::component::leaf(Key(100 + i), NodeKind::Label, NodeProps::new)
+    })
+}
+
 page! { page DIAGNOSTICS(Key(1)) {
     theme_id: model.revision;
     Stack(Key(2)) {
@@ -25,8 +32,7 @@ page! { page DIAGNOSTICS(Key(1)) {
         // The transparent overlay deliberately claims hits meant for button 11.
         Label(Key(12)) { props: NodeProps::new(); width: Fill; height: Fill; clickable: true; }
     }
-    show liuli::component::Bounded::<8>::rows(Key(100), 0..model.extra_rows,
-        |i| liuli::component::leaf(Key(100 + i), NodeKind::Label, NodeProps::new));
+    DiagnosticRows { count: model.extra_rows; }
 }}
 
 impl App for Fixture {

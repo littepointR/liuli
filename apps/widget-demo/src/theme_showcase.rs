@@ -6,8 +6,7 @@ use liuli::prelude::*;
 use liuli_themes::{DesignSystem, ThemeVariant, build_theme, fluent, ios, md1, md2, md3, mono};
 use liuli_widgets::apply_modal_backdrop_scale;
 use liuli_widgets::{
-    FixedTextEditor, SwipeBack, TabLayout, Theme, paint_text_box, rgb8, tab_strip,
-    text_box_on_pointer,
+    FixedTextEditor, SwipeBack, TabLayout, Theme, paint_text_box, rgb8, text_box_on_pointer,
 };
 
 /// Preset Material You seeds showcase users can cycle at runtime.
@@ -374,18 +373,13 @@ impl ThemeShowcaseApp {
             Stack(KEY_OUTER_STACK) {
                 width: Fill; height: Fill;
                 Column(KEY_MAIN_SHELL) {
+                    apply: apply_modal_backdrop_scale(if snapshot.system == DesignSystem::Ios && snapshot.ios_sheet_open { 1000 } else { 0 }, 920);
                     width: Fill; height: Fill; bg: theme.background;
-                    mount build_header(snapshot, theme, wide);
-                    mount build_sub_bar(snapshot, theme, vw as u16);
-                    mount build_body(snapshot, theme, wide, values);
-                    mount build_bottom_bar(snapshot, theme);
+                    PageHeader { model: snapshot; theme: theme; wide: wide; }
+                    SubBar { model: snapshot; theme: theme; _vw: vw as u16; }
+                    PageBody { model: snapshot; theme: theme; wide: wide; values: values; }
+                    BottomBar { model: snapshot; theme: theme; }
                 }
-                mount |ui| {
-                    if snapshot.system == DesignSystem::Ios {
-                        apply_modal_backdrop_scale(ui, KEY_MAIN_SHELL, if snapshot.ios_sheet_open { 1000 } else { 0 }, 920)?;
-                    }
-                    Ok(())
-                };
                 if snapshot.snackbar_open {
                     Modal(KEY_SNACKBAR_OVERLAY) {
                         width: Fill; height: Fill; overlay_policy: OverlayPolicy::Modeless;
@@ -418,8 +412,8 @@ impl ThemeShowcaseApp {
                             props: { let p = md1::fab_props(snapshot.variant, snapshot.font);
                                 if is_md2 { p.bg(md2::TEAL_200).fg(rgb8(18, 18, 18)).accent(md2::TEAL_200) } else { p } };
                             surface: md1::fab_surface(snapshot.variant);
+                            part_overlay: md1::raised_button_parts();
                         }
-                        mount |ui| ui.style_parts(KEY_FAB, md1::raised_button_parts());
                     }
                 }
                 if snapshot.ios_sheet_open {
@@ -565,6 +559,7 @@ fn handle_action(model: &mut ShowcaseModel, act: UiAction) -> Change {
     }
 }
 
+#[liuli::page_widget(name = PageHeader)]
 fn build_header(
     shell: &mut Children<'_, '_>,
     model: &ShowcaseModel,
@@ -699,6 +694,7 @@ fn build_header(
     Ok(())
 }
 
+#[liuli::page_widget(name = SubBar)]
 fn build_sub_bar(
     shell: &mut Children<'_, '_>,
     model: &ShowcaseModel,
@@ -722,7 +718,12 @@ fn build_sub_bar(
                     height: Length::Content,
                     ..NodeProps::new()
                 };
-                mount tab_strip(KEY_PAGE_TABS, PAGE_TABS, model.page.key(), TabLayout::Columns(3), theme);
+                liuli_widgets::dsl::TabStrip(KEY_PAGE_TABS) {
+                    items: PAGE_TABS;
+                    selected: model.page.key();
+                    layout: TabLayout::Columns(3);
+                    theme: theme;
+                }
             }
             if model.system == DesignSystem::Md3 {
                 let (seed_name, seed_col) = SEED_PRESETS[model.md3_seed_idx % SEED_PRESETS.len()];
@@ -743,6 +744,7 @@ fn build_sub_bar(
     }}
 }
 
+#[liuli::page_widget(name = PageBody)]
 fn build_body(
     shell: &mut Children<'_, '_>,
     model: &ShowcaseModel,
@@ -756,25 +758,26 @@ fn build_body(
     page! { children(shell) {
         Row(KEY_BODY_ROW) {
             width: Fill; height: Fill;
-            if wide { mount build_side_rail(model, theme); }
+            if wide { SideRail { model: model; theme: theme; } }
             Stack(KEY_CONTENT_WRAP) {
                 width: Fill; height: Fill;
                 match model.page {
                     ShowcasePage::Overview | ShowcasePage::Forms => {
                         ScrollY(KEY_SCROLL_BODY) {
                             width: Fill; height: Fill; padding: 8; gap: 8;
-                            if model.page == ShowcasePage::Forms { mount build_forms_page(model, theme, values); }
-                            else { mount build_overview_page(model, theme, values); }
+                            if model.page == ShowcasePage::Forms { FormsPage { model: model; theme: theme; values: values; } }
+                            else { OverviewPage { model: model; theme: theme; values: values; } }
                         }
                     }
-                    ShowcasePage::Detail => { mount build_detail_page(model, theme, true); }
+                    ShowcasePage::Detail => { DetailPage { model: model; theme: theme; interactive: true; } }
                 }
-                if exiting { mount build_detail_page(model, theme, false); }
+                if exiting { DetailPage { model: model; theme: theme; interactive: false; } }
             }
         }
     }}
 }
 
+#[liuli::page_widget(name = SideRail)]
 fn build_side_rail(
     row: &mut Children<'_, '_>,
     model: &ShowcaseModel,
@@ -863,6 +866,7 @@ fn build_side_rail(
     Ok(())
 }
 
+#[liuli::page_widget(name = OverviewPage)]
 fn build_overview_page(
     sc: &mut Children<'_, '_>,
     model: &ShowcaseModel,
@@ -920,45 +924,40 @@ fn build_overview_page(
                     state_motion_channels: (StateMotionMask::PRESSED.union(StateMotionMask::CHECKED), 160, Easing::EaseOutCubic);
                     output: &CHIP;
                 }
-                mount |ui| {
-                    match model.system {
-                        DesignSystem::Md1 => {
-                            ui.decorate(KEY_PRIMARY_BTN, md1::raised_surface(model.variant))?;
-                            ui.style_parts(KEY_PRIMARY_BTN, md1::raised_button_parts())?;
-                            ui.style_parts(KEY_SECONDARY_BTN, md1::raised_button_parts())?;
-                        }
-                        DesignSystem::Md2 => {
-                            ui.decorate(KEY_PRIMARY_BTN, md2::cut_button_surface(model.variant))?;
-                            ui.decorate(
-                                KEY_SECONDARY_BTN,
-                                md2::cut_button_surface(model.variant),
-                            )?;
-                            ui.style_parts(KEY_PRIMARY_BTN, md2::ripple_button_parts())?;
-                            ui.style_parts(KEY_SECONDARY_BTN, md2::ripple_button_parts())?;
-                        }
-                        DesignSystem::Md3 => {
-                            ui.style_parts(KEY_PRIMARY_BTN, md3::pill_button_parts())?;
-                            ui.style_parts(KEY_SECONDARY_BTN, md3::morph_chip_parts())?;
-                        }
-                        DesignSystem::Fluent => {
-                            ui.style_parts(
-                                KEY_PRIMARY_BTN,
-                                fluent::reveal_button_parts_for(model.variant),
-                            )?;
-                            ui.style_parts(
-                                KEY_SECONDARY_BTN,
-                                fluent::reveal_button_parts_for(model.variant),
-                            )?;
-                            ui.set_proximity_hover(KEY_PRIMARY_BTN, 72)?;
-                            ui.set_proximity_hover(KEY_SECONDARY_BTN, 72)?;
-                        }
-                        DesignSystem::Ios | DesignSystem::Mono => {}
-                    }
-                    Ok(())
-                };
             }
         }
     }}?;
+    match model.system {
+        DesignSystem::Md1 => {
+            sc.decorate(KEY_PRIMARY_BTN, md1::raised_surface(model.variant))?;
+            sc.style_parts(KEY_PRIMARY_BTN, md1::raised_button_parts())?;
+            sc.style_parts(KEY_SECONDARY_BTN, md1::raised_button_parts())?;
+        }
+        DesignSystem::Md2 => {
+            sc.decorate(KEY_PRIMARY_BTN, md2::cut_button_surface(model.variant))?;
+            sc.decorate(KEY_SECONDARY_BTN, md2::cut_button_surface(model.variant))?;
+            sc.style_parts(KEY_PRIMARY_BTN, md2::ripple_button_parts())?;
+            sc.style_parts(KEY_SECONDARY_BTN, md2::ripple_button_parts())?;
+        }
+        DesignSystem::Md3 => {
+            sc.style_parts(KEY_PRIMARY_BTN, md3::pill_button_parts())?;
+            sc.style_parts(KEY_SECONDARY_BTN, md3::morph_chip_parts())?;
+        }
+        DesignSystem::Fluent => {
+            sc.style_parts(
+                KEY_PRIMARY_BTN,
+                fluent::reveal_button_parts_for(model.variant),
+            )?;
+            sc.style_parts(
+                KEY_SECONDARY_BTN,
+                fluent::reveal_button_parts_for(model.variant),
+            )?;
+            sc.set_proximity_hover(KEY_PRIMARY_BTN, 72)?;
+            sc.set_proximity_hover(KEY_SECONDARY_BTN, 72)?;
+        }
+        DesignSystem::Ios | DesignSystem::Mono => {}
+    }
+
     match model.system {
         DesignSystem::Md1 => sc.decorate(KEY_OVERVIEW_CARD, md1::card_surface(model.variant))?,
         DesignSystem::Md2 => {
@@ -985,6 +984,7 @@ fn build_overview_page(
     }}
 }
 
+#[liuli::page_widget(name = FormsPage)]
 fn build_forms_page(
     sc: &mut Children<'_, '_>,
     model: &ShowcaseModel,
@@ -1019,15 +1019,15 @@ fn build_forms_page(
                 props: NodeProps::new(); width: Fill; height: theme.control().height;
                 radius: if model.system == DesignSystem::Md3 { 10 } else { theme.shape.radius_md };
                 border: (theme.border, u8::from(mono)); font: model.font; text: "Morph Check";
-                parts: if mono { theme.parts.resolve(liuli_widgets::WidgetClass::BUTTON) } else { WidgetPartStyle::ZERO };
+                parts: if model.system == DesignSystem::Md3 { md3::morph_chip_parts() } else if mono { theme.parts.resolve(liuli_widgets::WidgetClass::BUTTON) } else { WidgetPartStyle::ZERO };
                 clickable: true; focusable: true; output: &FORM_CHIP;
                 state_motion_channels: (StateMotionMask::PRESSED.union(StateMotionMask::CHECKED), 160, Easing::EaseOutCubic);
             }
-            if model.system == DesignSystem::Md3 { mount |ui| ui.style_parts(KEY_CHIP_CHECK, md3::morph_chip_parts()); }
         }
     }}
 }
 
+#[liuli::page_widget(name = DetailPage)]
 fn build_detail_page(
     wrap: &mut Children<'_, '_>,
     model: &ShowcaseModel,
@@ -1080,6 +1080,7 @@ fn build_detail_page(
     }}
 }
 
+#[liuli::page_widget(name = BottomBar)]
 fn build_bottom_bar(
     shell: &mut Children<'_, '_>,
     model: &ShowcaseModel,
