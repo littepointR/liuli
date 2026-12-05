@@ -854,6 +854,7 @@ fn variable_virtual_window<const N: usize>(
 /// Variable-height virtualized scroll list backed by [`HeightCache`].
 /// Materializes visible rows plus one overscan row on each side between leading and trailing spacers.
 #[allow(clippy::too_many_arguments)]
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn variable_virtual_list<const N: usize>(
     ui: &mut Children<'_, '_>,
     keys: [Key; 3],
@@ -881,6 +882,7 @@ pub fn variable_virtual_list<const N: usize>(
 /// (`Length::Fill(1)`) and sizes its materialized row window from `state.viewport_height`
 /// (populated via [`VirtualListState::sync_layout`](crate::VirtualListState::sync_layout) in `App::resolve_layout`).
 #[allow(clippy::too_many_arguments)]
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn variable_virtual_list_fill<const N: usize>(
     ui: &mut Children<'_, '_>,
     keys: [Key; 3],

@@ -23,20 +23,39 @@ pub const fn key(index: usize) -> Key {
 }
 
 fixed_page! {
-    static WIDE = root(Key(1)).size(Length::Fill(1), Length::Fill(1)) {
-        column(Key(2)).size(Length::Fill(1), Length::Fill(1)) {
-            label(LABEL).visible(false).text("range");
-            slider(FIRST).size(Length::Px(100), Length::Px(20)).focusable(true)
-                .range(bounds(0).min, bounds(0).max, bounds(0).step).value(&FIRST_OUTPUT);
-            repeat(i, COUNT - 2) {
-                slider(key(i + 1)).visible(false)
-                    .range(bounds(i + 1).min, bounds(i + 1).max, bounds(i + 1).step);
+    page WIDE(Key(1)) {
+        Column(Key(2)) {
+            width: Fill;
+            height: Fill;
+            Label(LABEL) {
+                visible: false;
+                text: "range";
             }
-            slider(SECOND).size(Length::Px(100), Length::Px(20)).focusable(true)
-                .range(bounds(COUNT - 1).min, bounds(COUNT - 1).max, bounds(COUNT - 1).step)
-                .value(&SECOND_OUTPUT);
+            Slider(FIRST) {
+                width: Px(100);
+                height: Px(20);
+                focusable: true;
+                range: bounds(0).min..=bounds(0).max;
+                step: bounds(0).step;
+                value: &FIRST_OUTPUT;
+            }
+            for i in 0..COUNT - 2 {
+                Slider(key(i + 1)) {
+                    visible: false;
+                    range: bounds(i + 1).min..=bounds(i + 1).max;
+                    step: bounds(i + 1).step;
+                }
+            }
+            Slider(SECOND) {
+                width: Px(100);
+                height: Px(20);
+                focusable: true;
+                range: bounds(COUNT - 1).min..=bounds(COUNT - 1).max;
+                step: bounds(COUNT - 1).step;
+                value: &SECOND_OUTPUT;
+            }
         }
-    };
+    }
 }
 
 pub struct Wide;

@@ -173,6 +173,7 @@ static CHECKBOX_GEOMETRY: WidgetGeometry =
 
 /// Declare an accessible focusable checkbox row.
 #[track_caller]
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn checkbox(
     ui: &mut Children<'_, '_>,
     key: Key,
@@ -185,6 +186,7 @@ pub fn checkbox(
 
 /// A disabled option remains visible with its checked state and is skipped during input routing.
 #[track_caller]
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn checkbox_enabled(
     ui: &mut Children<'_, '_>,
     key: Key,
@@ -312,6 +314,7 @@ pub fn paint_radio(
 
 /// Declare an accessible focusable radio button row.
 #[track_caller]
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn radio(
     ui: &mut Children<'_, '_>,
     key: Key,
@@ -586,6 +589,7 @@ pub(crate) fn render_dropdown_list<O: Copy + Into<TextRef>>(
 /// - `keys`: `[trigger_key, overlay_or_wrap_key, list_key]`
 /// - Option buttons receive `Key(item_base_key + index)`.
 #[track_caller]
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn dropdown<O: Copy + Into<TextRef>>(
     ui: &mut Children<'_, '_>,
     keys: [Key; 3],
@@ -1011,6 +1015,7 @@ static ROLLER_GEOMETRY: WidgetGeometry = WidgetGeometry::SURFACE.with_behavior(&
 
 /// Declare an interactive wheel picker backed by `NodeKind::Custom`.
 #[track_caller]
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn roller(
     ui: &mut Children<'_, '_>,
     key: Key,
@@ -1692,6 +1697,7 @@ static MULTI_LINE_GEOMETRY: WidgetGeometry =
 
 /// Declare a focusable multi-line editor container backed by `NodeKind::Custom`.
 #[track_caller]
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn multi_line_editor<const CAP: usize>(
     ui: &mut Children<'_, '_>,
     key: Key,

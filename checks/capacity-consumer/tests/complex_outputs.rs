@@ -1006,29 +1006,38 @@ const METER_FG_BG: Rgb565 = Rgb565::new(1, 3, 7);
 const METER_ACCENT: Rgb565 = Rgb565::new(12, 23, 7);
 const LEVEL_BUTTON: Key = Key(90);
 fixed_page! {
-    static LEVEL_PAGE = root(Key(1)).size(Length::Fill(1), Length::Fill(1)) {
-        column(Key(2)).size(Length::Fill(1), Length::Fill(1)) {
-            label(COUNT)
-                .size(Length::Px(80), Length::Px(18))
-                .bg(METER_FG_BG)
-                .accent(METER_ACCENT)
-                .fg(liuli_widgets::bind!(LevelFields::Ink))
-                .text(liuli_widgets::bind!(LevelFields::Amount, "{:02}"));
-            slider(LOAD)
-                .size(Length::Px(80), Length::Px(18))
-                .bg(METER_FG_BG)
-                .accent(METER_ACCENT)
-                .range(0, 100, 1)
-                .fg(liuli_widgets::bind!(LevelFields::Ink))
-                .value(liuli_widgets::bind!(LevelFields::Amount));
-            button(LEVEL_BUTTON)
-                .size(Length::Px(80), Length::Px(18))
-                .bg(METER_FG_BG)
-                .accent(METER_ACCENT)
-                .text(liuli_widgets::bind!(LevelFields::Amount, "Set {:02}"))
-                .fg(liuli_widgets::bind!(LevelFields::Ink));
+    page LEVEL_PAGE(Key(1)) {
+        inputs: LevelFields;
+        Column(Key(2)) {
+            width: Fill;
+            height: Fill;
+            Label(COUNT) {
+                width: Px(80);
+                height: Px(18);
+                bg: METER_FG_BG;
+                accent: METER_ACCENT;
+                fg: ink;
+                text: "{amount:02}";
+            }
+            Slider(LOAD) {
+                width: Px(80);
+                height: Px(18);
+                bg: METER_FG_BG;
+                accent: METER_ACCENT;
+                range: 0..=100;
+                fg: ink;
+                value: amount;
+            }
+            Button(LEVEL_BUTTON) {
+                width: Px(80);
+                height: Px(18);
+                bg: METER_FG_BG;
+                accent: METER_ACCENT;
+                text: "Set {amount:02}";
+                fg: ink;
+            }
         }
-    };
+    }
 }
 
 struct ColoredMeter<const FIXED: bool>;

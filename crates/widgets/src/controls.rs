@@ -59,6 +59,7 @@ static ARC_KNOB_GEOMETRY: WidgetGeometry = WidgetGeometry::DIAL.with_behavior(&A
 /// Interactive 270-degree rotary dial backed by `NodeKind::Custom` with free pointer capture.
 #[track_caller]
 #[allow(clippy::too_many_arguments)]
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn arc_knob(
     ui: &mut Children<'_, '_>,
     key: Key,
@@ -309,6 +310,7 @@ static TICKED_SLIDER_GEOMETRY: WidgetGeometry = WidgetGeometry {
 
 /// Self-contained `NodeKind::Slider` with tick marks and circular thumb (`paint_mode: PaintMode::Override`).
 #[track_caller]
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn ticked_slider(
     ui: &mut Children<'_, '_>,
     key: Key,
@@ -467,6 +469,7 @@ pub fn paint_ticked_slider(
 
 /// Composite primary button with an overlaid top-end badge aligned inside a `Stack`.
 #[track_caller]
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn badge_button(
     ui: &mut Children<'_, '_>,
     keys: [Key; 3],

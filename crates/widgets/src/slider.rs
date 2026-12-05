@@ -8,6 +8,7 @@ use crate::ThemedUi;
 /// slider. The label stays inside its viewport at both endpoints and follows
 /// the same animated, themed and RTL-aware thumb as the native renderer.
 #[track_caller]
+#[cfg_attr(feature = "output-routing", liuli::page_widget(ThemedUi))]
 pub fn slider_readout(
     ui: &mut ThemedUi<'_, '_, '_>,
     key: Key,

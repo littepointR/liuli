@@ -194,6 +194,7 @@ impl SelectableTable {
 /// Declare a structured fixed-column header + selectable striped rows table.
 #[track_caller]
 #[allow(clippy::too_many_arguments)]
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn data_table<C: Copy + Into<TextRef>>(
     ui: &mut Children<'_, '_>,
     base_key: u32,
@@ -415,6 +416,7 @@ static GAUGE_GEOMETRY: WidgetGeometry = WidgetGeometry::new(Outline::Circle);
 
 /// Declare a dial gauge widget (`NodeKind::Custom`) painted with [`paint_gauge`].
 #[track_caller]
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn gauge(
     ui: &mut Children<'_, '_>,
     key: Key,
@@ -718,6 +720,7 @@ static SPINNER_GEOMETRY: WidgetGeometry = WidgetGeometry::new(Outline::Circle);
 
 /// Declare an animated circular [`spinner`] backed by `NodeKind::Custom`.
 #[track_caller]
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn spinner(
     ui: &mut Children<'_, '_>,
     key: Key,

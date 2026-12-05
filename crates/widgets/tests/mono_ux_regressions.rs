@@ -698,13 +698,14 @@ fn mono_circles_and_dials_match_bit_for_bit_across_oled_and_st7565() {
 #[test]
 fn direct_flow_reads_only_changed_fields_until_a_label_changes_width() {
     use core::cell::Cell;
-    static PAGE: FlowLayout<5> = FlowLayout::new([
-        FlowItem::new(0, Key(1), Control::Column),
-        FlowItem::new(0, Key(2), Control::Title),
-        FlowItem::new(0, Key(3), Control::ProgressBar),
-        FlowItem::new(0, Key(4), Control::Menu),
-        FlowItem::new(0, Key(5), Control::Label),
-    ]);
+    static PAGE: FlowLayout<5> = liuli_widgets::flow::page! {
+        Column(Key(1)) {
+            Title(Key(2)) {}
+            ProgressBar(Key(3)) {}
+            Menu(Key(4)) {}
+            Label(Key(5)) {}
+        }
+    };
     static ITEMS: [MenuItem<'static, u8>; 1] = [MenuItem::action(1, "Settings", 1)];
     struct Readout<'a> {
         title: &'a str,

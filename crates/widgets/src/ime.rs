@@ -1734,6 +1734,7 @@ impl Default for ImeState {
 
 /// Declare a single-node focusable, scrollable, touch-editable UTF-8 `TextBox` (caret tracks focus/editing).
 #[track_caller]
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn text_box<const CAP: usize>(
     ui: &mut Children<'_, '_>,
     key: Key,
@@ -1746,6 +1747,7 @@ pub fn text_box<const CAP: usize>(
 
 /// Declare a single-node UTF-8 `TextBox` with explicit active/caret visibility for multi-field forms.
 #[track_caller]
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn text_box_with_focus<const CAP: usize>(
     ui: &mut Children<'_, '_>,
     key: Key,
@@ -2069,6 +2071,7 @@ fn keyboard_full_height(line: u32) -> u16 {
 /// previous/next controls that can also be selected by keypad or encoder.
 /// Reserve at least one Small12 line plus four pixels for a readable compact row.
 #[track_caller]
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn soft_keyboard_measured(
     ui: &mut Children<'_, '_>,
     key: Key,
@@ -2092,6 +2095,7 @@ pub fn soft_keyboard_measured(
 
 /// Declare the single-node `SoftKeyboard` widget (candidate bar + multi-mode keycap grid).
 #[track_caller]
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn soft_keyboard(
     ui: &mut Children<'_, '_>,
     key: Key,
@@ -2914,6 +2918,7 @@ fn emit_full_keyboard<'a, D: ImeDict>(
 /// - `base_key.sub(1..=5)`: row `Row` containers
 /// - `base_key.sub(16 + i)`: button `i` in row-major order (proportional widths via `Length::Fill(units)`).
 #[track_caller]
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn soft_keyboard_nodes<D: ImeDict>(
     ui: &mut Children<'_, '_>,
     base_key: Key,

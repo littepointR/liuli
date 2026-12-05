@@ -14,10 +14,16 @@ const B: NumericRange = NumericRange {
 macro_rules! range_page {
     ($name:ident, $a:expr, $b:expr) => {
         fixed_page! {
-            static $name = root(Key(1)) {
-                slider(Key(2)).range($a.min, $a.max, $a.step);
-                slider(Key(3)).range($b.min, $b.max, $b.step);
-            };
+            page $name(Key(1)) {
+                Slider(Key(2)) {
+                    range: $a.min..=$a.max;
+                    step: $a.step;
+                }
+                Slider(Key(3)) {
+                    range: $b.min..=$b.max;
+                    step: $b.step;
+                }
+            }
         }
     };
 }
@@ -30,10 +36,10 @@ const RAW: Output = Output::new(NodeKind::Slider, 1, |_, _, key, output| {
     output.slider(key, 17)
 });
 fixed_page! {
-    static CUSTOM_EMITTER = root(Key(1)) {
-        slider(Key(2)).value(&RAW);
-        label(Key(3));
-    };
+    page CUSTOM_EMITTER(Key(1)) {
+        Slider(Key(2)) { value: &RAW; }
+        Label(Key(3)) {}
+    }
 }
 
 const LEVEL: Source<i16> = Source::new(0);
@@ -54,10 +60,17 @@ const WIDGET: Output = output!(
     LeafUpdate::new().range(0, level)
 );
 fixed_page! {
-    static BOUND = root(Key(1)) {
-        label(Key(2)).text(&TEXT).palette(&COLORS);
-        slider(Key(3)).range(A.min, A.max, A.step).value(&VALUE);
-    };
+    page BOUND(Key(1)) {
+        Label(Key(2)) {
+            text: &TEXT;
+            palette: &COLORS;
+        }
+        Slider(Key(3)) {
+            range: A.min..=A.max;
+            step: A.step;
+            value: &VALUE;
+        }
+    }
 }
 
 struct Example<const MODE: usize>;
@@ -293,7 +306,9 @@ fn a_fixed_page_rejects_a_foreign_page_source_during_planning_and_mount() {
     struct WrongScope;
     const VALUE: Output = Output::slider(Source::from_address(0x101));
     fixed_page! {
-        static WRONG = root(Key(1)) { slider(Key(2)).value(&VALUE); };
+        page WRONG(Key(1)) {
+            Slider(Key(2)) { value: &VALUE; }
+        }
     }
     impl App for WrongScope {
         type Model = i16;
@@ -329,11 +344,14 @@ fn a_fixed_page_rejects_a_foreign_page_source_during_planning_and_mount() {
 fn a_packed_tab_key_does_not_turn_into_a_slider_range() {
     struct Tabs;
     fixed_page! {
-        static PAGE = root(Key(1)) {
+        page PAGE(Key(1)) {
             // The low and high halves of this page key also happen to be a
             // valid numeric interval. The kind determines their meaning.
-            node(Key(2), NodeKind::TabPanel, NodeProps::new().range(2, 7, 1));
-        };
+            Native(Key(2)) {
+                kind: NodeKind::TabPanel;
+                props: NodeProps::new().range(2, 7, 1);
+            }
+        }
     }
     impl App for Tabs {
         type Model = ();

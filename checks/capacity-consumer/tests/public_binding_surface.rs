@@ -189,15 +189,23 @@ impl PageTheme for PanelTheme {
 }
 
 fixed_page! {
-    static FIXED_PAGE = root(KEY_ROOT).size(Length::Fill(1), Length::Fill(1)) {
-        column(KEY_COL).size(Length::Fill(1), Length::Fill(1)).padding(EdgeInsets::all(4)).gap(4) {
-            button(KEY_BUTTON)
-                .text(FIXED_BUTTON_TEXT.for_control(NodeKind::Button))
-                .fg(third_party_bind!(@fg Inputs::Accent));
-            label(KEY_LABEL).text(FIXED_LABEL_TEXT);
-            slider(KEY_SLIDER).range(0, 99, 1).value(&FIXED_SLIDER_VAL);
+    page FIXED_PAGE(KEY_ROOT) {
+        Column(KEY_COL) {
+            width: Fill;
+            height: Fill;
+            padding: EdgeInsets::all(4);
+            gap: 4;
+            Button(KEY_BUTTON) {
+                text: FIXED_BUTTON_TEXT.for_control(NodeKind::Button);
+                fg: third_party_bind!(@fg Inputs::Accent);
+            }
+            Label(KEY_LABEL) { text: FIXED_LABEL_TEXT; }
+            Slider(KEY_SLIDER) {
+                range: 0..=99;
+                value: &FIXED_SLIDER_VAL;
+            }
         }
-    };
+    }
 }
 
 struct FixedConsumerApp;

@@ -239,6 +239,7 @@ impl<T, const N: usize> Default for KeyedState<T, N> {
 }
 /// A fixed-height list reserves the offscreen extent with two spacers.
 /// Item keys must be stable and distinct from the three container keys.
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn virtual_list(
     ui: &mut Children<'_, '_>,
     keys: [Key; 3],
@@ -261,6 +262,7 @@ pub fn virtual_list(
 }
 
 /// A virtual list with a local or theme-resolved scrolling policy.
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn virtual_list_with_policy(
     ui: &mut Children<'_, '_>,
     keys: [Key; 3],
@@ -288,6 +290,7 @@ pub fn virtual_list_with_policy(
 /// and sizes its materialized row window from `state.viewport_height` (populated via
 /// [`VirtualListState::sync_layout`] in `App::resolve_layout`).
 #[allow(clippy::too_many_arguments)]
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn virtual_list_fill(
     ui: &mut Children<'_, '_>,
     keys: [Key; 3],
@@ -613,6 +616,7 @@ static METER_GEOMETRY: WidgetGeometry = WidgetGeometry::SURFACE.with_behavior(&M
 
 /// Declare a self-contained threshold meter (`NodeKind::Custom`) without `App::paint_model`.
 #[track_caller]
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn meter(
     ui: &mut Children<'_, '_>,
     key: Key,
@@ -706,6 +710,7 @@ pub fn paint_meter(props: &StoredProps, canvas: &mut WidgetCanvas<'_>) -> Result
 }
 
 /// Numeric editing via touch drag or rotary steps. Actions carry the clamped value.
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn number_editor(
     ui: &mut Children<'_, '_>,
     key: Key,
@@ -748,6 +753,7 @@ fn numeric_props(
 }
 
 /// A mutually exclusive set of buttons. Each action uses the caller's stable key.
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn selector(
     ui: &mut Children<'_, '_>,
     key: Key,
@@ -1149,6 +1155,7 @@ fn dialog_inner(
 }
 
 /// Centered modal dialog (alert or confirmation) with viewport clamping and semantic confirm variant.
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn dialog(
     ui: &mut Children<'_, '_>,
     keys: DialogKeys,
@@ -1159,6 +1166,7 @@ pub fn dialog(
 }
 
 /// Centered modal dialog driven by [`OverlayPresence`] for smooth enter/exit transitions.
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn dialog_with_presence(
     ui: &mut Children<'_, '_>,
     keys: DialogKeys,
@@ -1209,6 +1217,7 @@ pub fn dialog_component(
     )
 }
 /// Insert last in an overlay stack. The application owns the dismissal deadline.
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn toast(
     ui: &mut Children<'_, '_>,
     key: Key,

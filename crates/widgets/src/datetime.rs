@@ -480,6 +480,7 @@ impl DatePickerState {
 }
 
 #[track_caller]
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn date_picker(
     ui: &mut Children<'_, '_>,
     key: Key,
@@ -1139,6 +1140,7 @@ impl CalendarState {
 }
 
 #[track_caller]
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn calendar(
     ui: &mut Children<'_, '_>,
     key: Key,
@@ -1705,6 +1707,7 @@ impl TimePickerState {
 }
 
 #[track_caller]
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn time_picker(
     ui: &mut Children<'_, '_>,
     key: Key,
@@ -2155,6 +2158,7 @@ impl DurationPickerState {
 }
 
 #[track_caller]
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn duration_picker(
     ui: &mut Children<'_, '_>,
     key: Key,
@@ -2168,6 +2172,7 @@ pub fn duration_picker(
 
 /// Declare an interactive [`DurationPickerState`] with an explicit pixel height (`>= 54` renders a 3-column roller).
 #[track_caller]
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn duration_picker_sized(
     ui: &mut Children<'_, '_>,
     key: Key,
@@ -2676,6 +2681,7 @@ impl WeekdayRepeatState {
 }
 
 #[track_caller]
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn weekday_repeat(
     ui: &mut Children<'_, '_>,
     key: Key,

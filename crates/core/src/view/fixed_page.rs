@@ -34,6 +34,16 @@ impl PageNode {
         }
     }
 
+    #[doc(hidden)]
+    pub const fn raw_root(key: Key, props: NodeProps) -> Self {
+        Self {
+            node: FixedNode::root(key),
+            appearance: None,
+            base: props,
+            outputs: [None; 2],
+        }
+    }
+
     pub const fn column(key: Key, parent: Key, props: Props<Column>) -> Self {
         Self {
             appearance: Some(props.appearance),
@@ -58,6 +68,97 @@ impl PageNode {
             base: leaf.props(),
             outputs: leaf.programs(),
         }
+    }
+    #[doc(hidden)]
+    pub const fn named(key: Key, parent: Key, kind: NodeKind, props: NodeProps) -> Self {
+        Self {
+            appearance: Some(Appearance::EMPTY),
+            ..Self::child(key, parent, kind, props)
+        }
+    }
+    #[doc(hidden)]
+    pub const fn literals(&mut self, explicit: u32) -> &mut NodeProps {
+        if let Some(appearance) = &mut self.appearance {
+            appearance.fields |= explicit;
+        }
+        &mut self.base
+    }
+    #[doc(hidden)]
+    pub const fn with_output(mut self, program: &'static Output) -> Self {
+        assert!(
+            self.add_output(program),
+            "wrong output target or overlapping output properties"
+        );
+        self
+    }
+    #[doc(hidden)]
+    pub fn try_output(mut self, program: &'static Output) -> Result<Self, BuildError> {
+        if self.add_output(program) {
+            Ok(self)
+        } else {
+            Err(BuildError::InvalidKind)
+        }
+    }
+    const fn add_output(&mut self, program: &'static Output) -> bool {
+        let slot = program.uses_palette() as usize;
+        if self.node.kind().is_container()
+            || self.node.kind() as u8 != program.kind() as u8
+            || self.outputs[slot].is_some()
+            || matches!(self.outputs[1-slot],Some(p) if p.uses_widget() || program.uses_widget())
+        {
+            return false;
+        }
+        self.outputs[slot] = Some(program);
+        true
+    }
+    #[doc(hidden)]
+    pub fn mount_empty(
+        &self,
+        ui: &mut Children<'_, '_>,
+        key: Key,
+        theme: &dyn PageTheme,
+        values: OutputValues<'_>,
+    ) -> Result<(), BuildError> {
+        let kind = self.node.kind();
+        let props = self.styled(theme);
+        if kind.is_container() {
+            ui.container(key, kind, props, |_| Ok(()))
+        } else {
+            ui.leaf(key, kind, props)?;
+            let slot = usize::from(ui.builder.draft.count) - 1;
+            for program in self.outputs.iter().flatten() {
+                ui.mount_output(slot, key, values, program)?;
+            }
+            Ok(())
+        }
+    }
+    #[doc(hidden)]
+    pub fn mount_container<'a>(
+        &self,
+        ui: &mut Children<'a, '_>,
+        key: Key,
+        theme: &dyn PageTheme,
+        children: impl FnOnce(&mut Children<'a, '_>) -> Result<(), BuildError>,
+    ) -> Result<(), BuildError> {
+        ui.container(key, self.node.kind(), self.styled(theme), children)
+    }
+    #[doc(hidden)]
+    pub fn mount_root<'a>(
+        &self,
+        out: &mut ViewBuilder<'a>,
+        key: Key,
+        theme: &dyn PageTheme,
+        children: impl FnOnce(&mut Children<'a, '_>) -> Result<(), BuildError>,
+    ) -> Result<(), BuildError> {
+        out.scoped_container(key, NodeKind::Root, self.styled(theme), children)
+    }
+    #[doc(hidden)]
+    pub fn styled(&self, theme: &dyn PageTheme) -> NodeProps {
+        let mut props = self.base;
+        if let Some(mut appearance) = self.appearance {
+            appearance.apply(self.node.kind(), &mut props, theme);
+        }
+        props
     }
     pub(super) const fn base(&self) -> &NodeProps {
         &self.base
@@ -173,111 +274,76 @@ fn range_at(rows: &[PageRange], slot: usize) -> super::NumericRange {
 }
 
 /// Declare a fixed page whose constant properties can be shared across nodes.
-/// Nest `column` containers and `button`, `label`, or `slider` leaves under one
-/// `root`. Each method configures the corresponding typed [`Props`]. Children
-/// are stored in preorder; their parent keys follow from the braces.
+/// The page is the root. Children are stored in preorder; braces determine
+/// parentage. `NAME!();` inside an `App` impl connects the page's inputs and events.
 ///
 /// ```
 /// use liuli_core::{fixed_page, view::Key};
 ///
 /// fixed_page! {
-///     pub static STATUS = root(Key(1)) {
-///         column(Key(2)).gap(4) {
-///             label(Key(3)).text("Ready");
-///             button(Key(4)).text("Start");
+///     pub page STATUS(Key(1)) {
+///         Column(Key(2)) {
+///             gap: 4;
+///             Label(Key(3)) { text: "Ready"; }
+///             Button(Key(4)) { text: "Start"; }
 ///         }
-///     };
+///     }
 /// }
 /// ```
 ///
-/// `repeat(index, count) { ... }` declares siblings for each index in `0..count`
-/// at compile time. `node(key, kind, props)` embeds a native [`NodeKind`] with
-/// [`NodeProps`] at the current position, optionally with nested children.
+/// `for i in 0..COUNT { ... }` repeats at compile time. `Native(KEY) { kind: …;
+/// props: …; }` embeds a native [`NodeKind`] with [`NodeProps`].
 ///
 /// ```compile_fail
 /// use liuli_core::{fixed_page, view::Key};
-/// fixed_page! { static BAD = root(Key(1)) { label(Key(2)).range(0, 10, 1); }; }
+/// fixed_page! { page BAD { Label { range: 0..=10; } } }
+/// ```
+///
+/// ```compile_fail
+/// use liuli_core::fixed_page;
+/// fixed_page! { page BAD { Button { changed(v) => v; } } }
+/// ```
+///
+/// ```compile_fail
+/// use liuli_core::{fixed_page, output_sources};
+/// struct Model { level: i16 }
+/// output_sources! { struct Fields for Model { Level: i16 => level } }
+/// fixed_page! { page BAD { inputs: Fields; Slider { value: missing; } } }
+/// ```
+///
+/// ```compile_fail
+/// use liuli_core::fixed_page;
+/// fn variable(count: usize) {
+///     fixed_page! { page BAD { for i in 0..count { Label {} } } }
+/// }
 /// ```
 #[macro_export]
 macro_rules! fixed_page {
-    ($(#[$attr:meta])* $vis:vis static $name:ident = root($key:expr)
-        $(.$method:ident($($args:tt)*))* { $($children:tt)* } $(;)?) => {
-        $crate::fixed_page!(@declare [$(#[$attr])*] $vis $name
-            [($key) [$(.$method($($args)*))*] { $($children)* }]);
+    ($($page:tt)*) => {
+        $crate::output::page_declaration! { [$crate] $($page)* }
     };
-    // Walk the same declaration twice at compile time: first measure it, then
-    // fill its exact-size preorder array. A repeat introduces no retained node.
-    (@nodes [($root:expr) [$($props:tt)*] { $($children:tt)* }]) => {{
-        const fn __liuli_describe_fixed_page(nodes: &mut [$crate::view::fixed_page::PageNode]) -> usize {
-            let root = $root;
-            if !nodes.is_empty() {
-                nodes[0] = $crate::view::fixed_page::PageNode::root(root, $crate::props::Props::new() $($props)*);
-            }
-            let mut next = 1usize;
-            $crate::fixed_page!(@write (nodes, next, root); $($children)*);
-            next
-        }
-        let mut nodes = [$crate::view::fixed_page::PageNode::root($crate::view::Key(0), $crate::props::Props::new());
-            __liuli_describe_fixed_page(&mut [])];
-        __liuli_describe_fixed_page(&mut nodes);
-        nodes
-    }};
-    (@write $cursor:tt;
-        $( $kind:ident $head:tt $(.$method:ident($($args:tt)*))*
-            $({ $($children:tt)* })? $(;)? )*) => {
-        $( $crate::fixed_page!(@emit $cursor $kind $head
-            [$(.$method($($args)*))*] $({ $($children)* })?); )*
+}
+
+/// A page with runtime structure, keyed rows and composable widgets.
+/// Uses the same node and action syntax as [`fixed_page!`]. Fixed declarations
+/// still produce a [`FixedPage`]. Runtime rows require a stable root key.
+///
+/// ```compile_fail
+/// use liuli_core::page;
+/// page! { page INVALID { for i in 0..3 bounded(3) { Button { } } } }
+/// ```
+///
+/// ```compile_fail
+/// use liuli_core::page;
+/// page! { page INVALID { Toggle { toggled => (); toggled => (); } } }
+/// ```
+#[macro_export]
+macro_rules! page {
+    (interactions($model:ident) { $($routes:tt)* }) => {
+        $crate::output::interaction_declaration! { [$crate] $model { $($routes)* } }
     };
-    (@emit $cursor:tt repeat($index:ident, $count:expr) [] { $($children:tt)* }) => {{
-        let count: usize = $count;
-        let mut $index = 0usize;
-        while $index < count {
-            $crate::fixed_page!(@write $cursor; $($children)*);
-            $index += 1;
-        }
-    }};
-    (@emit ($nodes:ident, $next:ident, $parent:ident) $kind:ident
-        ($key:expr $(, $arg:expr)*) $props:tt $({ $($children:tt)* })?) => {{
-        let key = $key;
-        if !$nodes.is_empty() {
-            $nodes[$next] = $crate::fixed_page!(@node $kind(key, $parent $(, $arg)*)
-                $props $({ $($children)* })?);
-        }
-        $next += 1;
-        $( $crate::fixed_page!(@write ($nodes, $next, key); $($children)*); )?
-    }};
-    (@node node($key:expr, $parent:expr, $kind:expr, $base:expr)
-        [] $({ $($children:tt)* })?) => {
-        $crate::view::fixed_page::PageNode::child($key, $parent, $kind, $base)
-    };
-    (@node column($key:expr, $parent:expr) [$($props:tt)*] { $($children:tt)* }) => {
-        $crate::view::fixed_page::PageNode::column($key, $parent, $crate::props::Props::new() $($props)*)
-    };
-    (@node $kind:ident($key:expr, $parent:expr) [$($props:tt)*]) => {
-        $crate::view::fixed_page::PageNode::leaf($key, $parent,
-            $crate::props::Props::<$crate::fixed_page!(@leaf $kind)>::new() $($props)* .fixed())
-    };
-    (@leaf button) => { $crate::props::Button };
-    (@leaf label) => { $crate::props::Label };
-    (@leaf slider) => { $crate::props::Slider };
-    (@declare [$($attrs:tt)*] $vis:vis $name:ident $tree:tt) => {
-        $($attrs)*
-        $vis static $name: $crate::view::FixedPage<
-            { $crate::fixed_page!(@nodes $tree).len() },
-            { $crate::view::fixed_page::PageNode::binding_count(&$crate::fixed_page!(@nodes $tree)) },
-            { $crate::view::fixed_page::PageNode::subscriber_words(&$crate::fixed_page!(@nodes $tree)) },
-            { $crate::view::fixed_page::PageNode::range_count(&$crate::fixed_page!(@nodes $tree)) }
-        > = {
-            const $name: [$crate::view::fixed_page::PageNode; $crate::fixed_page!(@nodes $tree).len()] =
-                $crate::fixed_page!(@nodes $tree);
-            {
-                struct Definition {}
-                impl $crate::view::fixed_page::PageDefinition<{ $name.len() }> for Definition {
-                    const NODES: [$crate::view::fixed_page::PageNode; $name.len()] = $name;
-                }
-                $crate::view::FixedPage::from_definition::<Definition>()
-            }
-        };
+    ($($page:tt)*) => {
+        $crate::output::dynamic_declaration! { [$crate] $($page)* }
     };
 }
 
@@ -463,7 +529,7 @@ pub(crate) trait MountFixedPage {
 ///
 /// ```compile_fail
 /// use liuli_core::{fixed_page, view::Key};
-/// fixed_page! { static BAD = root(Key(1)) { column(Key(1)) {} }; }
+/// fixed_page! { page BAD(Key(1)) { Column(Key(1)) {} } }
 /// ```
 pub struct FixedPage<const N: usize, const B: usize, const W: usize, const R: usize> {
     tree: FixedTree<N>,
@@ -475,6 +541,15 @@ pub struct FixedPage<const N: usize, const B: usize, const W: usize, const R: us
 }
 
 impl<const N: usize, const B: usize, const W: usize, const R: usize> FixedPage<N, B, W, R> {
+    #[doc(hidden)]
+    pub fn mount_themed(
+        &'static self,
+        values: OutputValues<'_>,
+        out: &mut ViewBuilder<'_>,
+        theme: &dyn PageTheme,
+    ) -> Result<(), BuildError> {
+        self.mount(values, out, theme)
+    }
     #[doc(hidden)]
     pub const fn from_definition<D: PageDefinition<N>>() -> Self {
         let nodes = &D::NODES;
@@ -490,6 +565,9 @@ impl<const N: usize, const B: usize, const W: usize, const R: usize> FixedPage<N
                 || matches!(p.pointer_capture, crate::input::PointerCaptureMode::LinearX)
             {
                 assert!(p.min <= p.max && p.step > 0, "invalid fixed numeric range");
+            }
+            if matches!(tree[i].kind(), NodeKind::ProgressBar | NodeKind::Sparkline) {
+                assert!(p.min <= p.max, "invalid fixed numeric bounds");
             }
             #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
             {
@@ -640,10 +718,16 @@ fn compact_columns_reconstruct_low_level_literals_before_styling() {
         ..BASE
     };
     crate::fixed_page! {
-        static PAGE = root(Key(1)) {
-            node(Key(2), NodeKind::Custom, CUSTOM);
-            node(Key(3), NodeKind::Custom, BASE);
-        };
+        page PAGE(Key(1)) {
+            Native(Key(2)) {
+                kind: NodeKind::Custom;
+                props: CUSTOM;
+            }
+            Native(Key(3)) {
+                kind: NodeKind::Custom;
+                props: BASE;
+            }
+        }
     }
     assert_eq!(
         (PAGE.project)(1, NodeKind::Custom, CUSTOM.numeric_range(), &()),
@@ -666,7 +750,9 @@ fn fixed_and_dynamic_mounts_write_only_their_own_program_storage() {
     const SOURCE: Source = Source::new(0);
     static VALUE: Output = Output::slider(SOURCE);
     crate::fixed_page! {
-        static PAGE = root(Key(1)) { slider(Key(2)).value(&VALUE); };
+        page PAGE(Key(1)) {
+            Slider(Key(2)) { value: &VALUE; }
+        }
     }
     if crate::capacity::MAX_NODES < 2 || !crate::capacity::has_kind(NodeKind::Slider) {
         return;
@@ -741,10 +827,12 @@ fn an_output_beyond_the_node_budget_never_aliases_a_mounted_slot() {
     const N: usize = 258;
     const VALUE: Output = Output::slider(Source::new(0));
     crate::fixed_page! {
-        static PAGE = root(Key(0)) {
-            repeat(i, N - 2) { column(Key(1 + i as u32)) {} }
-            slider(Key((N - 1) as u32)).value(&VALUE);
-        };
+        page PAGE(Key(0)) {
+            for i in 0..N - 2 {
+                Column(Key(1 + i as u32)) {}
+            }
+            Slider(Key((N - 1) as u32)) { value: &VALUE; }
+        }
     }
     if crate::capacity::MAX_DEPTH < 2
         || !crate::capacity::has_kind(NodeKind::Column)

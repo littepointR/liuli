@@ -165,15 +165,13 @@ mod bound_readout {
                         .size(Length::Fill(1), Length::Fill(1))
                         .dir(if *rtl { LayoutDir::Rtl } else { LayoutDir::Ltr }),
                     |tree| {
-                        let mut ui = ThemedUi::new(tree, Theme::DARK);
-                        slider_readout(
-                            &mut ui,
-                            GAIN,
-                            -20..=20,
-                            2,
-                            bind!(values, Inputs::Gain, "{} dB"),
-                            &face(),
-                        )
+                        page! { children(tree) {
+                            theme: Theme::DARK;
+                            widget slider_readout {
+                                key: GAIN; range: -20..=20; step: 2; fonts: &face();
+                                reading: bind!(values, Inputs::Gain, "{} dB");
+                            };
+                        }}
                     },
                 )
             },

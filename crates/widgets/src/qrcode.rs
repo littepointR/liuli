@@ -666,6 +666,7 @@ const fn evaluate_masked_penalty(grid: &[u8; 33 * 33], n: usize, mask: u8, fmt: 
 
 /// Declare a [`QrCode`] widget backed by `NodeKind::Custom`.
 #[track_caller]
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn qr_code(
     ui: &mut Children<'_, '_>,
     key: Key,

@@ -27,3 +27,7 @@ required-features = ["liuli/scene-planner"]
 [[test]]
 name = "icon_planning"
 required-features = ["liuli/scene-planner"]
+
+[[test]]
+name = "page_dsl"
+required-features = ["liuli/scene-planner", "liuli/host-testing"]

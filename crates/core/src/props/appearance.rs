@@ -41,6 +41,9 @@ pub enum PageControl {
 /// Supplies appearance defaults only. The declaration owns content, input and bindings.
 pub trait PageTheme {
     fn defaults(&self, control: PageControl) -> Option<NodeProps>;
+    fn native_defaults(&self, _kind: NodeKind) -> Option<NodeProps> {
+        None
+    }
 }
 
 impl PageTheme for () {
@@ -52,8 +55,8 @@ impl PageTheme for () {
 // Only construction needs to distinguish an absent property from an explicit
 // default such as padding(0). Fixed pages project this metadata from ROM.
 #[derive(Clone, Copy)]
-pub(crate) struct Appearance {
-    pub(crate) fields: u16,
+pub struct Appearance {
+    pub(crate) fields: u32,
     pub(crate) variant: ButtonVariant,
 }
 
@@ -62,7 +65,7 @@ impl Appearance {
         fields: 0,
         variant: ButtonVariant::Surface,
     };
-    pub(crate) const RESOLVED: u16 = 1 << 15;
+    pub(crate) const RESOLVED: u32 = 1 << 15;
 
     #[inline]
     pub(crate) fn apply(
@@ -83,7 +86,13 @@ impl Appearance {
             },
             NodeKind::Label => PageControl::Label,
             NodeKind::Slider => PageControl::Slider,
-            _ => return,
+            _ => {
+                if let Some(defaults) = theme.native_defaults(kind) {
+                    self.inherit(props, &defaults);
+                    self.fields |= Self::RESOLVED;
+                }
+                return;
+            }
         };
         if let Some(defaults) = theme.defaults(control) {
             self.inherit(props, &defaults);
@@ -95,30 +104,20 @@ impl Appearance {
 macro_rules! appearance_fields {
     ($($flag:ident = $bit:literal: $($field:ident),+;)*) => {
         impl Appearance {
-            $(pub(crate) const $flag: u16 = 1 << $bit;)*
+            $(pub const $flag: u32 = 1 << $bit;)*
 
             fn inherit(self, props: &mut NodeProps, defaults: &NodeProps) {
                 $(if self.fields & Self::$flag == 0 {
                     $(props.$field = defaults.$field;)+
                 })*
                 props.parts = defaults.parts.merge(props.parts);
-                props.geometry = defaults.geometry;
-                props.style_source = crate::style_source::StyleSource {
-                    #[cfg(feature = "inspector")]
-                    declaration: props.style_source.declaration.or(defaults.style_source.declaration),
-                    ..defaults.style_source
-                };
-                props.overlay_color = defaults.overlay_color;
-                props.press_feedback = defaults.press_feedback;
-                props.text_gamma = defaults.text_gamma;
-                props.subpixel = defaults.subpixel;
-                props.line_spacing = defaults.line_spacing;
-                props.letter_spacing = defaults.letter_spacing;
-                props.motion_state = defaults.motion_state;
-                props.motion_ms = defaults.motion_ms;
-                props.motion_curve = defaults.motion_curve;
-                props.state_motion_mask = defaults.state_motion_mask;
-                props.anim_easing = defaults.anim_easing;
+                if self.fields & Self::SOURCE == 0 {
+                    props.style_source = crate::style_source::StyleSource {
+                        #[cfg(feature = "inspector")]
+                        declaration: props.style_source.declaration.or(defaults.style_source.declaration),
+                        ..defaults.style_source
+                    };
+                }
             }
         }
     };
@@ -131,13 +130,32 @@ appearance_fields! {
     BG = 3: bg;
     FG = 4: fg;
     ACCENT = 5: accent;
-    BORDER = 6: border_color, border_width;
+    BORDER_COLOR = 6: border_color;
     RADIUS = 7: radius;
     SMOOTH = 8: smooth_corners;
     FONT = 9: font;
     WRAP = 10: wrap;
     ELLIPSIS = 11: ellipsis;
     MAX_LINES = 12: max_lines;
-    FOCUS = 13: focus_color, focus_ring;
+    FOCUS_COLOR = 13: focus_color;
     MONO = 14: monochrome;
+    GEOMETRY = 16: geometry;
+    OVERLAY = 17: overlay_color;
+    PRESS = 18: press_feedback;
+    GAMMA = 19: text_gamma;
+    SUBPIXEL = 20: subpixel;
+    LINE = 21: line_spacing;
+    LETTER = 22: letter_spacing;
+    MOTION_STATE = 23: motion_state;
+    MOTION_MS = 24: motion_ms;
+    MOTION_CURVE = 25: motion_curve;
+    MOTION_MASK = 26: state_motion_mask;
+    EASING = 27: anim_easing;
+    BORDER_WIDTH = 29: border_width;
+    FOCUS_RING = 30: focus_ring;
+}
+impl Appearance {
+    pub const SOURCE: u32 = 1 << 28;
+    pub const BORDER: u32 = Self::BORDER_COLOR | Self::BORDER_WIDTH;
+    pub const FOCUS: u32 = Self::FOCUS_COLOR | Self::FOCUS_RING;
 }

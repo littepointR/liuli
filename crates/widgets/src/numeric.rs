@@ -445,6 +445,7 @@ impl SpinBoxState {
 
 /// Declare an interactive [`spin_box`] numeric editor backed by `NodeKind::Custom`.
 #[track_caller]
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn spin_box(
     ui: &mut Children<'_, '_>,
     key: Key,
@@ -857,6 +858,7 @@ fn pin_cell_layout<const N: usize>(width: u32) -> Option<(u32, u32)> {
 }
 
 #[track_caller]
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn pin_input<const N: usize>(
     ui: &mut Children<'_, '_>,
     key: Key,
@@ -872,6 +874,7 @@ pub fn pin_input<const N: usize>(
 }
 
 #[track_caller]
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn pin_input_sized<const N: usize>(
     ui: &mut Children<'_, '_>,
     key: Key,
@@ -1172,6 +1175,7 @@ impl Ipv4InputState {
 }
 
 #[track_caller]
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn ipv4_input(
     ui: &mut Children<'_, '_>,
     key: Key,
@@ -1445,6 +1449,7 @@ fn hex_cell_layout(width: u32, nibbles: u8) -> Option<(i32, u32)> {
 }
 
 #[track_caller]
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn hex_input(
     ui: &mut Children<'_, '_>,
     key: Key,
@@ -1889,6 +1894,7 @@ static RANGE_SLIDER_GEOMETRY: WidgetGeometry =
     WidgetGeometry::SURFACE.with_behavior(&RANGE_SLIDER_BEHAVIOR);
 
 #[track_caller]
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn range_slider(
     ui: &mut Children<'_, '_>,
     key: Key,
@@ -2082,6 +2088,7 @@ static COLOR_TEMP_SLIDER_GEOMETRY: WidgetGeometry =
 
 /// Declare a Kelvin color-temperature slider (`min_k..=max_k`, e.g. `2700..=6500`).
 #[track_caller]
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn color_temp_slider(
     ui: &mut Children<'_, '_>,
     key: Key,

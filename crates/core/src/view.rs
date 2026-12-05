@@ -1159,7 +1159,7 @@ const SCROLL_OFFSET_PRESENT: i16 = i16::MIN;
 #[cfg(feature = "controlled-scroll")]
 const SCROLL_OFFSET_CONTROLLED: i16 = i16::MIN + 1;
 
-fn pack_payload(bits: u32) -> (i16, i16) {
+const fn pack_payload(bits: u32) -> (i16, i16) {
     let [a, b, c, d] = bits.to_le_bytes();
     (i16::from_le_bytes([a, b]), i16::from_le_bytes([c, d]))
 }
@@ -1699,6 +1699,18 @@ impl NodeProps {
     #[inline]
     pub const fn grid_cols(mut self, cols: u8) -> Self {
         self.grid_cols = cols;
+        self
+    }
+    pub const fn tab_layout(mut self, layout: TabLayout) -> Self {
+        (self.max, self.grid_cols) = match layout {
+            TabLayout::Scroll => (1, 0),
+            TabLayout::Wrap { max_rows } => (if max_rows == 0 { 1 } else { max_rows as i16 }, 0),
+            TabLayout::Columns(n) => (1, if n == 0 { 1 } else { n }),
+        };
+        self
+    }
+    pub const fn active_tab(mut self, key: Key) -> Self {
+        (self.min, self.max) = pack_payload(key.0);
         self
     }
 
@@ -3536,6 +3548,12 @@ pub struct Children<'a, 'b> {
 }
 
 impl<'a, 'b> Children<'a, 'b> {
+    #[doc(hidden)]
+    pub fn container_key(&self) -> Key {
+        self.builder
+            .current_container()
+            .expect("Children has a mounted parent")
+    }
     /// Logical screen viewport size configured on the active [`ViewBuilder`].
     #[inline]
     pub fn viewport_size(&self) -> Size {
@@ -3719,6 +3737,67 @@ impl<'a, 'b> Children<'a, 'b> {
             return _maximum;
         }
         current
+    }
+
+    /// Plan all `limit` rows, including for an initially empty collection.
+    /// Planning samples supply representative data and distinct business keys;
+    /// device builds only iterate the live rows.
+    pub fn bounded_rows<T>(
+        &mut self,
+        key: Key,
+        items: impl IntoIterator<Item = T>,
+        limit: usize,
+        _sample: impl Fn(usize) -> T,
+        mut render: impl FnMut(&mut Self, T) -> Result<(), BuildError>,
+    ) -> Result<(), BuildError> {
+        #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
+        if self.builder.choices.is_some() {
+            for index in 0..limit {
+                render(self, _sample(index))?;
+            }
+            return Ok(());
+        }
+        for (i, item) in items.into_iter().enumerate() {
+            if i >= limit {
+                return Err(self.business_limit(key));
+            }
+            render(self, item)?;
+        }
+        Ok(())
+    }
+
+    /// Embed an existing scoped widget builder in a page declaration.
+    #[inline]
+    pub fn mount_with(
+        &mut self,
+        build: impl FnOnce(&mut Self) -> Result<(), BuildError>,
+    ) -> Result<(), BuildError> {
+        build(self)
+    }
+
+    /// Initialize an unbound row from its current business record.
+    #[doc(hidden)]
+    #[cfg(feature = "output-routing")]
+    pub fn page_widget(
+        &mut self,
+        key: Key,
+        update: crate::output::LeafUpdate<'_>,
+    ) -> Result<(), BuildError> {
+        let slot = self.resolve_slot(key)?;
+        if self.builder.draft.nodes[slot].kind.is_container() {
+            return Err(self.property_error(key, BuildError::InvalidKind));
+        }
+        self.builder.apply_widget(slot, key, update)
+    }
+    #[doc(hidden)]
+    #[cfg(feature = "output-routing")]
+    pub fn page_samples(
+        &mut self,
+        key: Key,
+        copy: impl Fn(&mut [i16]) -> usize,
+    ) -> Result<(), BuildError> {
+        let slot = self.resolve_slot(key)?;
+        self.builder.apply_samples(slot, &copy)
     }
     pub(crate) fn branch<F>(
         &mut self,
@@ -4135,35 +4214,28 @@ impl<'a, 'b> Children<'a, 'b> {
         &mut self,
         key: Key,
         layout: TabLayout,
-        mut props: NodeProps,
+        props: NodeProps,
         f: F,
     ) -> Result<(), BuildError>
     where
         F: FnOnce(&mut Children<'a, '_>) -> Result<(), BuildError>,
     {
-        (props.max, props.grid_cols) = match layout {
-            TabLayout::Scroll => (1, 0),
-            TabLayout::Wrap { max_rows } => (i16::from(max_rows.max(1)), 0),
-            TabLayout::Columns(n) => (1, n.max(1)),
-        };
         self.builder
-            .scoped_container(key, NodeKind::TabBar, props, f)
+            .scoped_container(key, NodeKind::TabBar, props.tab_layout(layout), f)
     }
 
     pub fn tab_panel<F>(
         &mut self,
         key: Key,
         active_tab: Key,
-        mut props: NodeProps,
+        props: NodeProps,
         f: F,
     ) -> Result<(), BuildError>
     where
         F: FnOnce(&mut Children<'a, '_>) -> Result<(), BuildError>,
     {
-        // Panels have no numeric range. Reuse that space for a full-width stable key.
-        (props.min, props.max) = pack_payload(active_tab.0);
         self.builder
-            .scoped_container(key, NodeKind::TabPanel, props, f)
+            .scoped_container(key, NodeKind::TabPanel, props.active_tab(active_tab), f)
     }
 
     #[inline]
@@ -4621,20 +4693,11 @@ impl crate::scene::Properties for MountedProperty<'_, '_> {
         kind: NodeKind,
         copy: &dyn Fn(&mut [i16]) -> usize,
     ) -> Result<(), BuildError> {
-        if !matches!(kind, NodeKind::Sparkline | NodeKind::Custom)
-            || self.builder.draft.nodes[self.slot].kind != kind
-        {
+        if self.builder.draft.nodes[self.slot].kind != kind {
             return Err(BuildError::InvalidKind);
         }
         self.builder.record_property(self.slot);
-        let series = self.builder.pools.sparklines.push_slice(&[])?;
-        let entry = &mut self.builder.pools.sparklines.slots[usize::from(series)];
-        entry.len = u8::try_from(copy(&mut entry.samples))
-            .ok()
-            .filter(|n| usize::from(*n) <= entry.samples.len())
-            .ok_or(BuildError::Sparklines)?;
-        self.builder.draft.nodes[self.slot].props.series = series;
-        Ok(())
+        self.builder.apply_samples(self.slot, copy)
     }
     fn widget(
         &mut self,
@@ -4655,17 +4718,7 @@ impl crate::scene::Properties for MountedProperty<'_, '_> {
             *mask = update.field_mask();
         }
         self.builder.record_property_slot(self.slot);
-        self.builder.draft.apply_fields(self.slot, update.fields)?;
-        if let Some(rev) = update.fields.revision {
-            self.builder
-                .pools
-                .layout_extras
-                .set_bound_revision(self.slot, rev)?;
-        }
-        if let Some(text) = update.text {
-            self.builder.set_bound_text(self.slot, key, text)?;
-        }
-        Ok(())
+        self.builder.apply_widget(self.slot, key, update)
     }
     fn text(&mut self, key: Key, value: fmt::Arguments<'_>) -> Result<(), BuildError> {
         self.text_for(key, NodeKind::Label, value)
@@ -4739,6 +4792,43 @@ impl crate::scene::Properties for MountedProperty<'_, '_> {
 }
 
 impl<'a> ViewBuilder<'a> {
+    #[cfg(feature = "output-routing")]
+    fn apply_widget(
+        &mut self,
+        slot: usize,
+        key: Key,
+        update: crate::output::LeafUpdate<'_>,
+    ) -> Result<(), BuildError> {
+        self.draft.apply_fields(slot, update.fields)?;
+        if let Some(rev) = update.fields.revision {
+            self.pools.layout_extras.set_bound_revision(slot, rev)?;
+        }
+        if let Some(text) = update.text {
+            self.set_bound_text(slot, key, text)?;
+        }
+        Ok(())
+    }
+    #[cfg(feature = "output-routing")]
+    fn apply_samples(
+        &mut self,
+        slot: usize,
+        copy: &dyn Fn(&mut [i16]) -> usize,
+    ) -> Result<(), BuildError> {
+        if !matches!(
+            self.draft.nodes[slot].kind,
+            NodeKind::Sparkline | NodeKind::Custom
+        ) {
+            return Err(BuildError::InvalidKind);
+        }
+        let series = self.pools.sparklines.push_slice(&[])?;
+        let entry = &mut self.pools.sparklines.slots[usize::from(series)];
+        entry.len = u8::try_from(copy(&mut entry.samples))
+            .ok()
+            .filter(|n| usize::from(*n) <= entry.samples.len())
+            .ok_or(BuildError::Sparklines)?;
+        self.draft.nodes[slot].props.series = series;
+        Ok(())
+    }
     fn set_bound_text(
         &mut self,
         i: usize,

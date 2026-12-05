@@ -1,0 +1,610 @@
+use liuli::prelude::*;
+use liuli_widgets::Theme;
+
+#[derive(Default)]
+struct Model {
+    open: bool,
+    rows: Vec<u32>,
+    level: i16,
+    selected: u32,
+}
+output_sources! {
+    struct Fields for Model { Open: bool => open, Rows: [Vec<u32>] => rows, Level: i16 => level }
+}
+#[derive(Debug, PartialEq)]
+enum Msg {
+    Open,
+    Select(u32),
+    Replace(Vec<u32>),
+    Level(i16),
+}
+
+const SAMPLES: [u32; 3] = [11, 22, 33];
+const ROOT: Key = Key(1);
+const TOGGLE: Key = Key(2);
+const METER: Key = Key(3);
+const fn row_key(id: u32) -> Key {
+    Key(2000 + id * 8)
+}
+
+fn badge_action(_: &Model, e: UiAction) -> Option<Msg> {
+    (e.key == Key(501) && e.kind == ActionKind::Activate).then_some(Msg::Open)
+}
+
+#[liuli::core::output::page_widget]
+fn accessories(
+    ui: &mut Children<'_, '_>,
+    leading: impl FnOnce(&mut Children<'_, '_>) -> Result<(), BuildError>,
+    trailing: impl FnOnce(&mut Children<'_, '_>) -> Result<(), BuildError>,
+) -> Result<(), BuildError> {
+    leading(ui)?;
+    trailing(ui)
+}
+
+#[test]
+fn widget_slots_and_reusable_fragments_share_keys_values_and_actions() {
+    fn panel(model: &Model) -> impl Fragment<Msg> + '_ {
+        page! { fragment(Key(300)) {
+            inputs: Fields;
+            theme: Theme::DARK;
+            widget accessories {
+                trailing: slot! {
+                    if open {
+                        let level = ui.text_fmt(format_args!("{}", model.level))?;
+                        let selected = model.selected;
+                        Button {
+                            text: level; activated => Msg::Select(selected);
+                            long_pressed => Msg::Level(model.level);
+                        }
+                    }
+                };
+                leading: slot! { ProgressBar(METER) { value: level; } };
+            };
+            widget liuli_widgets::virtual_list {
+                keys: [Key(70), Key(71), Key(72)]; count: 1000;
+                viewport: 48; offset: 0; row_height: core::num::NonZeroU16::new(16).unwrap();
+                row: slot! { |index| from |key: Key| key.0.checked_sub(1000).filter(|i| *i < 1000);
+                    Button(Key(1000 + index)) { height: Px(16); text: "Row {index}"; activated => Msg::Select(index); }
+                };
+            };
+        }}
+    }
+    page! { page WITH_PANEL(ROOT) { include panel(model); } }
+    struct Screen;
+    impl App for Screen {
+        type Model = Model;
+        type Msg = Msg;
+        WITH_PANEL!(model(Fields::read));
+        fn update(_: &mut Model, _: Msg, _: InstantMs) -> Change {
+            Change::Unchanged
+        }
+    }
+    let mut model = Model {
+        open: true,
+        selected: 91,
+        level: 43,
+        ..Model::default()
+    };
+    let click = |key| UiAction {
+        key,
+        kind: ActionKind::Activate,
+    };
+    let plan = liuli::scene::capacity_full::<Screen>(&model).unwrap();
+    assert!(
+        plan.tree.nodes < 20,
+        "must size the virtual window, not 1000 rows"
+    );
+    let storage = &mut *Box::new(Storage::new());
+    let engine = Engine::<Screen>::new_in_place(
+        storage,
+        model,
+        liuli::text::misc_fixed::MEDIUM_6X10,
+        Rect::new(0, 0, 180, 120),
+        InstantMs(0),
+    )
+    .unwrap();
+    assert_eq!(
+        engine.active_tree().node_by_key(METER).unwrap().props.value,
+        43
+    );
+    assert!(engine.active_tree().node_by_key(Key(1001)).is_some());
+    assert!(engine.active_tree().node_by_key(Key(1999)).is_none());
+    assert_eq!(
+        Screen::on_action(engine.model(), click(Key(1001))),
+        Some(Msg::Select(1))
+    );
+    let button = Key(300).sub(1);
+    assert!(engine.active_tree().node_by_key(button).is_some());
+    assert_eq!(
+        Screen::on_action(engine.model(), click(button)),
+        Some(Msg::Select(91))
+    );
+    assert_eq!(
+        Screen::on_action(
+            engine.model(),
+            UiAction {
+                key: button,
+                kind: ActionKind::LongPress
+            }
+        ),
+        Some(Msg::Level(43))
+    );
+    model = Model::default();
+    assert_eq!(panel(&model).dispatch(click(button)), None);
+    let model = &model;
+    let scene = page! { scene(ROOT) { include panel(model); }};
+    assert_eq!(scene.dispatch(click(Key(1001))), Some(Msg::Select(1)));
+}
+
+#[test]
+fn a_themed_slot_inherits_the_local_style_and_children_can_return_a_decoder() {
+    use liuli::core::{node::ScenePools, view::DraftTree};
+    let model = &Model {
+        level: 61,
+        ..Model::default()
+    };
+    let scene = page! { scene(ROOT) {
+        inputs: Fields;
+        theme: Theme::DARK;
+        widget liuli_widgets::ThemedUi::new(_, theme).with_theme(Theme::LIGHT, slot! {
+            Label(Key(901)) { text: "Light"; }
+            ProgressBar(METER) { value: level; }
+            mount |ui| {
+                let decode = page! { children(ui) {
+                    Button(Key(902)) { activated => Msg::Select(model.level as u32); }
+                }}?;
+                assert_eq!(decode(UiAction { key: Key(902), kind: ActionKind::Activate }), Some(Msg::Select(61)));
+                Ok(())
+            };
+        });
+    }};
+    let mut draft = DraftTree::new();
+    let mut pools = ScenePools::new();
+    let mut view = ViewBuilder::new(&mut draft, &mut pools);
+    scene.build(&mut view).unwrap();
+    view.finish().unwrap();
+    let nodes = &draft.nodes[..usize::from(draft.count)];
+    assert_eq!(
+        nodes.iter().find(|n| n.key == Key(901)).unwrap().props.fg,
+        Theme::LIGHT.text
+    );
+    assert_eq!(
+        nodes.iter().find(|n| n.key == METER).unwrap().props.value,
+        61
+    );
+    assert!(nodes.iter().any(|n| n.key == Key(902)));
+}
+
+#[test]
+fn guarded_editor_and_gesture_routes_follow_live_focus_eligibility() {
+    struct Screen;
+    page! { page INPUTS(ROOT) { Custom(METER) { input: InputSpec::CANVAS_2D; } } }
+    impl App for Screen {
+        type Model = Model;
+        type Msg = Msg;
+        INPUTS!();
+        page! { interactions(m) {
+            text(METER, TextInput::Commit("on"), _) if m.open => Some(Fields::Level.set(m, 100));
+            text_message(ROOT, TextInput::Commit("off")) => Some(Msg::Level(0));
+            measure(METER, _, available, _) => Size::new(available.width, 16);
+            layout_custom(ROOT, [first, ..], _, rects) => {
+                rects[0] = Rect::new(0, 0, first.width, first.height);
+                *first
+            };
+            transform(METER, _) if m.open => Some(Msg::Open);
+            text_target(TOGGLE) => METER;
+            back(Some(METER)) => Some(Msg::Open);
+            scroll(METER, offset) => Some(Msg::Level(offset as i16));
+        }}
+        fn update(m: &mut Model, msg: Msg, _: InstantMs) -> Change {
+            if let Msg::Level(value) = msg {
+                return Fields::Level.set(m, value);
+            }
+            Change::Unchanged
+        }
+    }
+    let mut m = Model::default();
+    assert!(!Screen::accepts_text(&m, METER) && !Screen::accepts_transform(&m, METER));
+    assert_eq!(
+        Screen::update_text(&mut m, METER, TextInput::Commit("on"), InstantMs(0)),
+        None
+    );
+    m.open = true;
+    assert!(Screen::accepts_text(&m, METER) && Screen::accepts_transform(&m, METER));
+    assert!(!Screen::accepts_text(&m, TOGGLE));
+    assert_eq!(Screen::text_target_for_focus(&m, TOGGLE), METER);
+    assert_eq!(Screen::text_target_for_focus(&m, ROOT), ROOT);
+    assert!(Screen::update_text(&mut m, METER, TextInput::Commit("on"), InstantMs(0)).is_some());
+    assert_eq!(m.level, 100);
+    assert!(Screen::accepts_text(&m, ROOT));
+    assert!(Screen::update_text(&mut m, ROOT, TextInput::Commit("off"), InstantMs(1)).is_some());
+    assert_eq!(m.level, 0);
+    let size = Screen::measure_custom(
+        &m,
+        METER,
+        FontId::Body16,
+        Size::new(30, 50),
+        Default::default(),
+    );
+    let mut rects = [Rect::new(0, 0, 0, 0)];
+    assert_eq!(
+        Screen::layout_custom(&m, ROOT, &[size], Size::new(40, 40), &mut rects),
+        Size::new(30, 16)
+    );
+    assert_eq!(rects[0], Rect::new(0, 0, 30, 16));
+    assert_eq!(Screen::local_back(&m, Some(METER)), Some(Msg::Open));
+    assert_eq!(Screen::on_scroll(&m, METER, 28), Some(Msg::Level(28)));
+}
+
+#[test]
+fn scene_and_fragment_share_the_callers_output_values() {
+    use liuli::core::{node::ScenePools, view::DraftTree};
+    const LEVEL: Output = Output::progress(Fields::Level.source());
+    fn meter(ui: &mut Children<'_, '_>, values: OutputValues<'_>) -> Result<(), BuildError> {
+        page! { children(ui) {
+            values: values;
+            let base = Theme::DARK.progress_bar(5);
+            ProgressBar(METER) { props: base; padding: 0; value: 7; output: &LEVEL; }
+        }}
+    }
+    page! {
+        page PANEL(ROOT) {
+            Row(Key(10)) { mount meter(values); }
+        }
+    }
+    struct Panel;
+    impl App for Panel {
+        type Model = Model;
+        type Msg = Msg;
+        PANEL!(model(Fields::read));
+        fn update(_: &mut Model, _: Msg, _: InstantMs) -> Change {
+            Change::Unchanged
+        }
+    }
+    let model = Model {
+        level: 61,
+        ..Model::default()
+    };
+    let read = |source| Fields::read(&model, source);
+    let values = OutputValues::new(&read);
+    let scene = page! { scene(ROOT) {
+        Row(Key(10)) { mount meter(values); }
+    }};
+    let inspect = |scene: &DraftTree| {
+        assert_eq!(scene.count, 3);
+        let meter = scene.nodes[..scene.count as usize]
+            .iter()
+            .find(|n| n.key == METER)
+            .unwrap();
+        assert_eq!(meter.props.value, 61);
+        assert_eq!(meter.props.padding, EdgeInsets::ZERO);
+    };
+    let mut draft = DraftTree::new();
+    let mut pools = ScenePools::new();
+    let mut out = ViewBuilder::new(&mut draft, &mut pools);
+    scene.build(&mut out).unwrap();
+    out.finish().unwrap();
+    inspect(&draft);
+    let mut out = ViewBuilder::new(&mut draft, &mut pools);
+    Panel::view(&model).build(&mut out).unwrap();
+    out.finish().unwrap();
+    inspect(&draft);
+}
+
+page! {
+    page DASH(ROOT) {
+        inputs: Fields;
+        theme: Theme::DARK;
+        on_action: badge_action;
+        Column {
+            let current_level = level;
+            Toggle(TOGGLE) {
+                checked: open; toggled => Msg::Open;
+                long_pressed => Msg::Level(current_level);
+            }
+            ProgressBar(METER) { size: (Fill, Px(12)); value: level; }
+            if open {
+                for id in rows.iter().copied() bounded(3, |i| SAMPLES[i]) {
+                    Row(row_key(id)) {
+                        Button {
+                            text: "row {id}";
+                            activated => Msg::Select(id);
+                            long_pressed => Msg::Select(id);
+                        }
+                        Custom { widget: LeafUpdate::new().value(id as i16); }
+                    }
+                }
+            } else {
+                Label { text: "Closed"; }
+            }
+            show product_controls::record(3) => |e: UiAction|
+                (e.key == Key(111) && e.kind == ActionKind::Activate).then_some(Msg::Select(3));
+            mount liuli_widgets::badge_button([Key(500),Key(501),Key(502)],
+                TextRef::Static("Details"), TextRef::Static("!"), theme.accent, theme);
+        }
+    }
+}
+struct Dashboard;
+impl App for Dashboard {
+    type Model = Model;
+    type Msg = Msg;
+    DASH!();
+    fn update(m: &mut Model, msg: Msg, _: InstantMs) -> Change {
+        match msg {
+            Msg::Open => Fields::Open.set(m, !m.open),
+            Msg::Replace(v) => Fields::Rows.edit(m, |rows| {
+                *rows = v;
+                true
+            }),
+            Msg::Level(v) => Fields::Level.set(m, v),
+            Msg::Select(v) => {
+                m.selected = v;
+                Change::Unchanged
+            }
+        }
+    }
+}
+
+#[test]
+fn empty_collection_plans_the_peak_and_dispatch_tracks_live_keys() {
+    let empty = Model::default();
+    let plan = liuli::scene::capacity_full::<Dashboard>(&empty).unwrap();
+    assert_eq!(plan.tree.nodes, 19);
+    let mut storage = Box::new(Storage::new());
+    let mut engine = Engine::<Dashboard>::new_in_place(
+        &mut storage,
+        empty,
+        liuli::text::misc_fixed::MEDIUM_6X10,
+        Rect::new(0, 0, 200, 240),
+        InstantMs(0),
+    )
+    .unwrap();
+    let send = |engine: &mut Engine<'_, '_, Dashboard>, msg, t| {
+        engine.try_message(msg, InstantMs(t), false).unwrap();
+    };
+    send(&mut engine, Msg::Replace(vec![7, 8]), 1);
+    send(&mut engine, Msg::Open, 2);
+    assert!(engine.active_tree().node_by_key(row_key(7)).is_some());
+    send(&mut engine, Msg::Replace(vec![8, 9, 7]), 3);
+    assert!(Dashboard::OUTPUT_VIEW.unwrap().preserves_layout(
+        &(),
+        engine.model(),
+        Change::Sources(Fields::Level.source().mask())
+    ));
+    send(&mut engine, Msg::Level(61), 4);
+    assert_eq!(
+        Dashboard::on_action(
+            engine.model(),
+            UiAction {
+                key: TOGGLE,
+                kind: ActionKind::LongPress
+            }
+        ),
+        Some(Msg::Level(61))
+    );
+    assert_eq!(
+        engine.active_tree().node_by_key(METER).unwrap().props.value,
+        61
+    );
+    assert_eq!(
+        engine
+            .active_tree()
+            .node_by_key(row_key(7).sub(2))
+            .unwrap()
+            .props
+            .value,
+        7
+    );
+    let pos = engine
+        .active_tree()
+        .node_by_key(row_key(7).sub(1))
+        .unwrap()
+        .layout_rect;
+    let point = Point::new(pos.x + 2, pos.y + 2);
+    for (time, input) in [
+        (
+            5,
+            RawInput::PointerDown {
+                id: PointerId(1),
+                pos: point,
+            },
+        ),
+        (
+            6,
+            RawInput::PointerUp {
+                id: PointerId(1),
+                pos: point,
+            },
+        ),
+    ] {
+        engine.try_dispatch(input, InstantMs(time), false).unwrap();
+    }
+    assert_eq!(engine.model().selected, 7);
+    send(&mut engine, Msg::Replace(vec![9]), 7);
+    let action = |key, kind| Dashboard::on_action(engine.model(), UiAction { key, kind });
+    assert_eq!(action(row_key(7).sub(1), ActionKind::LongPress), None);
+    assert_eq!(
+        action(row_key(9).sub(1), ActionKind::LongPress),
+        Some(Msg::Select(9))
+    );
+    assert_eq!(action(Key(501), ActionKind::Activate), Some(Msg::Open));
+    assert_eq!(action(Key(111), ActionKind::Activate), Some(Msg::Select(3)));
+    assert!(
+        engine
+            .try_message(Msg::Replace(vec![1, 2, 3, 4]), InstantMs(8), false)
+            .is_err()
+    );
+    assert!(engine.active_tree().node_by_key(row_key(9)).is_some());
+}
+
+#[test]
+fn named_native_nodes_use_fixed_tables_and_share_the_input_contract() {
+    use liuli::core::view::TabLayout;
+    use liuli::core::{node::ScenePools, view::DraftTree};
+    struct Screen;
+    struct Data {
+        level: i16,
+        on: bool,
+        samples: SampleRing<8>,
+    }
+    output_sources! { struct Inputs for Data { Level: i16 => level, On: bool => on, Samples: [SampleRing<8>] => samples } }
+    page! {
+        page ALL {
+            inputs: Inputs;
+            theme: Theme::DARK;
+            Column {
+                Row { gap: 2; Label { text: "{level}"; letter_spacing: 0; } }
+                Stack { Button { activated => Msg::Level(level); } }
+                Wrap { Slider { value: level; } }
+                ScrollX { Toggle(TOGGLE) { checked: on; toggled => Msg::Open; } }
+                ScrollY { ProgressBar(METER) { value: level; padding: 0; } }
+                Grid { grid_cols: 2; Sparkline { samples: samples; } }
+                TabBar { tab_layout: TabLayout::Columns(2); Tab { text: "Data"; checked: on; } }
+                TabPanel { active_tab: Key(91); CustomContainer { Custom(Key(19)) {
+                    widget: LeafUpdate::new().value(level).checked(on);
+                    input: InputSpec::CANVAS_2D;
+                    navigated(dir) => Msg::Select(dir as u32);
+                    adjusted(v) => Msg::Level(v);
+                    changed(v) => Msg::Level(v);
+                    swiped_left => Msg::Select(1);
+                    swiped_right => Msg::Select(2);
+                } } }
+                Modal { dismissed => Msg::Open; }
+            }
+        }
+    }
+    impl App for Screen {
+        type Model = Data;
+        type Msg = Msg;
+        ALL!();
+        fn update(_: &mut Data, _: Msg, _: InstantMs) -> Change {
+            Change::Unchanged
+        }
+    }
+    let data = Data {
+        level: 45,
+        on: true,
+        samples: SampleRing::new(),
+    };
+    let plan = liuli::scene::capacity_full::<Screen>(&data).unwrap();
+    assert!(plan.aux.fixed_node_kinds);
+    assert_eq!(plan.aux.node_kinds_mask, (1 << 20) - 1);
+    assert_eq!(plan.aux.property_bindings, 7);
+    let mut draft = DraftTree::new();
+    let mut pools = ScenePools::new();
+    let mut out = ViewBuilder::new(&mut draft, &mut pools);
+    Screen::view(&data).build(&mut out).unwrap();
+    out.finish().unwrap();
+    let find = |k| {
+        draft.nodes[..draft.count as usize]
+            .iter()
+            .find(|n| n.kind == k)
+            .unwrap()
+    };
+    assert!(find(NodeKind::Toggle).props.checked());
+    assert_eq!(find(NodeKind::Toggle).props.accent, Theme::DARK.accent);
+    assert_eq!(find(NodeKind::ProgressBar).props.value, 45);
+    assert_eq!(find(NodeKind::Custom).props.value, 45);
+    let action = |k, kind| {
+        Screen::on_action(
+            &data,
+            UiAction {
+                key: find(k).key,
+                kind,
+            },
+        )
+    };
+    assert_eq!(
+        action(NodeKind::Button, ActionKind::Activate),
+        Some(Msg::Level(45))
+    );
+    assert_eq!(
+        action(NodeKind::Custom, ActionKind::Adjust(-3)),
+        Some(Msg::Level(-3))
+    );
+    assert_eq!(
+        action(NodeKind::Modal, ActionKind::Dismiss),
+        Some(Msg::Open)
+    );
+}
+
+#[test]
+fn match_plans_unmounted_variants_and_layout_expressions_read_the_model() {
+    #[derive(Default)]
+    struct Data {
+        current: Option<u32>,
+        level: i16,
+    }
+    output_sources! { struct Inputs for Data { Current: [Option<u32>] => current, Level: i16 => level } }
+    page! {
+        page DETAILS {
+            inputs: Inputs;
+            match current variants([None, Some(3)]) {
+                None => { Label { text: "Empty"; } }
+                Some(id) => { Row {
+                    margin: EdgeInsets::all(1);
+                    Button(Key(id)) {
+                        text: "id {id}: {level}";
+                        enabled: level > 0;
+                        activated => Msg::Select(id);
+                    }
+                } }
+            }
+        }
+    }
+    struct Screen;
+    impl App for Screen {
+        type Model = Data;
+        type Msg = Msg;
+        DETAILS!();
+        fn update(m: &mut Data, msg: Msg, _: InstantMs) -> Change {
+            match msg {
+                Msg::Select(id) => Inputs::Current.edit(m, |v| {
+                    *v = Some(id);
+                    true
+                }),
+                Msg::Level(v) => Inputs::Level.set(m, v),
+                _ => Change::Unchanged,
+            }
+        }
+    }
+    let data = Data::default();
+    let plan = liuli::scene::capacity_full::<Screen>(&data).unwrap();
+    assert_eq!(plan.tree.nodes, 3);
+    assert_eq!(plan.aux.layout_extras, 1);
+    let mut storage = Box::new(Storage::new());
+    let mut e = Engine::<Screen>::new_in_place(
+        &mut storage,
+        data,
+        liuli::text::misc_fixed::MEDIUM_6X10,
+        Rect::new(0, 0, 120, 80),
+        InstantMs(0),
+    )
+    .unwrap();
+    e.try_message(Msg::Select(31), InstantMs(1), false).unwrap();
+    assert!(
+        !e.active_tree()
+            .node_by_key(Key(31))
+            .unwrap()
+            .props
+            .enabled()
+    );
+    e.try_message(Msg::Level(4), InstantMs(2), false).unwrap();
+    assert!(
+        e.active_tree()
+            .node_by_key(Key(31))
+            .unwrap()
+            .props
+            .enabled()
+    );
+    assert_eq!(
+        Screen::on_action(
+            e.model(),
+            UiAction {
+                key: Key(31),
+                kind: ActionKind::Activate
+            }
+        ),
+        Some(Msg::Select(31))
+    );
+}

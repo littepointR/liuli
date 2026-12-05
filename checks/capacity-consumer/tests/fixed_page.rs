@@ -61,19 +61,25 @@ const RAW_STYLE: NodeProps = NodeProps {
     ..NodeProps::new().size(Length::Fill(1), Length::Fill(1))
 };
 fixed_page! {
-    pub(crate) static PAGE = root(ROOT).size(Length::Fill(1), Length::Fill(1)) {
-        node(COLUMN, NodeKind::Column, RAW_STYLE) {
-            label(READOUT)
-                .size(Length::Px(80), Length::Px(18))
-                .max_lines(1)
-                .text(&TEXT)
-                .palette(&COLORS);
-            slider(CONTROL)
-                .size(Length::Px(80), Length::Px(16))
-                .range(0, 100, 1)
-                .value(&VALUE);
+    pub(crate) page PAGE(ROOT) {
+        Native(COLUMN) {
+            kind: NodeKind::Column;
+            props: RAW_STYLE;
+            Label(READOUT) {
+                width: Px(80);
+                height: Px(18);
+                max_lines: 1;
+                text: &TEXT;
+                palette: &COLORS;
+            }
+            Slider(CONTROL) {
+                width: Px(80);
+                height: Px(16);
+                range: 0..=100;
+                value: &VALUE;
+            }
         }
-    };
+    }
 }
 
 struct Panel;
@@ -167,20 +173,25 @@ fn repeated_controls_route_the_last_binding_across_a_word_boundary() {
     const COLD_VALUE: Output = Output::slider(COLD);
     const HOT_VALUE: Output = Output::slider(HOT);
     fixed_page! {
-        static MANY = root(Key(0)).size(Length::Fill(1), Length::Fill(1)) {
-            repeat(group, GROUPS) {
-                repeat(offset, 5) {
-                    slider(Key(199 - (6 * group + offset) as u32))
-                        .size(Length::Px(80), Length::Px(8)).value(&COLD_VALUE);
+        page MANY(Key(0)) {
+            for group in 0..GROUPS {
+                for offset in 0..5 {
+                    Slider(Key(199 - (6 * group + offset) as u32)) {
+                        width: Px(80);
+                        height: Px(8);
+                        value: &COLD_VALUE;
+                    }
                 }
-                button(Key(194 - (6 * group) as u32));
+                Button(Key(194 - (6 * group) as u32)) {}
             }
-            repeat(offset, 6) {
-                slider(Key(199 - (6 * GROUPS + offset) as u32))
-                    .size(Length::Px(80), Length::Px(8))
-                    .value(if offset == 5 { &HOT_VALUE } else { &COLD_VALUE });
-            };
-        };
+            for offset in 0..6 {
+                Slider(Key(199 - (6 * GROUPS + offset) as u32)) {
+                    width: Px(80);
+                    height: Px(8);
+                    value: if offset == 5 { &HOT_VALUE } else { &COLD_VALUE };
+                }
+            }
+        }
     }
     struct Many;
     impl App for Many {
@@ -338,10 +349,10 @@ fn remounts_and_failed_emissions_only_expose_current_programs() {
             Err(BuildError::InvalidRange)
         });
     fixed_page! {
-        static PARTIAL = root(ROOT).size(Length::Fill(1), Length::Fill(1)) {
-            label(READOUT).text(&TEXT);
-            slider(CONTROL).value(&LATE_ERROR);
-        };
+        page PARTIAL(ROOT) {
+            Label(READOUT) { text: &TEXT; }
+            Slider(CONTROL) { value: &LATE_ERROR; }
+        }
     }
     struct Partial;
     impl App for Partial {
@@ -378,45 +389,67 @@ fn remounts_and_failed_emissions_only_expose_current_programs() {
 #[test]
 fn typed_root_column_and_button_keep_content_and_input_when_the_theme_is_applied() {
     use liuli::core::{node::ScenePools, view::DraftTree};
-    use liuli_widgets::{ButtonVariant, Theme, ThemePreset};
+    use liuli_widgets::{Theme, ThemePreset};
 
     struct Screen;
+    output_sources! { struct Fields for Model { Warning: bool => warning, Level: i16 => level } }
     const INDUSTRIAL: Theme = Theme::preset(ThemePreset::Industrial, true);
     fixed_page! {
-        static CONTROLS = root(ROOT).bg(QUIET) {
-            column(COLUMN).gap(3).justify(Justify::Center).padding(EdgeInsets::all(2)) {
-                button(CONTROL).variant(ButtonVariant::Primary).text("Apply")
-                    .size(Length::Px(41), Length::Px(13)).padding(EdgeInsets::ZERO)
-                    .focusable(false).enabled(false);
-                column(Key(20)) {}
-                label(READOUT).text("Status").fg(NodeProps::new().fg);
+        page CONTROLS(ROOT) {
+            inputs: Fields;
+            theme: match (warning, level) {
+                (true, _) => Theme::LIGHT,
+                (false, v) if v == 0 => Theme::DARK,
+                _ => INDUSTRIAL,
+            };
+            bg: QUIET;
+            Column(COLUMN) {
+                gap: 3;
+                justify: Justify::Center;
+                padding: EdgeInsets::all(2);
+                Button(CONTROL) {
+                    variant: Primary;
+                    text: "Apply";
+                    width: Px(41);
+                    height: Px(13);
+                    padding: 0;
+                    focusable: false;
+                    enabled: false;
+                }
+                Column(Key(20)) {}
+                Label(READOUT) {
+                    text: "{{{level:02}}} {warning}";
+                    fg: NodeProps::new().fg;
+                }
             }
-            slider(Key(21)).range(-10, 10, 2).value(4);
-            button(Key(22)).variant(ButtonVariant::Danger).text("Delete");
-        };
+            Slider(Key(21)) {
+                range: -10..=10;
+                step: 2;
+                value: 4;
+            }
+            Button(Key(22)) {
+                    variant: Danger;
+                    text: "Delete";
+                    activated => ();
+            }
+        }
     }
     impl App for Screen {
-        type Model = bool;
-        type ViewState = bool;
+        type Model = Model;
         type Msg = ();
-        const OUTPUT_VIEW: Option<OutputView<bool, bool>> = Some(OutputView::fixed(
-            layout_inputs!([light = WARNING], light),
-            |light, _| Some(SourceValue::scalar(light)),
-            &CONTROLS,
-            |light| if *light { &Theme::LIGHT } else { &INDUSTRIAL },
-        ));
-        fn update(light: &mut bool, _: (), _: InstantMs) -> Change {
-            *light = !*light;
-            Change::Sources(WARNING.mask())
-        }
-        fn on_action(_: &bool, _: UiAction) -> Option<()> {
-            None
+        CONTROLS!();
+        fn update(model: &mut Model, _: (), _: InstantMs) -> Change {
+            Fields::Warning.set(model, !model.warning)
         }
     }
     let mut draft = DraftTree::new();
     let mut pools = ScenePools::new();
     let mut view = ViewBuilder::new(&mut draft, &mut pools);
-    Screen::view(&true).build(&mut view).unwrap();
+    let mut model = Model {
+        level: 9,
+        warning: true,
+    };
+    Screen::view(&model).build(&mut view).unwrap();
     view.finish().unwrap();
     let links: Vec<_> = draft.nodes[..usize::from(draft.count)]
         .iter()
@@ -444,6 +477,7 @@ fn typed_root_column_and_button_keep_content_and_input_when_the_theme_is_applied
     assert_eq!(draft.nodes[3].props.padding, EdgeInsets::ZERO);
     assert_ne!(Theme::LIGHT.text, NodeProps::new().fg);
     assert_eq!(draft.nodes[4].props.fg, NodeProps::new().fg);
+    assert_eq!(pools.text_str(draft.nodes[4].props.text()), "{09} true");
     assert_eq!(draft.nodes[5].props.fg, Theme::LIGHT.colors.knob);
     assert_eq!(draft.nodes[5].props.value, 4);
     assert_eq!(draft.nodes[6].props.bg(), Some(Theme::LIGHT.danger));
@@ -453,13 +487,30 @@ fn typed_root_column_and_button_keep_content_and_input_when_the_theme_is_applied
     assert!(!draft.nodes[2].props.enabled());
 
     let mut view = ViewBuilder::new(&mut draft, &mut pools);
-    Screen::view(&false).build(&mut view).unwrap();
+    let msg = Screen::on_action(
+        &model,
+        UiAction {
+            key: Key(22),
+            kind: ActionKind::Activate,
+        },
+    )
+    .unwrap();
+    Screen::update(&mut model, msg, InstantMs(1));
+    Screen::view(&model).build(&mut view).unwrap();
     view.finish().unwrap();
     assert_eq!(draft.nodes[0].props.bg(), Some(QUIET));
     assert_eq!(draft.nodes[2].props.padding, EdgeInsets::ZERO);
     assert_eq!(draft.nodes[4].props.fg, NodeProps::new().fg);
+    assert_eq!(pools.text_str(draft.nodes[4].props.text()), "{09} false");
     assert_eq!(draft.nodes[5].props.accent, INDUSTRIAL.accent);
     assert_eq!(draft.nodes[6].props.bg(), Some(INDUSTRIAL.danger));
+
+    Fields::Level.set(&mut model, 0);
+    let mut view = ViewBuilder::new(&mut draft, &mut pools);
+    Screen::view(&model).build(&mut view).unwrap();
+    view.finish().unwrap();
+    assert_eq!(draft.nodes[5].props.accent, Theme::DARK.accent);
+    assert_eq!(draft.nodes[6].props.bg(), Some(Theme::DARK.danger));
 
     let mut view = ViewBuilder::new(&mut draft, &mut pools);
     view.root(ROOT, Props::new(), |ui| {
@@ -486,6 +537,217 @@ fn typed_root_column_and_button_keep_content_and_input_when_the_theme_is_applied
 }
 
 #[test]
+fn a_threshold_theme_borrows_the_preset_and_only_remounts_on_crossing() {
+    use liuli::core::props::{PageControl, PageTheme};
+    use liuli_widgets::Theme;
+
+    #[derive(Clone, Copy)]
+    struct Preset(Theme);
+    static LOW: Preset = Preset(Theme::DARK);
+    static HIGH: Preset = Preset(Theme::LIGHT);
+    thread_local! {
+        static MOUNTS: Cell<usize> = const { Cell::new(0) };
+        static COPIED: Cell<bool> = const { Cell::new(false) };
+    }
+    impl PageTheme for Preset {
+        fn defaults(&self, control: PageControl) -> Option<NodeProps> {
+            if control == PageControl::Root {
+                MOUNTS.set(MOUNTS.get() + 1);
+                COPIED.set(!core::ptr::eq(self, &LOW) && !core::ptr::eq(self, &HIGH));
+            }
+            self.0.defaults(control)
+        }
+    }
+    struct Screen;
+    output_sources! { struct Fields for Model { Level: i16 => level } }
+    fixed_page! {
+        page METER(ROOT) {
+            inputs: Fields;
+            theme: if level > 50 { HIGH } else { LOW };
+            Slider(CONTROL) { width: Px(80); height: Px(16); value: level; }
+        }
+    }
+    impl App for Screen {
+        type Model = Model;
+        type Msg = i16;
+        METER!();
+        fn update(model: &mut Model, level: i16, _: InstantMs) -> Change {
+            Fields::Level.set(model, level)
+        }
+    }
+    let mut storage = Box::new(Storage::new());
+    let mut engine = Engine::<Screen>::new_in_place(
+        &mut storage,
+        Model {
+            level: 40,
+            warning: false,
+        },
+        liuli::text::misc_fixed::MEDIUM_6X10,
+        Rect::new(0, 0, 100, 64),
+        InstantMs(0),
+    )
+    .unwrap();
+    let routed = option_env!("LIULI_OUTPUT_ROUTE_MODES") != Some("0")
+        && liuli::core::scene::LOCAL_PROPERTIES > 0
+        && liuli::core::capacity::output_source_slot(Fields::Level.source().index()).is_some();
+    for (time, level, crossed) in [(1, 45, false), (2, 55, true), (3, 70, false), (4, 50, true)] {
+        let before = MOUNTS.get();
+        engine.try_message(level, InstantMs(time), false).unwrap();
+        let tree = engine.active_tree();
+        assert_eq!(tree.node_by_key(CONTROL).unwrap().props.value, level);
+        let theme = if level > 50 { &HIGH } else { &LOW };
+        assert_eq!(
+            tree.node_by_key(ROOT).unwrap().props.bg(),
+            Some(theme.0.background)
+        );
+        if routed {
+            assert_eq!(MOUNTS.get() != before, crossed, "remount at {level}");
+        }
+        assert!(!COPIED.get(), "mounted a copy of the preset");
+    }
+}
+
+#[test]
+fn a_model_owned_theme_is_borrowed_and_its_changes_remount() {
+    use liuli::core::props::{PageControl, PageTheme};
+    struct Ink(Rgb565);
+    impl PageTheme for Ink {
+        fn defaults(&self, control: PageControl) -> Option<NodeProps> {
+            (control == PageControl::Root).then(|| NodeProps::new().bg(self.0))
+        }
+    }
+    struct Data {
+        ink: Ink,
+        level: i16,
+    }
+    output_sources! { struct Fields for Data { Ink: [Ink] => ink, Level: i16 => level } }
+    fixed_page! {
+        page TINT(ROOT) {
+            inputs: Fields;
+            theme: ink;
+            Slider(CONTROL) { value: level; }
+        }
+    }
+    struct Screen;
+    impl App for Screen {
+        type Model = Data;
+        type Msg = Rgb565;
+        TINT!();
+        fn update(model: &mut Data, color: Rgb565, _: InstantMs) -> Change {
+            Fields::Ink.edit(model, |ink| {
+                ink.0 = color;
+                true
+            })
+        }
+    }
+    let mut storage = Box::new(Storage::new());
+    let mut engine = Engine::<Screen>::new_in_place(
+        &mut storage,
+        Data {
+            ink: Ink(ALERT),
+            level: 2,
+        },
+        liuli::text::misc_fixed::MEDIUM_6X10,
+        Rect::new(0, 0, 100, 64),
+        InstantMs(0),
+    )
+    .unwrap();
+    assert_eq!(
+        engine.active_tree().node_by_key(ROOT).unwrap().props.bg(),
+        Some(ALERT)
+    );
+    engine.try_message(QUIET, InstantMs(1), false).unwrap();
+    assert_eq!(
+        engine.active_tree().node_by_key(ROOT).unwrap().props.bg(),
+        Some(QUIET)
+    );
+}
+
+#[test]
+fn generated_events_target_the_repeated_instance_and_colors_read_typed_fields() {
+    use liuli::core::{node::ScenePools, view::DraftTree};
+    struct Data {
+        first: bool,
+        ink: Rgb565,
+        colors: Palette,
+        dim: bool,
+        other: i16,
+    }
+    output_pages! {
+        struct Pages for Data {
+            match |m| m.first {
+                true => Fields { Ink: Rgb565 => ink, Colors: [Palette] => colors, Dim: bool => dim },
+                false => Other { Other: i16 => other },
+            }
+        }
+    }
+    #[derive(Debug, PartialEq)]
+    enum Msg {
+        Select(usize),
+        Adjust(usize, i16),
+    }
+    struct Screen;
+    fixed_page! {
+        page ROWS {
+            inputs: Fields;
+            Column(Key(u32::MAX)) {
+                for event in 0..2 {
+                    Button {
+                        fg: if dim { QUIET } else { ink };
+                        activated => Msg::Select(event);
+                    }
+                    Slider {
+                        changed(v) => Msg::Adjust(event, v);
+                        palette: colors;
+                    }
+                }
+            }
+        }
+    }
+    impl App for Screen {
+        type Model = Data;
+        type Msg = Msg;
+        ROWS!();
+        fn update(_: &mut Data, _: Msg, _: InstantMs) -> Change {
+            Change::Unchanged
+        }
+    }
+    let data = Data {
+        first: true,
+        ink: ALERT,
+        dim: false,
+        other: 0,
+        colors: Palette {
+            foreground: QUIET,
+            background: Some(ALERT),
+            accent: QUIET,
+        },
+    };
+    let mut draft = DraftTree::new();
+    let mut pools = ScenePools::new();
+    let mut builder = ViewBuilder::new(&mut draft, &mut pools);
+    Screen::view(&data).build(&mut builder).unwrap();
+    builder.finish().unwrap();
+    for i in 0..2 {
+        let button = &draft.nodes[2 + i * 2];
+        let slider = &draft.nodes[3 + i * 2];
+        let action = |key, kind| Screen::on_action(&data, UiAction { key, kind });
+        assert_eq!(button.props.fg, ALERT);
+        assert_eq!(slider.props.bg(), Some(ALERT));
+        assert_eq!(slider.props.accent, QUIET);
+        assert_eq!(
+            action(button.key, ActionKind::Activate),
+            Some(Msg::Select(i))
+        );
+        assert_eq!(
+            action(slider.key, ActionKind::SetValue(9)),
+            Some(Msg::Adjust(i, 9))
+        );
+        assert_eq!(action(slider.key, ActionKind::Activate), None);
+    }
+}
+
+#[test]
 fn a_page_can_use_keys_from_a_type_or_module_with_its_own_name() {
     struct Status {}
     impl Status {
@@ -497,11 +759,13 @@ fn a_page_can_use_keys_from_a_type_or_module_with_its_own_name() {
     const COUNT: Key = Key(3);
     fixed_page! {
         #[allow(non_upper_case_globals)]
-        static Status = root(Status::ROOT) { column(COUNT) {} };
+        page Status(Status::ROOT) {
+            Column(COUNT) {}
+        }
     }
     fixed_page! {
         #[allow(non_upper_case_globals)]
-        static detail = root(detail::ROOT) {};
+        page detail(detail::ROOT) {}
     }
     let _ = (&Status, &detail);
 }

@@ -76,6 +76,7 @@ impl<'a> FormRowSpec<'a> {
 
 /// Declare a responsive labeled form/property row (`icon + title/subtitle/error + trailing control`).
 #[track_caller]
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn form_row(
     ui: &mut Children<'_, '_>,
     base_key: u32,
@@ -256,6 +257,7 @@ pub fn form_row(
 
 /// Declare a collapsible [`accordion_header`] trigger row (`ChevronDown` vs `ChevronRight`).
 #[track_caller]
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn accordion_header(
     ui: &mut Children<'_, '_>,
     key: Key,
@@ -433,6 +435,7 @@ static TREE_ROW_GEOMETRY: WidgetGeometry =
 
 /// Declare a clickable/focusable tree node row rendered with [`paint_tree_row`].
 #[track_caller]
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn tree_row(
     ui: &mut Children<'_, '_>,
     key: Key,
@@ -735,6 +738,7 @@ static WIZARD_STEPS_GEOMETRY: WidgetGeometry =
 
 /// Declare a multi-step wizard / pipeline progress bar rendered with [`paint_wizard_steps`].
 #[track_caller]
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn wizard_steps(
     ui: &mut Children<'_, '_>,
     key: Key,
@@ -805,6 +809,7 @@ pub fn wizard_steps(
 /// - `base_key`: root `Row` (`FocusScope::ScopeDirectionalExit`)
 /// - `base_key.sub(1 + i)`: step `i` `Button` (`0..steps.len()`)
 #[track_caller]
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn wizard_steps_row(
     ui: &mut Children<'_, '_>,
     base_key: Key,
@@ -1108,6 +1113,7 @@ impl BannerKind {
 /// Declare an inline status alert [`banner`] with optional action button.
 #[track_caller]
 #[allow(clippy::too_many_arguments)]
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn banner(
     ui: &mut Children<'_, '_>,
     base_key: u32,
@@ -1196,6 +1202,7 @@ pub fn banner(
 /// Centered placeholder card for empty lists, disconnected devices, or idle standby views.
 #[track_caller]
 #[allow(clippy::too_many_arguments)]
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn empty_state(
     ui: &mut Children<'_, '_>,
     base_key: u32,
@@ -1298,6 +1305,7 @@ pub fn softkey_colors(theme: &Theme, active: bool) -> (Rgb565, Rgb565) {
 
 /// Hardware function-key legend strip (`F1..F4` or `Left / Center / Right` softkeys).
 #[track_caller]
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn softkey_bar<L: Copy + Into<TextRef>>(
     ui: &mut Children<'_, '_>,
     base_key: u32,

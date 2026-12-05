@@ -115,6 +115,12 @@ pub struct Field<M, T> {
     source: Source<T>,
     edit: fn(&mut M) -> (&mut T, u32),
 }
+#[doc(hidden)]
+pub use liuli_page_macros::{
+    dynamic_declaration, field_impls, interaction_declaration, page_declaration, page_widget,
+    widget_call,
+};
+
 impl<M, T> Field<M, T> {
     #[doc(hidden)]
     pub const fn new(index: u8, edit: fn(&mut M) -> (&mut T, u32)) -> Self {
@@ -208,6 +214,9 @@ macro_rules! output_sources {
     };
     (@declare $vis:vis, $name:ident, $model:ty, $base:expr, $page:expr, $active:expr; $($variant:ident : $ty:tt => $field:ident $(@ $key:expr)?),+ $(,)?) => {
         $vis struct $name;
+        $crate::output::field_impls! {
+            [$crate] $vis struct $name for $model; $($field $variant ($crate::output_sources!(@ty $ty));)+
+        }
         #[allow(non_upper_case_globals, dead_code)]
         impl $name {
             $vis const PAGE: u8 = { assert!($page < u8::MAX); $page };
@@ -414,6 +423,10 @@ macro_rules! output_pages {
 #[derive(Clone, Copy)]
 pub struct OutputValues<'a>(&'a dyn Fn(Source) -> Option<SourceValue<'a>>, u8);
 impl<'a> OutputValues<'a> {
+    #[doc(hidden)]
+    pub fn page_inputs(self) -> OutputInputs<'a> {
+        OutputInputs(self, 0)
+    }
     #[doc(hidden)]
     pub fn in_page(read: &'a dyn Fn(Source) -> Option<SourceValue<'a>>, page: u8) -> Self {
         Self(read, page)
@@ -871,6 +884,10 @@ impl Output {
         self.with_role(Role::Palette)
     }
     #[doc(hidden)]
+    pub const fn as_foreground(self) -> Self {
+        self.with_role(Role::Foreground)
+    }
+    #[doc(hidden)]
     pub const fn as_behavior(self) -> Self {
         self.with_role(Role::Behavior)
     }
@@ -1015,6 +1032,9 @@ macro_rules! output {
     (palette($kind:expr), [$($inputs:tt)*], $expr:expr) => {
         $crate::output!(@bind palette,$kind,__inputs,[],[],[$($inputs)*,],[$expr]).as_palette()
     };
+    (foreground($kind:expr), [$($inputs:tt)*], $expr:expr) => {
+        $crate::output!(@bind foreground,$kind,__inputs,[],[],[$($inputs)*,],[$expr]).as_foreground()
+    };
     ($op:ident, [$($inputs:tt)*], $($expr:tt)+) => {
         $crate::output!(@bind $op, $crate::output!(@kind $op), __inputs, [], [], [$($inputs)*,], [$($expr)+])
     };
@@ -1055,6 +1075,7 @@ macro_rules! output {
     (@emit value, $kind:expr, $out:ident, $key:ident, $value:expr) => { $out.value($key, $kind, $value) };
     (@emit checked, $kind:expr, $out:ident, $key:ident, $value:expr) => { $out.checked($key, $kind, $value) };
     (@emit palette,$kind:expr,$out:ident,$key:ident,$value:expr)=>{$out.palette($key,$kind,$value)};
+    (@emit foreground,$kind:expr,$out:ident,$key:ident,$value:expr)=>{$out.foreground($key,$kind,$value)};
     (@emit $op:ident,$kind:expr,$out:ident,$key:ident,$value:expr)=>{$out.$op($key,$value)};
 }
 #[macro_export]
@@ -1096,13 +1117,34 @@ enum LayoutState<M, S> {
 type Reader<M> = for<'a> fn(&'a M, Source) -> Option<SourceValue<'a>>;
 type Build<S> = fn(&S, OutputValues<'_>, &mut ViewBuilder<'_>) -> Result<(), BuildError>;
 
+/// Theme dependencies and mount code compiled in the scope of the page declaration.
+#[doc(hidden)]
+pub struct PageMount<S> {
+    pub scope: u8,
+    pub selection: LayoutInputs<S>,
+    /// A theme constructed from model data has no comparable preset identity.
+    pub computed: bool,
+    pub build: Build<S>,
+}
+
 enum Layout<M, S> {
     Projected(Build<S>),
     Fixed {
         page: &'static dyn crate::view::MountFixedPage,
         theme: fn(&S) -> &dyn crate::props::PageTheme,
     },
+    DeclaredFixed {
+        page: &'static dyn crate::view::MountFixedPage,
+        scope: u8,
+        computed: bool,
+        build: Build<S>,
+    },
     Model(Build<M>),
+    Dynamic {
+        scope: u8,
+        structural: u32,
+        build: Build<M>,
+    },
     Pages {
         active: fn(&M) -> u8,
         mounted: fn(&S) -> u8,
@@ -1131,9 +1173,30 @@ impl<M, S> OutputView<M, S> {
         }
     }
 
+    #[doc(hidden)]
+    pub const fn declared_fixed<const N: usize, const B: usize, const W: usize, const R: usize>(
+        read: Reader<M>,
+        page: &'static crate::view::FixedPage<N, B, W, R>,
+        mount: PageMount<S>,
+    ) -> Self {
+        Self {
+            state: LayoutState::Inputs(mount.selection),
+            read,
+            layout: Layout::DeclaredFixed {
+                page,
+                scope: mount.scope,
+                computed: mount.computed,
+                build: mount.build,
+            },
+        }
+    }
+
     #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
     pub(crate) fn is_fixed(&self) -> bool {
-        matches!(self.layout, Layout::Fixed { .. })
+        matches!(
+            self.layout,
+            Layout::Fixed { .. } | Layout::DeclaredFixed { .. }
+        )
     }
 
     /// A projection with arbitrary access to the model is checked on each update.
@@ -1158,6 +1221,8 @@ impl<M, S> OutputView<M, S> {
     pub fn active_scope(&self, model: &M) -> u8 {
         match self.layout {
             Layout::Pages { active, .. } => active(model),
+            Layout::DeclaredFixed { scope, .. } => scope,
+            Layout::Dynamic { scope, .. } => scope,
             _ => 0,
         }
     }
@@ -1174,11 +1239,17 @@ impl<M, S> OutputView<M, S> {
         }
     }
 
+    // The engine calls this with the App's constant plan. Keep the disjoint-mask
+    // fast path specialized even in size-optimized firmware builds.
     #[doc(hidden)]
+    #[inline(always)]
     pub fn preserves_layout(&self, previous: &S, model: &M, change: Change) -> bool
     where
         S: PartialEq,
     {
+        if let Layout::Dynamic { structural, .. } = self.layout {
+            return matches!(change, Change::Sources(mask) if mask & structural == 0);
+        }
         if matches!(self.layout, Layout::Model(_)) {
             return matches!(change, Change::Sources(_));
         }
@@ -1194,7 +1265,8 @@ impl<M, S> OutputView<M, S> {
         {
             return true;
         }
-        self.state(model).is_ok_and(|next| &next == previous)
+        !matches!(self.layout, Layout::DeclaredFixed { computed: true, .. })
+            && self.state(model).is_ok_and(|next| &next == previous)
     }
 }
 impl<M: PageSources> OutputView<M, (u8, M::Structure)> {
@@ -1215,6 +1287,25 @@ impl<M: PageSources> OutputView<M, (u8, M::Structure)> {
     }
 }
 impl<M> OutputView<M, ()> {
+    /// A generated dynamic page. Its mount-time readers invalidate structure;
+    /// all other sources can be routed directly to the mounted outputs.
+    #[doc(hidden)]
+    pub const fn dynamic_page(
+        scope: u8,
+        structural: u32,
+        read: Reader<M>,
+        build: Build<M>,
+    ) -> Self {
+        Self {
+            state: LayoutState::Model(|_| ()),
+            read,
+            layout: Layout::Dynamic {
+                scope,
+                structural,
+                build,
+            },
+        }
+    }
     /// Build from a borrowed model without retaining a second copy of application state.
     /// Return a field change only when all structural and unbound readers are unaffected.
     /// Return `Change::View` for navigation, unknown dependencies or structural edits.
@@ -1252,13 +1343,32 @@ impl<A: ?Sized, M, S> Scene<S> for Declared<'_, A, M, S> {
         Some(crate::scene::app_owner::<A>())
     }
     fn layout_state(&self) -> Option<&S> {
+        // Computed themes have neither a comparable preset nor a change mask
+        // in the non-routed fallback.
+        #[cfg(not(liuli_output_routes))]
+        if self.plan.as_ref().is_some_and(|p| {
+            matches!(
+                p.layout,
+                Layout::DeclaredFixed { computed: true, .. }
+                    | Layout::Dynamic {
+                        structural: 1..,
+                        ..
+                    }
+            )
+        }) {
+            return None;
+        }
         self.state.as_ref().ok()
     }
     fn template(&self) -> usize {
         self.plan.as_ref().map_or(0, |p| match p.layout {
             Layout::Projected(f) => f as usize,
-            Layout::Fixed { page, .. } => page as *const _ as *const () as usize,
-            Layout::Model(f) | Layout::Pages { build: f, .. } => f as usize,
+            Layout::Fixed { page, .. } | Layout::DeclaredFixed { page, .. } => {
+                page as *const _ as *const () as usize
+            }
+            Layout::Model(f)
+            | Layout::Pages { build: f, .. }
+            | Layout::Dynamic { build: f, .. } => f as usize,
         })
     }
     fn build(self, out: &mut ViewBuilder<'_>) -> Result<(), BuildError> {
@@ -1276,7 +1386,10 @@ impl<A: ?Sized, M, S> Scene<S> for Declared<'_, A, M, S> {
         match plan.layout {
             Layout::Projected(build) => build(&state, values, out),
             Layout::Fixed { page, theme } => page.mount(values, out, theme(&state)),
-            Layout::Model(build) | Layout::Pages { build, .. } => build(self.model, values, out),
+            Layout::DeclaredFixed { build, .. } => build(&state, values, out),
+            Layout::Model(build) | Layout::Pages { build, .. } | Layout::Dynamic { build, .. } => {
+                build(self.model, values, out)
+            }
         }
     }
 }

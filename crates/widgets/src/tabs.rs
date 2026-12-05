@@ -348,6 +348,7 @@ fn tab_item(
 }
 
 /// A header for callers that manage the panel separately.
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn tab_strip(
     ui: &mut Children<'_, '_>,
     key: Key,
@@ -365,6 +366,7 @@ pub fn tab_strip(
         Ok(())
     })
 }
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn tabs(
     ui: &mut Children<'_, '_>,
     key: Key,

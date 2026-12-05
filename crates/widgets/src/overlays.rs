@@ -58,6 +58,7 @@ where
 
 /// Mount an anchored popover portal with an explicit overlay policy (`LightDismiss`,
 /// `Modal`, or `Modeless`) and viewport-aware flip/clamp elevation.
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn anchored_popover_with_policy<F>(
     ui: &mut Children<'_, '_>,
     portal_key: Key,
@@ -84,6 +85,7 @@ where
 
 /// Mount a light-dismiss anchored popover portal positioning cleanly around `anchor.target`
 /// with flip/clamp viewport awareness and theme elevation.
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn anchored_popover<F>(
     ui: &mut Children<'_, '_>,
     portal_key: Key,
@@ -187,6 +189,7 @@ pub(crate) fn dropdown_inner<O: Copy + Into<TextRef>>(
 }
 
 /// Anchored scrollable dropdown driven by [`OverlayPresence`] so open and close both animate cleanly.
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn dropdown_with_presence<O: Copy + Into<TextRef>>(
     ui: &mut Children<'_, '_>,
     keys: [Key; 3],
@@ -210,6 +213,7 @@ pub fn dropdown_with_presence<O: Copy + Into<TextRef>>(
 /// Scale `content_key` smoothly down to `min_scale_permille` (`500..=1000`) when an overlay is open (`open_permille` in `0..=1000`).
 #[cfg(feature = "surfaces")]
 #[inline]
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn apply_modal_backdrop_scale(
     ui: &mut Children<'_, '_>,
     content_key: Key,

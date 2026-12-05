@@ -52,10 +52,11 @@
 //!
 //! ```compile_fail
 //! use liuli_core::{fixed_page, view::{Justify, Key}};
-//! fixed_page! { static BAD = root(Key(1)).justify(Justify::Center) {}; }
+//! fixed_page! { page BAD { justify: Justify::Center; } }
 //! ```
 mod appearance;
-pub(crate) use appearance::Appearance;
+#[doc(hidden)]
+pub use appearance::Appearance;
 pub use appearance::{ButtonVariant, PageControl, PageTheme};
 
 use core::marker::PhantomData;
@@ -398,6 +399,15 @@ impl<W: TextControl, V: Copy, C: Copy> Props<W, V, C> {
     }
 }
 impl<V: Copy, C: Copy> Props<Slider, V, C> {
+    #[cfg(feature = "output-routing")]
+    #[doc(hidden)]
+    pub fn checked_range(self) -> Result<Self, BuildError> {
+        if self.base.min > self.base.max || self.base.step <= 0 {
+            Err(BuildError::InvalidRange)
+        } else {
+            Ok(self)
+        }
+    }
     pub const fn value<T: Copy>(self, value: T) -> Props<Slider, T, C> {
         Props {
             base: self.base,

@@ -75,6 +75,35 @@ pub trait FlowValues {
 pub struct FlowLayout<const N: usize> {
     items: [FlowItem; N],
 }
+
+/// Declare the same keyed hierarchy for a retained page and a direct monochrome framebuffer.
+/// The compiler derives the parent indices; only the existing immutable layout is retained.
+#[macro_export]
+macro_rules! flow_page {
+    (@count $($kind:ident($key:expr) { $($children:tt)* })*) => {
+        0usize $(+ { let _ = stringify!($kind); 1 + $crate::flow_page!(@count $($children)*) })*
+    };
+    (@write $items:ident, $next:ident, $parent:expr; $($kind:ident($key:expr) { $($children:tt)* })*) => {
+        $({
+            let slot = $next;
+            $items[slot] = $crate::flow::FlowItem::new($parent, $key, $crate::flow::Control::$kind);
+            $next += 1;
+            $crate::flow_page!(@write $items, $next, slot; $($children)*);
+        })*
+    };
+    ($root:ident($key:expr) { $($children:tt)* }) => {{
+        let mut items = [
+            $crate::flow::FlowItem::new(0, $key, $crate::flow::Control::$root);
+            1 + $crate::flow_page!(@count $($children)*)
+        ];
+        let mut next = 1;
+        $crate::flow_page!(@write items, next, 0; $($children)*);
+        let _ = next;
+        $crate::flow::FlowLayout::new(items)
+    }};
+}
+pub use crate::flow_page as page;
+
 impl<const N: usize> FlowLayout<N> {
     pub const fn node_count(&self) -> usize {
         N

@@ -116,6 +116,20 @@ impl Default for Theme {
 }
 
 impl PageTheme for Theme {
+    fn native_defaults(&self, kind: NodeKind) -> Option<NodeProps> {
+        Some(match kind {
+            NodeKind::Toggle if liuli::core::capacity::has_kind(NodeKind::Toggle) => {
+                self.toggle(false)
+            }
+            NodeKind::ProgressBar if liuli::core::capacity::has_kind(NodeKind::ProgressBar) => {
+                self.progress_bar(0)
+            }
+            NodeKind::Sparkline if liuli::core::capacity::has_kind(NodeKind::Sparkline) => {
+                self.sparkline()
+            }
+            _ => return None,
+        })
+    }
     fn defaults(&self, control: PageControl) -> Option<NodeProps> {
         Some(match control {
             PageControl::Root => NodeProps {

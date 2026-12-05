@@ -9,12 +9,15 @@ output_sources! {struct Field for Model {
 }}
 const FILL: Props<Root> = Props::new().size(Length::Fill(1), Length::Fill(1));
 fixed_page! {
-    static PAGE = root(ROOT).size(Length::Fill(1), Length::Fill(1)) {
-        label(LABEL)
-            .size(Length::Px(45), Length::Px(20))
-            .text(bind!(Field::Level, "{:03}"))
-            .fg(bind!(Field::Color));
-    };
+    page PAGE(ROOT) {
+        inputs: Field;
+        Label(LABEL) {
+            width: Px(45);
+            height: Px(20);
+            text: "{level:03}";
+            fg: color;
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]

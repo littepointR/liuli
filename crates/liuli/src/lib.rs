@@ -10,6 +10,8 @@ pub use liuli_enhanced as enhanced;
 
 pub use liuli_core as core;
 pub use liuli_core::component;
+#[cfg(feature = "output-routing")]
+pub use liuli_core::output::page_widget;
 pub use liuli_core::scene;
 pub use liuli_render as render;
 pub use liuli_text as text;
@@ -21,6 +23,8 @@ pub mod prelude {
     pub use embedded_graphics_core::geometry::{Point, Size};
     pub use embedded_graphics_core::pixelcolor::{PixelColor, Rgb565};
     pub use embedded_graphics_core::primitives::Rectangle;
+    #[cfg(feature = "output-routing")]
+    pub use liuli_core::scene::{ActionRoute, Fragment};
     pub use liuli_core::scene::{Properties, Scene, layout, property_scene, scene};
     #[cfg(feature = "output-routing")]
     pub use liuli_core::view::FixedPage;
@@ -32,7 +36,7 @@ pub mod prelude {
             LayoutInputs, LeafUpdate, Output, OutputValues, OutputView, Palette, ScalarKey, Source,
             SourceValue,
         },
-        output_pages, output_sources, text_output,
+        output_pages, output_sources, page, text_output,
     };
     #[cfg(feature = "scroll-copy")]
     pub use liuli_render::scroll_copy::{ScrollCopyCost, ScrollHistory};

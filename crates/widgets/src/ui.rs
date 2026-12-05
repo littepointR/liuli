@@ -21,6 +21,18 @@ pub struct ThemedUi<'a, 'b, 'p> {
     theme: Theme,
 }
 
+#[cfg(feature = "output-routing")]
+impl<T> liuli::scene::PageSlot<T> for ThemedUi<'_, '_, '_> {
+    type Theme = Theme;
+    fn with_content<R>(
+        &mut self,
+        _: &T,
+        content: impl FnOnce(&mut Children<'_, '_>, &Theme) -> R,
+    ) -> R {
+        content(self.ui, &self.theme)
+    }
+}
+
 impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
     #[inline]
     pub fn new(ui: &'p mut Children<'a, 'b>, theme: impl core::borrow::Borrow<Theme>) -> Self {

@@ -12,14 +12,28 @@ const ACTIVE: Source<bool> = Source::new(0);
 macro_rules! controls {
     ($name:ident, $label:expr, $button:expr, $tab:expr) => {
         fixed_page! {
-            static $name = root(ROOT).dir(LayoutDir::Rtl) {
-                column(CONTENT) {
-                    label(Key(3)).size(WIDTH, HEIGHT).text("Label").icon($label);
-                    button(Key(4)).size(WIDTH, HEIGHT).text("Button").icon($button);
-                    node(Key(5), NodeKind::Tab, NodeProps::new()
-                        .size(WIDTH, HEIGHT).text(TextRef::Static("Tab")).icon($tab));
+            page $name(ROOT) {
+                dir: LayoutDir::Rtl;
+                Column(CONTENT) {
+                    Label(Key(3)) {
+                        width: WIDTH;
+                        height: HEIGHT;
+                        text: "Label";
+                        icon: $label;
+                    }
+                    Button(Key(4)) {
+                        width: WIDTH;
+                        height: HEIGHT;
+                        text: "Button";
+                        icon: $button;
+                    }
+                    Native(Key(5)) {
+                        kind: NodeKind::Tab;
+                        props: NodeProps::new()
+                            .size(WIDTH, HEIGHT).text(TextRef::Static("Tab")).icon($tab);
+                    }
                 }
-            };
+            }
         }
     };
 }
@@ -28,12 +42,18 @@ controls!(BUTTON, OFF, GLYPH, OFF);
 controls!(LABEL, GLYPH, OFF, OFF);
 controls!(TAB, OFF, OFF, GLYPH);
 fixed_page! {
-    static PAINTED = root(ROOT) {
-        column(CONTENT) {
-            node(Key(3), NodeKind::Custom, NodeProps::new().size(WIDTH, HEIGHT));
-            node(Key(4), NodeKind::Button, NodeProps::new().size(WIDTH, HEIGHT).paint_mode(PaintMode::Override));
+    page PAINTED(ROOT) {
+        Column(CONTENT) {
+            Native(Key(3)) {
+                kind: NodeKind::Custom;
+                props: NodeProps::new().size(WIDTH, HEIGHT);
+            }
+            Native(Key(4)) {
+                kind: NodeKind::Button;
+                props: NodeProps::new().size(WIDTH, HEIGHT).paint_mode(PaintMode::Override);
+            }
         }
-    };
+    }
 }
 
 static PAINT_SLOT: PartPainter = PartPainter(|part, _, canvas| {
@@ -46,12 +66,20 @@ static PAINT_SLOT: PartPainter = PartPainter(|part, _, canvas| {
 });
 const PARTS: WidgetPartStyle = WidgetPartStyle::new().with_painter(Some(&PAINT_SLOT));
 fixed_page! {
-    static STYLED = root(ROOT) {
-        column(CONTENT) {
-            button(Key(3)).size(WIDTH, HEIGHT).icon(GLYPH).with_parts(PARTS);
-            node(Key(4), NodeKind::Tab, NodeProps::new().size(WIDTH, HEIGHT).icon(GLYPH).with_parts(PARTS));
+    page STYLED(ROOT) {
+        Column(CONTENT) {
+            Button(Key(3)) {
+                width: WIDTH;
+                height: HEIGHT;
+                icon: GLYPH;
+                parts: PARTS;
+            }
+            Native(Key(4)) {
+                kind: NodeKind::Tab;
+                props: NodeProps::new().size(WIDTH, HEIGHT).icon(GLYPH).with_parts(PARTS);
+            }
         }
-    };
+    }
 }
 
 struct Screen<const CASE: u8>;

@@ -8,10 +8,11 @@ license.workspace = true
 
 [dependencies]
 embedded-graphics-core.workspace = true
+liuli-page-macros = { version = "=1.0.0", path = "../page-macros", optional = true }
 
 [features]
 multitouch = []
-output-routing = []
+output-routing = ["dep:liuli-page-macros"]
 shaped-inline = []
 bitmap-pivot = []
 layer-pool = ["layers"]

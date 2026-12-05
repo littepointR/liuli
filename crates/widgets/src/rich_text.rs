@@ -348,6 +348,7 @@ impl<const LINKS: usize> WidgetParts for RichTextInteraction<LINKS> {
 
 /// Declare a rich-text custom container rendered with [`paint_rich_text`].
 #[track_caller]
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn rich_text(
     ui: &mut Children<'_, '_>,
     key: Key,
@@ -403,6 +404,7 @@ static RICH_TEXT_GEOMETRY: WidgetGeometry =
 /// [`RichTextLinkPress`] for links inside a scroll view. A focusable role also lets the application
 /// handle activation from keys or a rotary button.
 #[track_caller]
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn rich_text_with_input(
     ui: &mut Children<'_, '_>,
     key: Key,

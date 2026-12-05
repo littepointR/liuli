@@ -378,6 +378,7 @@ static MARQUEE_GEOMETRY: WidgetGeometry = WidgetGeometry::SURFACE.with_behavior(
 
 /// Declare a single-line custom marquee label backed by `NodeKind::Custom`.
 #[track_caller]
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
 pub fn marquee_label(
     ui: &mut Children<'_, '_>,
     key: Key,

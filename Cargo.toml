@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/core",
+    "crates/page-macros",
     "crates/text",
     "crates/render",
     "crates/liuli",

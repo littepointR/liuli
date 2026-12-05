@@ -25,17 +25,35 @@ const SECOND_OUTPUT: Output = Output::slider(SECOND_VALUE);
 macro_rules! panel {
     ($name:ident, $first:ident, $second:ident) => {
         fixed_page! {
-            static $name = root(Key(1)).size(Length::Fill(1), Length::Fill(1)) {
-                column(Key(2)).size(Length::Fill(1), Length::Fill(1)) {
-                    repeat(i, NODES - 4) {
-                        label(Key(12 + i as u32)).visible(false).font(FontId(6)).text("reading");
+            page $name(Key(1)) {
+                Column(Key(2)) {
+                    width: Fill;
+                    height: Fill;
+                    for i in 0..NODES - 4 {
+                        Label(Key(12 + i as u32)) {
+                            visible: false;
+                            font: FontId(6);
+                            text: "reading";
+                        }
                     }
-                    slider(FIRST).size(Length::Px(100), Length::Px(20)).focusable(true)
-                        .range($first.min, $first.max, $first.step).value(&FIRST_OUTPUT);
-                    slider(SECOND).size(Length::Px(100), Length::Px(20)).focusable(true)
-                        .range($second.min, $second.max, $second.step).value(&SECOND_OUTPUT);
+                    Slider(FIRST) {
+                        width: Px(100);
+                        height: Px(20);
+                        focusable: true;
+                        range: $first.min..=$first.max;
+                        step: $first.step;
+                        value: &FIRST_OUTPUT;
+                    }
+                    Slider(SECOND) {
+                        width: Px(100);
+                        height: Px(20);
+                        focusable: true;
+                        range: $second.min..=$second.max;
+                        step: $second.step;
+                        value: &SECOND_OUTPUT;
+                    }
                 }
-            };
+            }
         }
     };
 }
@@ -114,34 +132,34 @@ pub const INDICATOR: Rgb565 = Rgb565::new(29, 3, 17);
 pub const RANGED_BUTTON: Key = Key(302);
 pub const CUSTOM_INK: Rgb565 = Rgb565::new(2, 49, 3);
 fixed_page! {
-    static METER = root(Key(1)).size(Length::Fill(1), Length::Fill(1)) {
-        node(FIRST, NodeKind::ProgressBar, NodeProps::new()
-            .accent(INDICATOR)
-            .size(Length::Px(100), Length::Px(12))
-            .range(TEMPERATURE.min, TEMPERATURE.max, TEMPERATURE.step)
-            .value(30));
-        node(SECOND, NodeKind::Custom, NodeProps::new()
-            .size(Length::Px(12), Length::Px(12))
-            .range(SPEED.min, SPEED.max, SPEED.step));
-        node(RANGED_BUTTON, NodeKind::Button, NodeProps::new()
-            .ranged_value(true).range(SPEED.min, SPEED.max, SPEED.step));
-    };
+    page METER(Key(1)) {
+        Native(FIRST) {
+            kind: NodeKind::ProgressBar;
+            props: NodeProps::new()
+                .accent(INDICATOR)
+                .size(Length::Px(100), Length::Px(12))
+                .range(TEMPERATURE.min, TEMPERATURE.max, TEMPERATURE.step)
+                .value(30);
+        }
+        Native(SECOND) {
+            kind: NodeKind::Custom;
+            props: NodeProps::new()
+                .size(Length::Px(12), Length::Px(12))
+                .range(SPEED.min, SPEED.max, SPEED.step);
+        }
+        Native(RANGED_BUTTON) {
+            kind: NodeKind::Button;
+            props: NodeProps::new()
+                .ranged_value(true).range(SPEED.min, SPEED.max, SPEED.step);
+        }
+    }
 }
 impl App for Meter {
     type Model = ();
-    type ViewState = ();
     type Msg = ();
-    const OUTPUT_VIEW: Option<OutputView<(), ()>> = Some(OutputView::fixed(
-        layout_inputs!([], ()),
-        |_, _| None,
-        &METER,
-        |_| &(),
-    ));
+    METER!();
     fn update(_: &mut (), _: (), _: InstantMs) -> Change {
         Change::Unchanged
-    }
-    fn on_action(_: &(), _: UiAction) -> Option<()> {
-        None
     }
     fn paint_model(
         _: &(),

@@ -117,6 +117,7 @@ name = "liuli-core"
 version = "1.0.0"
 dependencies = [
  "embedded-graphics-core",
+ "liuli-page-macros",
 ]
 
 [[package]]
@@ -142,6 +143,15 @@ dependencies = [
  "liuli",
  "liuli-themes",
  "liuli-widgets",
+]
+
+[[package]]
+name = "liuli-page-macros"
+version = "1.0.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn",
 ]
 
 [[package]]

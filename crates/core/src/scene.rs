@@ -47,6 +47,105 @@ pub trait Scene<S = ()> {
     }
 }
 
+/// Routes a mounted scene or fragment's semantic input using its current model.
+/// Decoding does not build the scene, allocate nodes or run painters.
+#[cfg(feature = "output-routing")]
+pub trait ActionRoute<M> {
+    fn dispatch(&self, event: crate::input::UiAction) -> Option<M>;
+}
+
+/// The widget supplies its content parent and the theme in force there.
+/// Ordinary children inherit their enclosing declaration's theme.
+#[cfg(feature = "output-routing")]
+pub trait PageSlot<T> {
+    type Theme;
+    fn with_content<R>(
+        &mut self,
+        inherited: &T,
+        content: impl FnOnce(&mut Children<'_, '_>, &Self::Theme) -> R,
+    ) -> R;
+}
+
+#[cfg(feature = "output-routing")]
+impl<T> PageSlot<T> for Children<'_, '_> {
+    type Theme = T;
+    fn with_content<R>(
+        &mut self,
+        inherited: &T,
+        content: impl FnOnce(&mut Children<'_, '_>, &T) -> R,
+    ) -> R {
+        content(self, inherited)
+    }
+}
+
+/// Children declared independently of a parent. The parent's output reader
+/// initializes their bindings, including during capacity planning.
+#[cfg(feature = "output-routing")]
+pub trait Fragment<M, T = ()>: ActionRoute<M> {
+    fn mount(
+        self,
+        ui: &mut Children<'_, '_>,
+        theme: &T,
+        values: crate::output::OutputValues<'_>,
+    ) -> Result<(), BuildError>;
+}
+
+#[cfg(feature = "output-routing")]
+struct Routed<B, D>(B, D);
+
+#[cfg(feature = "output-routing")]
+impl<B, D: Fn(crate::input::UiAction) -> Option<M>, M> ActionRoute<M> for Routed<B, D> {
+    fn dispatch(&self, event: crate::input::UiAction) -> Option<M> {
+        (self.1)(event)
+    }
+}
+
+#[cfg(feature = "output-routing")]
+#[doc(hidden)]
+pub fn fragment<B, D, M, T>(build: B, dispatch: D) -> impl Fragment<M, T>
+where
+    B: FnOnce(&mut Children<'_, '_>, &T, crate::output::OutputValues<'_>) -> Result<(), BuildError>,
+    D: Fn(crate::input::UiAction) -> Option<M>,
+{
+    Routed(build, dispatch)
+}
+
+#[cfg(feature = "output-routing")]
+impl<B, D, M, T> Fragment<M, T> for Routed<B, D>
+where
+    B: FnOnce(&mut Children<'_, '_>, &T, crate::output::OutputValues<'_>) -> Result<(), BuildError>,
+    D: Fn(crate::input::UiAction) -> Option<M>,
+{
+    fn mount(
+        self,
+        ui: &mut Children<'_, '_>,
+        theme: &T,
+        values: crate::output::OutputValues<'_>,
+    ) -> Result<(), BuildError> {
+        (self.0)(ui, theme, values)
+    }
+}
+
+#[cfg(feature = "output-routing")]
+#[doc(hidden)]
+pub fn routed_scene<B, D, M>(build: B, dispatch: D) -> impl Scene + ActionRoute<M>
+where
+    B: FnOnce(&mut ViewBuilder<'_>) -> Result<(), BuildError>,
+    D: Fn(crate::input::UiAction) -> Option<M>,
+{
+    Routed(build, dispatch)
+}
+
+#[cfg(feature = "output-routing")]
+impl<B, D> Scene for Routed<B, D>
+where
+    B: FnOnce(&mut ViewBuilder<'_>) -> Result<(), BuildError>,
+{
+    fn build(self, out: &mut ViewBuilder<'_>) -> Result<(), BuildError> {
+        (self.0)(out)
+    }
+}
+
 // Each monomorphization has its own closure type. The closure captures no
 // data, so its TypeId is available even for an app with borrowed model data.
 #[cfg(feature = "output-routing")]
@@ -236,6 +335,22 @@ impl<C: Component> Scene for Composed<C> {
 }
 
 struct Layout<F>(Key, Props<Root>, F);
+
+/// Builder for the expression form of `page!`, including projected and page-scoped views.
+#[cfg(feature = "output-routing")]
+#[doc(hidden)]
+pub fn from_builder<F>(build: F) -> impl Scene
+where
+    F: FnOnce(&mut ViewBuilder<'_>) -> Result<(), BuildError>,
+{
+    struct Built<F>(F);
+    impl<F: FnOnce(&mut ViewBuilder<'_>) -> Result<(), BuildError>> Scene for Built<F> {
+        fn build(self, out: &mut ViewBuilder<'_>) -> Result<(), BuildError> {
+            (self.0)(out)
+        }
+    }
+    Built(build)
+}
 
 /// A scoped layout. Declare structural alternatives with `Children::variant` and
 /// additive optional content with `Children::optional`. Pure style choices need neither.
