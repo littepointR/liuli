@@ -617,54 +617,25 @@ fn terminal_layout(
         &LIGHT_THEME
     };
 
-    let root_p = Props::new()
-        .size(Length::Fill(1), Length::Fill(1))
-        .bg(t.bg)
-        .theme_id(t.id);
-
-    layout(tk::ROOT, root_p, move |ui| {
-        let mut stack_p = NodeProps::new();
-        stack_p.width = Length::Fill(1);
-        stack_p.height = Length::Fill(1);
-
-        ui.stack(tk::STACK, stack_p, |ui| {
-            let col_p = Props::new()
-                .size(Length::Fill(1), Length::Fill(1))
-                .align_cross(Align::Stretch);
-
-            ui.column(tk::MAIN_COL, col_p, |ui| {
-                // 1. Tab Bar (34 px)
-                build_tab_bar(ui, model.active_page, t)?;
-
-                // 2. Active page content (186 px via Fill(1))
-                match ui.variant(
-                    model.active_page,
-                    &[PageId::Dashboard, PageId::Settings, PageId::Diagnostics],
-                ) {
-                    PageId::Dashboard => pages::dashboard::build_dashboard(model, values, ui, t)?,
-                    PageId::Settings => pages::settings::build_settings(model, values, ui, t)?,
-                    PageId::Diagnostics => {
-                        pages::diagnostics::build_diagnostics(model, values, ui, t)?
-                    }
+    page! { scene(tk::ROOT) {
+        values: values;
+        bg: t.bg; theme_id: t.id;
+        Stack(tk::STACK) {
+            width: Fill; height: Fill;
+            Column(tk::MAIN_COL) {
+                width: Fill; height: Fill; align_cross: Align::Stretch;
+                mount build_tab_bar(model.active_page, t);
+                match model.active_page {
+                    PageId::Dashboard => { mount |ui| pages::dashboard::build_dashboard(model, values, ui, t); }
+                    PageId::Settings => { mount |ui| pages::settings::build_settings(model, values, ui, t); }
+                    PageId::Diagnostics => { mount |ui| pages::diagnostics::build_diagnostics(model, values, ui, t); }
                 }
-
-                // 3. Footer (20 px, Small12)
-                build_footer(ui, t)
-            })?;
-
-            // 4. Optional non-focusable Modeless Toast overlay
-            if ui.optional(model.toast.is_some()) {
-                build_toast_overlay(ui, model.toast.unwrap_or(""), t)?;
+                mount build_footer(t);
             }
-
-            // 5. Optional Confirm Reset Modal
-            if ui.optional(model.settings.reset_modal_open) {
-                build_reset_modal(ui, MODAL_DIALOG_KEYS, t)?;
-            }
-
-            Ok(())
-        })
-    })
+            if model.toast.is_some() { mount build_toast_overlay(model.toast.unwrap_or(""), t); }
+            if model.settings.reset_modal_open { mount build_reset_modal(MODAL_DIALOG_KEYS, t); }
+        }
+    }}
     .build(out)
 }
 

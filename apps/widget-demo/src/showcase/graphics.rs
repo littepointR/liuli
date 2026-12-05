@@ -81,173 +81,96 @@ pub fn build(
                     .gap(10),
                 |hero| {
                     // Left: Retained Material::GLASS + Projection(12) RLE L565 Cassette Bitmap
-                    hero.column(
-                        Key(730),
-                        Props::new()
-                            .width(Length::Fill(1))
-                            .height(if model.scrollable() {
-                                Length::Px((h * 42 / 100).clamp(156, 232))
-                            } else {
-                                Length::Fill(1)
-                            })
-                            .padding(EdgeInsets::all(8))
-                            .gap(6)
-                            .bg(theme.colors.surface_raised)
-                            .border(theme.border, 1)
-                            .radius(theme.shape.radius_md.min(12))
-                            .align_cross(Align::Center),
-                        |card| {
+                    page! { children(hero) {
+                        Column(Key(730)) {
+                            width: Fill;
+                            height: if model.scrollable() { Length::Px((h * 42 / 100).clamp(156, 232)) } else { Length::Fill(1) };
+                            padding: 8; gap: 6; bg: theme.colors.surface_raised; border: (theme.border, 1);
+                            radius: theme.shape.radius_md.min(12); align_cross: Align::Center;
                             let spec = SurfaceSpec::CARD
-                                .with_elevation(Elevation::Floating)
-                                .with_material(if model.gfx_glass {
-                                    Material::GLASS
-                                } else {
-                                    Material::Solid
-                                })
-                                .with_compositor(if model.gfx_glass {
-                                    Compositor::isolated(13, Projection(12))
-                                } else {
-                                    Compositor::default()
-                                });
-                            ThemedUi::new(card, theme.with_effects(EffectsConfig::GLASS))
-                                .surface_column(
-                                    Key(731),
-                                    spec,
-                                    NodeProps::new()
-                                        .width(Length::Fill(1))
-                                        .height(Length::Fill(1))
-                                        .padding(EdgeInsets::all(6)),
-                                    |inner| {
-                                        inner.custom(
-                                            IMAGE,
-                                            NodeProps::new()
-                                                .size(Length::Fill(1), Length::Fill(1))
-                                                .clickable(true),
-                                        )?;
-                                        inner.raw().bind_output(IMAGE, values, &IMAGE_OUTPUT)
-                                    },
-                                )?;
-                            card.row(
-                                Key(733),
-                                NodeProps::new()
-                                    .width(Length::Fill(1))
-                                    .height(Length::Content)
-                                    .gap(6),
-                                |btns| {
-                                    btns.button(
-                                        Key(734),
-                                        model
-                                            .styled_button(ButtonVariant::Outline, theme)
-                                            .width(Length::Fill(1))
-                                            .height(Length::Px(28))
-                                            .padding(EdgeInsets::ZERO)
-                                            .font(FontId::Small12)
-                                            .icon(IconKind::Reset)
-                                            .text(TextRef::Static(c.rotate_btn)),
-                                    )?;
-                                    btns.button(
-                                        Key(735),
-                                        model
-                                            .styled_button(ButtonVariant::Secondary, theme)
-                                            .width(Length::Fill(1))
-                                            .height(Length::Px(28))
-                                            .padding(EdgeInsets::ZERO)
-                                            .font(FontId::Small12)
-                                            .text(TextRef::Static(if model.gfx_glass {
-                                                c.glass_label
-                                            } else {
-                                                c.solid_label
-                                            })),
-                                    )
-                                },
-                            )
-                        },
-                    )?;
-
-                    // Right: Single Unified PageTransition Stage (< / Replay / > across all 7 kinds)
-                    hero.column(
-                        Key(470),
-                        Props::new()
-                            .width(Length::Fill(1))
-                            .height(if model.scrollable() {
-                                Length::Px((h * 30 / 100).clamp(124, 176))
+                            .with_elevation(Elevation::Floating)
+                            .with_material(if model.gfx_glass {
+                                Material::GLASS
                             } else {
-                                Length::Fill(1)
+                                Material::Solid
                             })
-                            .padding(EdgeInsets::all(8))
-                            .gap(8)
-                            .bg(theme.colors.surface_raised)
-                            .border(theme.border, 1)
-                            .radius(theme.shape.radius_md.min(12)),
-                        |stage_col| {
-                            stage_col.row(
-                                Key(469),
-                                NodeProps::new()
-                                    .width(Length::Fill(1))
-                                    .height(Length::Content)
-                                    .gap(6),
-                                |row| {
-                                    row.button(
-                                        Key(471),
-                                        model
-                                            .styled_button(ButtonVariant::Secondary, theme)
-                                            .width(Length::Px(44))
-                                            .height(Length::Px(28))
-                                            .padding(EdgeInsets::ZERO)
-                                            .font(FontId::Small12)
-                                            .text(TextRef::Static("<")),
-                                    )?;
-                                    row.button(
-                                        Key(472),
-                                        model
-                                            .styled_button(ButtonVariant::Primary, theme)
-                                            .width(Length::Fill(1))
-                                            .height(Length::Px(28))
-                                            .padding(EdgeInsets::ZERO)
-                                            .font(FontId::Small12)
-                                            .text(TextRef::Static(c.replay_btn)),
-                                    )?;
-                                    row.button(
-                                        Key(473),
-                                        model
-                                            .styled_button(ButtonVariant::Secondary, theme)
-                                            .width(Length::Px(44))
-                                            .height(Length::Px(28))
-                                            .padding(EdgeInsets::ZERO)
-                                            .font(FontId::Small12)
-                                            .text(TextRef::Static(">")),
-                                    )
-                                },
-                            )?;
-                            stage_col.stack(
-                                Key(474),
+                            .with_compositor(if model.gfx_glass {
+                                Compositor::isolated(13, Projection(12))
+                            } else {
+                                Compositor::default()
+                            });
+                            mount |ui| ThemedUi::new(ui, theme.with_effects(EffectsConfig::GLASS))
+                            .surface_column(
+                                Key(731),
+                                spec,
                                 NodeProps::new()
                                     .width(Length::Fill(1))
                                     .height(Length::Fill(1))
-                                    .bg(theme.surface)
-                                    .border(theme.border, 1)
-                                    .radius(8),
-                                |st| {
-                                    st.label(
-                                        Key(475),
-                                        Props::new()
-                                            .width(Length::Px((w * 195 / 1000).clamp(112, 220)))
-                                            .height(Length::Px(40))
-                                            .stack_align(StackAlign::Center)
-                                            .text_align(TextAlign::Center)
-                                            .bg(theme.accent)
-                                            .fg(model.accent_fg(theme))
-                                            .radius(8)
-                                            .font(FontId::Body16)
-                                            .text(TextRef::Static(crate::transition_name(
-                                                TransitionKind::ALL[model.preset_index],
-                                            ))),
+                                    .padding(EdgeInsets::all(6)),
+                                |inner| {
+                                    inner.custom(
+                                        IMAGE,
+                                        NodeProps::new()
+                                            .size(Length::Fill(1), Length::Fill(1))
+                                            .clickable(true),
                                     )?;
-                                    model.preview.frame().apply(st, Key(475))
+                                    inner.raw().bind_output(IMAGE, values, &IMAGE_OUTPUT)
                                 },
-                            )
-                        },
-                    )
+                            );
+                            Row(Key(733)) {
+                                width: Fill; height: Content; gap: 6;
+                                Button(Key(734)) {
+                                    props: model.styled_button(ButtonVariant::Outline, theme).into();
+                                    width: Fill; height: Px(28); padding: EdgeInsets::ZERO; font: FontId::Small12;
+                                    icon: IconKind::Reset; text: TextRef::Static(c.rotate_btn);
+                                }
+                                Button(Key(735)) {
+                                    props: model.styled_button(ButtonVariant::Secondary, theme).into();
+                                    width: Fill; height: Px(28); padding: EdgeInsets::ZERO; font: FontId::Small12;
+                                    text: TextRef::Static(if model.gfx_glass { c.glass_label } else { c.solid_label });
+                                }
+                            }
+                        }
+                    }}?;
+
+                    // Right: Single Unified PageTransition Stage (< / Replay / > across all 7 kinds)
+                    page! { children(hero) {
+                        Column(Key(470)) {
+                            width: Fill;
+                            height: if model.scrollable() { Length::Px((h * 30 / 100).clamp(124, 176)) } else { Length::Fill(1) };
+                            padding: 8; gap: 8; bg: theme.colors.surface_raised; border: (theme.border, 1);
+                            radius: theme.shape.radius_md.min(12);
+                            Row(Key(469)) {
+                                width: Fill; height: Content; gap: 6;
+                                Button(Key(471)) {
+                                    props: model.styled_button(ButtonVariant::Secondary, theme).into();
+                                    width: Px(44); height: Px(28); padding: EdgeInsets::ZERO; font: FontId::Small12;
+                                    text: "<";
+                                }
+                                Button(Key(472)) {
+                                    props: model.styled_button(ButtonVariant::Primary, theme).into();
+                                    width: Fill; height: Px(28); padding: EdgeInsets::ZERO; font: FontId::Small12;
+                                    text: TextRef::Static(c.replay_btn);
+                                }
+                                Button(Key(473)) {
+                                    props: model.styled_button(ButtonVariant::Secondary, theme).into();
+                                    width: Px(44); height: Px(28); padding: EdgeInsets::ZERO; font: FontId::Small12;
+                                    text: ">";
+                                }
+                            }
+                            Stack(Key(474)) {
+                                width: Fill; height: Fill; bg: theme.surface; border: (theme.border, 1);
+                                radius: 8;
+                                Label(Key(475)) {
+                                    width: Px((w * 195 / 1000).clamp(112, 220)); height: Px(40);
+                                    stack_align: StackAlign::Center; text_align: TextAlign::Center; bg: theme.accent;
+                                    fg: model.accent_fg(theme); radius: 8; font: FontId::Body16;
+                                    text: TextRef::Static(crate::transition_name( TransitionKind::ALL[model.preset_index], ));
+                                }
+                                mount |ui| model.preview.frame().apply(ui, Key(475));
+                            }
+                        }
+                    }}
                 },
             )?;
 
@@ -444,24 +367,19 @@ pub fn build(
                                 )
                             };
                             if model.is_narrow() {
-                                mcol.grid(
-                                    Key(616),
-                                    2,
-                                    NodeProps::new()
-                                        .width(Length::Fill(1))
-                                        .height(Length::Content)
-                                        .gap(4),
-                                    |r| build_footer(r, false),
-                                )
+                                page! { children(mcol) {
+                                    Grid(Key(616)) {
+                                        width: Fill; height: Content; gap: 4; grid_cols: 2;
+                                        mount build_footer(false);
+                                    }
+                                }}
                             } else {
-                                mcol.row(
-                                    Key(616),
-                                    NodeProps::new()
-                                        .width(Length::Fill(1))
-                                        .height(Length::Content)
-                                        .gap(6),
-                                    |r| build_footer(r, true),
-                                )
+                                page! { children(mcol) {
+                                    Row(Key(616)) {
+                                        width: Fill; height: Content; gap: 6;
+                                        mount build_footer(true);
+                                    }
+                                }}
                             }
                         },
                     )?;

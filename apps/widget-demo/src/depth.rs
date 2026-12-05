@@ -104,15 +104,15 @@ pub(super) fn page(ui: &mut ThemedUi<'_, '_, '_>, m: &Model) -> Result<(), Build
         ..SurfaceSpec::CARD
     };
 
-    ui.stack(
-        Key(300),
-        NodeProps {
-            width: Length::Fill(1),
-            height: Length::Px(152),
-            ..NodeProps::new()
-        },
-        |stack| {
-            stack.custom(
+    page! { children(ui.raw()) {
+        Stack(Key(300)) {
+            props: NodeProps {
+                width: Length::Fill(1),
+                height: Length::Px(152),
+                ..NodeProps::new()
+            };
+            monochrome: t.is_monochrome();
+            mount |ui| ThemedUi::new(ui, t).custom(
                 Key(301),
                 NodeProps {
                     width: Length::Fill(1),
@@ -120,40 +120,35 @@ pub(super) fn page(ui: &mut ThemedUi<'_, '_, '_>, m: &Model) -> Result<(), Build
                     theme_id: u16::from(d.stripes),
                     ..NodeProps::new()
                 },
-            )?;
-            stack.column(
-                Key(302),
-                Props::new()
-                    .padding(EdgeInsets::symmetric(18, 18))
-                    .width(Length::Fill(1))
-                    .height(Length::Fill(1)),
-                |inset| {
-                    inset.surface_column(
-                        Key(303),
-                        spec,
-                        NodeProps {
-                            height: Length::Px(108),
-                            ..t.card()
-                        },
-                        |card| {
-                            let text = card.text_fmt(format_args!(
-                                "{} / Stamp {:02}",
-                                if d.turn > 64 { "B" } else { "A" },
-                                d.presses
-                            ))?;
-                            card.title(Key(304), text)?;
-                            card.button_props(
-                                Key(305),
-                                t.primary_button()
-                                    .width(Length::Px(88))
-                                    .text(TextRef::Static("Stamp")),
-                            )
-                        },
-                    )
-                },
-            )
-        },
-    )?;
+            );
+            Column(Key(302)) {
+                padding: EdgeInsets::symmetric(18, 18); width: Fill; height: Fill;
+                monochrome: t.is_monochrome();
+                mount |ui| ThemedUi::new(ui, t).surface_column(
+                    Key(303),
+                    spec,
+                    NodeProps {
+                        height: Length::Px(108),
+                        ..t.card()
+                    },
+                    |card| {
+                        let text = card.text_fmt(format_args!(
+                            "{} / Stamp {:02}",
+                            if d.turn > 64 { "B" } else { "A" },
+                            d.presses
+                        ))?;
+                        card.title(Key(304), text)?;
+                        card.button_props(
+                            Key(305),
+                            t.primary_button()
+                                .width(Length::Px(88))
+                                .text(TextRef::Static("Stamp")),
+                        )
+                    },
+                );
+            }
+        }
+    }}?;
     ui.button(
         Key(306),
         if d.floating {

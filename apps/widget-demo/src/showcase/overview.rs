@@ -194,82 +194,59 @@ pub fn build(
             .height(gauges_h)
             .gap(10),
         |row| {
-            row.column(Key(109), card_props(4).align_cross(Align::Center), |c_ui| {
-                gauge(
-                    c_ui,
-                    Key(110),
-                    GaugeSpec {
+            page! { children(row) {
+                Column(Key(109)) {
+                    props: Into::<NodeProps>::into(card_props(4)); align_cross: Align::Center;
+                    mount gauge(Key(110), GaugeSpec {
                         min: 0,
                         max: 100,
                         value: model.load,
                         ticks: 6,
                         diameter: gauge_d,
                         label: TextRef::Static(c.load_title),
-                    },
-                    theme,
-                )?;
-                c_ui.row(
-                    Key(113),
-                    NodeProps::new()
-                        .width(Length::Fill(1))
-                        .height(Length::Content)
-                        .gap(8)
-                        .justify(Justify::Center),
-                    |btns| {
-                        btns.button(
-                            Key(111),
-                            model
-                                .styled_button(ButtonVariant::Secondary, theme)
-                                .width(Length::Fill(1))
-                                .height(Length::Px(26))
-                                .padding(EdgeInsets::ZERO)
-                                .font(FontId::Small12)
-                                .text(TextRef::Static("-8%")),
-                        )?;
-                        btns.button(
-                            Key(112),
-                            model
-                                .styled_button(ButtonVariant::Primary, theme)
-                                .width(Length::Fill(1))
-                                .height(Length::Px(26))
-                                .padding(EdgeInsets::ZERO)
-                                .font(FontId::Small12)
-                                .text(TextRef::Static("+8%")),
-                        )
-                    },
-                )
-            })?;
-            row.column(Key(114), card_props(4).align_cross(Align::Center), |c_ui| {
-                gauge(
-                    c_ui,
-                    Key(115),
-                    GaugeSpec {
+                    }, theme);
+                    Row(Key(113)) {
+                        width: Fill; height: Content; gap: 8; justify: Justify::Center;
+                        Button(Key(111)) {
+                            props: model.styled_button(ButtonVariant::Secondary, theme).into();
+                            width: Fill; height: Px(26); padding: EdgeInsets::ZERO; font: FontId::Small12;
+                            text: "-8%";
+                        }
+                        Button(Key(112)) {
+                            props: model.styled_button(ButtonVariant::Primary, theme).into();
+                            width: Fill; height: Px(26); padding: EdgeInsets::ZERO; font: FontId::Small12;
+                            text: "+8%";
+                        }
+                    }
+                }
+            }}?;
+            page! { children(row) {
+                Column(Key(114)) {
+                    props: Into::<NodeProps>::into(card_props(4)); align_cross: Align::Center;
+                    mount gauge(Key(115), GaugeSpec {
                         min: 20,
                         max: 90,
                         value: model.temp,
                         ticks: 6,
                         diameter: gauge_d,
                         label: TextRef::Static(c.temp_title),
-                    },
-                    theme,
-                )?;
-                c_ui.progress_bar(
-                    Key(117),
-                    NodeProps {
-                        width: Length::Fill(1),
-                        height: Length::Px(6),
-                        ..theme.progress_bar(model.temp).range(20, 90, 1)
-                    },
-                )?;
-                c_ui.progress_bar(
-                    Key(116),
-                    NodeProps {
-                        width: Length::Fill(1),
-                        height: Length::Px(8),
-                        ..theme.progress_bar(model.load)
-                    },
-                )
-            })
+                    }, theme);
+                    ProgressBar(Key(117)) {
+                        props: NodeProps {
+                            width: Length::Fill(1),
+                            height: Length::Px(6),
+                            ..theme.progress_bar(model.temp).range(20, 90, 1)
+                        };
+                    }
+                    ProgressBar(Key(116)) {
+                        props: NodeProps {
+                            width: Length::Fill(1),
+                            height: Length::Px(8),
+                            ..theme.progress_bar(model.load)
+                        };
+                    }
+                }
+            }}
         },
     )?;
 

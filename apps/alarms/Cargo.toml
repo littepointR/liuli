@@ -10,7 +10,7 @@ capacity-example = "alarms-capacity"
 
 [dependencies]
 liuli = { workspace = true, features = ["output-routing"] }
-liuli-widgets = { version = "=1.0.0", path = "../../crates/widgets" }
+liuli-widgets = { version = "=1.0.0", path = "../../crates/widgets", features = ["output-routing"] }
 
 [dev-dependencies]
 liuli = { workspace = true, features = ["host-testing"] }

@@ -157,18 +157,6 @@ pub enum ModalKind {
     NavDrawer = 4,
 }
 
-impl ModalKind {
-    const fn from_idx(i: usize) -> Self {
-        match i {
-            1 => Self::ThemePicker,
-            2 => Self::Confirm,
-            3 => Self::BottomSheet,
-            4 => Self::NavDrawer,
-            _ => Self::None,
-        }
-    }
-}
-
 #[derive(Clone, Copy, Eq, PartialEq, Debug, Default)]
 #[repr(u8)]
 pub enum MotionPreset {
@@ -3441,70 +3429,47 @@ fn showcase_view(model: &ShowcaseView<'_, '_>) -> impl Scene {
     #[cfg(all(test, feature = "desktop"))]
     crate::output_tests::count_build();
     let theme = model.theme();
-    let root_props = Props::new()
-        .width(Length::Fill(1))
-        .height(Length::Fill(1))
-        .padding(EdgeInsets::all(model.pad()))
-        .bg(theme.background)
-        .monochrome(theme.is_monochrome());
-
-    layout(Key(1), root_props, move |ui| {
-        ui.column(
-            Key(2),
-            Props::new()
-                .width(Length::Fill(1))
-                .height(Length::Fill(1))
-                .gap(6),
-            |col| {
-                let pages = page_declarations(model);
-                let tabs = Tabs::new(&pages, model.tab)?;
-                build_topbar(&tabs, model, theme, col)?;
-                let fill = NodeProps::new().size(Length::Fill(1), Length::Fill(1));
-                col.stack(Key(49), fill, |vp| {
-                    tabs.panel(vp, Key(50), fill.gap(6), model, theme)?;
-                    model.transition.frame().apply(vp, Key(50))
-                })?;
-                if model.show_status_bar() {
-                    build_status_bar(model, theme, col)?;
-                }
-                Ok(())
-            },
-        )?;
-
-        if ui.optional(model.toast_until.is_some() || model.toast_presence.is_mounted()) {
-            ui.overlay(
-                Key(52),
-                OverlayPolicy::Modeless,
-                NodeProps::new()
-                    .width(Length::Fill(1))
-                    .height(Length::Fill(1))
-                    .stack_align(StackAlign::BottomCenter)
-                    .padding(EdgeInsets::all(10)),
-                |ov| {
-                    liuli_widgets::toast(
-                        ov,
-                        Key(51),
-                        TextRef::Static(i18n::copy(model.locale).toast_reset),
-                        theme,
-                    )?;
-                    model.toast_presence.apply_toast(ov, Key(51))
-                },
-            )?;
+    let c = i18n::copy(model.locale);
+    page! { scene(Key(1)) {
+        bg: theme.background;
+        monochrome: theme.is_monochrome();
+        padding: EdgeInsets::all(model.pad());
+        Column(Key(2)) {
+            width: Fill; height: Fill; gap: 6;
+            let pages = page_declarations(model);
+            let tabs = Tabs::new(&pages, model.tab)?;
+            mount |ui| build_topbar(&tabs, model, theme, ui);
+            Stack(Key(49)) {
+                width: Fill; height: Fill;
+                mount |ui| {
+                    let panel = NodeProps::new().size(Length::Fill(1), Length::Fill(1)).gap(6);
+                    tabs.panel(ui, Key(50), panel, model, theme)?;
+                    model.transition.frame().apply(ui, Key(50))
+                };
+            }
+            if model.show_status_bar() { mount |ui| build_status_bar(model, theme, ui); }
         }
-
-        let c = i18n::copy(model.locale);
-        match ui.variant_with(model.rendered_modal(), 5, ModalKind::from_idx) {
-            ModalKind::None => ui.set_edge_pan(Key(1), EdgeMask::LEFT, 7),
-            ModalKind::ThemePicker => build_theme_picker_modal(model, theme, ui),
-            ModalKind::Confirm => liuli_widgets::dialog_with_presence(
-                ui,
-                DialogKeys::new([Key(930), Key(931), Key(932), Key(933)]),
-                DialogSpec::confirm(c.confirm_yes, c.confirm_no),
-                &model.modal_presence,
-                theme,
-            ),
-            ModalKind::BottomSheet => build_bottom_sheet_modal(model, theme, ui),
-            ModalKind::NavDrawer => build_nav_drawer_modal(model, theme, ui),
+        if model.toast_until.is_some() || model.toast_presence.is_mounted() {
+            Modal(Key(52)) {
+                overlay_policy: OverlayPolicy::Modeless;
+                width: Fill; height: Fill;
+                stack_align: StackAlign::BottomCenter;
+                padding: EdgeInsets::all(10);
+                mount liuli_widgets::toast(Key(51), TextRef::Static(c.toast_reset), theme);
+                mount |ui| model.toast_presence.apply_toast(ui, Key(51));
+            }
         }
-    })
+        match model.rendered_modal() {
+            ModalKind::None => { mount |ui| ui.set_edge_pan(Key(1), EdgeMask::LEFT, 7); }
+            ModalKind::ThemePicker => { mount |ui| build_theme_picker_modal(model, theme, ui); }
+            ModalKind::Confirm => {
+                mount liuli_widgets::dialog_with_presence(
+                    DialogKeys::new([Key(930), Key(931), Key(932), Key(933)]),
+                    DialogSpec::confirm(c.confirm_yes, c.confirm_no), &model.modal_presence, theme,
+                );
+            }
+            ModalKind::BottomSheet => { mount |ui| build_bottom_sheet_modal(model, theme, ui); }
+            ModalKind::NavDrawer => { mount |ui| build_nav_drawer_modal(model, theme, ui); }
+        }
+    }}
 }

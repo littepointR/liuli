@@ -2233,19 +2233,10 @@ impl App for DocApp {
         }
     }
 
-    fn paint_override(
-        m: &Self::Model,
-        key: Key,
-        _kind: NodeKind,
-        props: &StoredProps,
-        _state: PaintState,
-        canvas: &mut WidgetCanvas<'_>,
-    ) -> Result<PaintOverride, BuildError> {
-        if m.scene == SCENE_SLIDER && key == Key(102) {
-            return paint_ticked_slider(props, canvas.state, 6, canvas);
-        }
-        Ok(PaintOverride::Default)
-    }
+    page! { interactions(m) {
+        paint_override(Key(102), _, props, _, canvas) if m.scene == SCENE_SLIDER =>
+            paint_ticked_slider(props, canvas.state, 6, canvas);
+    }}
 }
 
 // ---------------------------------------------------------------------------
@@ -2266,48 +2257,41 @@ fn doc_view(m: &DocModel) -> impl Scene {
     } else {
         8
     };
-    let scene_id = m.scene;
-    layout(
-        Key(1),
-        Props::new()
-            .size(Length::Fill(1), Length::Fill(1))
-            .padding(EdgeInsets::all(pad))
-            .bg(theme.background),
-        move |ui| {
-            let mut ui = ThemedUi::new(ui, theme);
-            match scene_id {
-                SCENE_BUTTON => view_buttons(m, &mut ui),
-                SCENE_SWITCH_CHECK => view_switch_check(m, &mut ui),
-                SCENE_SLIDER => view_slider(m, &mut ui),
-                SCENE_ARC_KNOB => view_arc_knob(m, &mut ui),
-                SCENE_DROPDOWN_ROLLER => view_dropdown_roller(m, &mut ui),
-                SCENE_SPINBOX => view_spinbox(m, &mut ui),
-                SCENE_SEGMENTED => view_segmented(m, &mut ui),
-                SCENE_DATETIME => view_datetime(m, &mut ui),
-                SCENE_CALENDAR => view_calendar(m, &mut ui),
-                SCENE_TEXTBOX_IME => view_textbox_ime(m, &mut ui),
-                SCENE_RICHTEXT => view_richtext(m, &mut ui),
-                SCENE_GAUGE => view_gauge(m, &mut ui),
-                SCENE_CHART => view_chart(m, &mut ui),
-                SCENE_WAVEFORM => view_waveform(m, &mut ui),
-                SCENE_TABLE_LIST => view_table_list(m, &mut ui),
-                SCENE_TABS_NAV => view_tabs_nav(m, &mut ui),
-                SCENE_MENU | SCENE_HERO_U545 | SCENE_MONO_XRAY => view_menu(m, &mut ui),
-                SCENE_HMI => view_hmi(m, &mut ui),
-                SCENE_OVERLAYS => view_overlays(m, &mut ui),
-                SCENE_QRCODE => view_qrcode(m, &mut ui),
-                SCENE_TRANSACTIONS => view_transactions(m, &mut ui),
-                SCENE_LAYOUT => view_layout(m, &mut ui),
-                SCENE_SCROLLING => view_scrolling(m, &mut ui),
-                SCENE_INDEV_FOCUS => view_indev(m, &mut ui),
-                SCENE_THEMES => view_themes(m, &mut ui),
-                SCENE_ANIMATIONS => view_animations(m, &mut ui),
-                SCENE_FONTS_I18N => view_fonts(m, &mut ui),
-                SCENE_IMAGES_LAYERS => view_layers(m, &mut ui),
-                _ => view_dma_sample(m, &mut ui),
-            }
-        },
-    )
+    page! { scene(Key(1)) {
+        padding: EdgeInsets::all(pad);
+        bg: theme.background;
+        match m.scene {
+            SCENE_BUTTON => { mount |ui| view_buttons(m, &mut ThemedUi::new(ui, theme)); }
+            SCENE_SWITCH_CHECK => { mount |ui| view_switch_check(m, &mut ThemedUi::new(ui, theme)); }
+            SCENE_SLIDER => { mount |ui| view_slider(m, &mut ThemedUi::new(ui, theme)); }
+            SCENE_ARC_KNOB => { mount |ui| view_arc_knob(m, &mut ThemedUi::new(ui, theme)); }
+            SCENE_DROPDOWN_ROLLER => { mount |ui| view_dropdown_roller(m, &mut ThemedUi::new(ui, theme)); }
+            SCENE_SPINBOX => { mount |ui| view_spinbox(m, &mut ThemedUi::new(ui, theme)); }
+            SCENE_SEGMENTED => { mount |ui| view_segmented(m, &mut ThemedUi::new(ui, theme)); }
+            SCENE_DATETIME => { mount |ui| view_datetime(m, &mut ThemedUi::new(ui, theme)); }
+            SCENE_CALENDAR => { mount |ui| view_calendar(m, &mut ThemedUi::new(ui, theme)); }
+            SCENE_TEXTBOX_IME => { mount |ui| view_textbox_ime(m, &mut ThemedUi::new(ui, theme)); }
+            SCENE_RICHTEXT => { mount |ui| view_richtext(m, &mut ThemedUi::new(ui, theme)); }
+            SCENE_GAUGE => { mount |ui| view_gauge(m, &mut ThemedUi::new(ui, theme)); }
+            SCENE_CHART => { mount |ui| view_chart(m, &mut ThemedUi::new(ui, theme)); }
+            SCENE_WAVEFORM => { mount |ui| view_waveform(m, &mut ThemedUi::new(ui, theme)); }
+            SCENE_TABLE_LIST => { mount |ui| view_table_list(m, &mut ThemedUi::new(ui, theme)); }
+            SCENE_TABS_NAV => { mount |ui| view_tabs_nav(m, &mut ThemedUi::new(ui, theme)); }
+            SCENE_MENU | SCENE_HERO_U545 | SCENE_MONO_XRAY => { mount |ui| view_menu(m, &mut ThemedUi::new(ui, theme)); }
+            SCENE_HMI => { mount |ui| view_hmi(m, &mut ThemedUi::new(ui, theme)); }
+            SCENE_OVERLAYS => { mount |ui| view_overlays(m, &mut ThemedUi::new(ui, theme)); }
+            SCENE_QRCODE => { mount |ui| view_qrcode(m, &mut ThemedUi::new(ui, theme)); }
+            SCENE_TRANSACTIONS => { mount |ui| view_transactions(m, &mut ThemedUi::new(ui, theme)); }
+            SCENE_LAYOUT => { mount |ui| view_layout(m, &mut ThemedUi::new(ui, theme)); }
+            SCENE_SCROLLING => { mount |ui| view_scrolling(m, &mut ThemedUi::new(ui, theme)); }
+            SCENE_INDEV_FOCUS => { mount |ui| view_indev(m, &mut ThemedUi::new(ui, theme)); }
+            SCENE_THEMES => { mount |ui| view_themes(m, &mut ThemedUi::new(ui, theme)); }
+            SCENE_ANIMATIONS => { mount |ui| view_animations(m, &mut ThemedUi::new(ui, theme)); }
+            SCENE_FONTS_I18N => { mount |ui| view_fonts(m, &mut ThemedUi::new(ui, theme)); }
+            SCENE_IMAGES_LAYERS => { mount |ui| view_layers(m, &mut ThemedUi::new(ui, theme)); }
+            _ => { mount |ui| view_dma_sample(m, &mut ThemedUi::new(ui, theme)); }
+        }
+    }}
 }
 
 const BUTTON_VARIANTS: [(ButtonVariant, &str); 6] = [
@@ -2334,65 +2318,34 @@ fn view_buttons(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Build
     let t = ui.theme();
     let idx = (m.btn_variant_idx as usize) % BUTTON_VARIANTS.len();
     if m.is_micro() {
-        return ui.column(
-            Key(10),
-            Props::new().size(Length::Fill(1), Length::Fill(1)).gap(2),
-            |c| {
-                with_values(m, |v| {
-                    c.raw().output(Key(100), t.caption(), v, &BUTTON_STATUS)
-                })?;
-                c.row(
-                    Key(20),
-                    NodeProps::new()
-                        .width(Length::Fill(1))
-                        .height(Length::Content)
-                        .gap(3),
-                    |r| {
-                        let b0 = t.button_state(BUTTON_VARIANTS[idx].0, !m.disabled_btn);
-                        r.raw().button(
-                            Key(101 + idx as u32),
-                            b0.checked(!m.disabled_btn)
-                                .text(TextRef::Static(BUTTON_VARIANTS[idx].1)),
-                        )?;
-                        let d_idx = if idx == 4 { 0 } else { 4 };
-                        r.raw().button(
-                            Key(101 + d_idx as u32),
-                            t.button(BUTTON_VARIANTS[d_idx].0)
-                                .checked(false)
-                                .text(TextRef::Static(BUTTON_VARIANTS[d_idx].1)),
-                        )
-                    },
-                )?;
-                c.row(
-                    Key(30),
-                    NodeProps::new()
-                        .width(Length::Fill(1))
-                        .height(Length::Content)
-                        .gap(3)
-                        .align_cross(Align::Center),
-                    |r| {
-                        r.raw().button(
-                            Key(107),
-                            t.button(ButtonVariant::Outline)
-                                .checked(m.disabled_btn)
-                                .text(TextRef::Static(if m.disabled_btn {
-                                    "Enable"
-                                } else {
-                                    "Disable"
-                                })),
-                        )?;
-                        badge_button(
-                            r.raw(),
-                            [Key(108), Key(109), Key(110)],
-                            TextRef::Static("Alarm"),
-                            TextRef::Static("12"),
-                            t.danger,
-                            t,
-                        )
-                    },
-                )
-            },
-        );
+        return page! { children(ui.raw()) {
+            Column(Key(10)) {
+                width: Fill; height: Fill; gap: 2; monochrome: t.is_monochrome();
+                mount |ui| with_values(m, |v| { ui.output(Key(100), t.caption(), v, &BUTTON_STATUS) });
+                Row(Key(20)) {
+                    width: Fill; height: Content; gap: 3; monochrome: t.is_monochrome();
+                    let b0 = t.button_state(BUTTON_VARIANTS[idx].0, !m.disabled_btn);
+                    Button(Key(101 + idx as u32)) {
+                        props: b0.into(); checked: !m.disabled_btn;
+                        text: TextRef::Static(BUTTON_VARIANTS[idx].1);
+                    }
+                    let d_idx = if idx == 4 { 0 } else { 4 };
+                    Button(Key(101 + d_idx as u32)) {
+                        props: t.button(BUTTON_VARIANTS[d_idx].0).into(); checked: false;
+                        text: TextRef::Static(BUTTON_VARIANTS[d_idx].1);
+                    }
+                }
+                Row(Key(30)) {
+                    width: Fill; height: Content; gap: 3; align_cross: Align::Center;
+                    monochrome: t.is_monochrome();
+                    Button(Key(107)) {
+                        props: t.button(ButtonVariant::Outline).into(); checked: m.disabled_btn;
+                        text: TextRef::Static(if m.disabled_btn { "Enable" } else { "Disable" });
+                    }
+                    mount badge_button([Key(108), Key(109), Key(110)], TextRef::Static("Alarm"), TextRef::Static("12"), t.danger, t);
+                }
+            }
+        }};
     }
     let compact = m.is_compact_h();
     let round = m.is_round();
@@ -2411,67 +2364,36 @@ fn view_buttons(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Build
     } else {
         28
     };
-    ui.column(
-        Key(10),
-        Props::new().size(Length::Fill(1), Length::Fill(1)).gap(gap),
-        |c| {
-            with_values(m, |v| {
-                c.raw().output(Key(100), t.caption(), v, &BUTTON_STATUS)
-            })?;
-            c.grid(
-                Key(20),
-                cols,
-                NodeProps::new()
-                    .width(Length::Fill(1))
-                    .height(Length::Content)
-                    .gap(gap),
-                |g| {
-                    for (i, (v, name)) in BUTTON_VARIANTS.into_iter().enumerate() {
-                        let is_sel = idx == i;
-                        let en = !(m.disabled_btn && is_sel);
-                        let base = t.button_state(v, en);
-                        g.raw().button(
-                            Key(101 + i as u32),
-                            base.size(Length::Fill(1), Length::Px(btn_h))
-                                .padding(EdgeInsets::symmetric(4, 2))
-                                .checked(is_sel && en)
-                                .text(TextRef::Static(name)),
-                        )?;
+    page! { children(ui.raw()) {
+        Column(Key(10)) {
+            width: Fill; height: Fill; gap: gap; monochrome: t.is_monochrome();
+            mount |ui| with_values(m, |v| { ui.output(Key(100), t.caption(), v, &BUTTON_STATUS) });
+            Grid(Key(20)) {
+                width: Fill; height: Content; gap: gap; grid_cols: cols;
+                monochrome: t.is_monochrome();
+                for i in 0..BUTTON_VARIANTS.len() {
+                    let (variant, name) = BUTTON_VARIANTS[i];
+                    let selected = idx == i;
+                    let enabled = !(m.disabled_btn && selected);
+                    Button(Key(101 + i as u32)) {
+                        props: t.button_state(variant, enabled).into(); width: Fill; height: Px(btn_h);
+                        padding: EdgeInsets::symmetric(4, 2); checked: selected && enabled;
+                        text: TextRef::Static(name);
                     }
-                    Ok(())
-                },
-            )?;
-            c.row(
-                Key(30),
-                NodeProps::new()
-                    .width(Length::Fill(1))
-                    .height(Length::Content)
-                    .gap(gap)
-                    .align_cross(Align::Center),
-                |r| {
-                    r.raw().button(
-                        Key(107),
-                        t.button(ButtonVariant::Outline)
-                            .size(Length::Fill(1), Length::Px(btn_h))
-                            .checked(m.disabled_btn)
-                            .text(TextRef::Static(if m.disabled_btn {
-                                "Enable"
-                            } else {
-                                "Disable"
-                            })),
-                    )?;
-                    badge_button(
-                        r.raw(),
-                        [Key(108), Key(109), Key(110)],
-                        TextRef::Static("Alarms"),
-                        TextRef::Static("12"),
-                        t.danger,
-                        t,
-                    )
-                },
-            )
-        },
-    )
+                }
+            }
+            Row(Key(30)) {
+                width: Fill; height: Content; gap: gap; align_cross: Align::Center;
+                monochrome: t.is_monochrome();
+                Button(Key(107)) {
+                    props: t.button(ButtonVariant::Outline).into(); width: Fill; height: Px(btn_h);
+                    checked: m.disabled_btn;
+                    text: TextRef::Static(if m.disabled_btn { "Enable" } else { "Disable" });
+                }
+                mount badge_button([Key(108), Key(109), Key(110)], TextRef::Static("Alarms"), TextRef::Static("12"), t.danger, t);
+            }
+        }
+    }}
 }
 
 fn view_switch_check(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError> {
@@ -2479,84 +2401,32 @@ fn view_switch_check(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), 
     let values = OutputValues::new(&read);
     let t = ui.theme();
     if m.is_micro() {
-        ui.column(
-            Key(10),
-            Props::new().size(Length::Fill(1), Length::Fill(1)).gap(3),
-            |c| {
-                c.row(
-                    Key(11),
-                    NodeProps::new()
-                        .width(Length::Fill(1))
-                        .height(Length::Content)
-                        .gap(4)
-                        .align_cross(Align::Center),
-                    |r| {
-                        r.raw().row(
-                            Key(201),
-                            NodeProps::new()
-                                .width(Length::Fill(1))
-                                .height(Length::Content)
-                                .gap(3)
-                                .align_cross(Align::Center),
-                            |a| {
-                                a.label(
-                                    Key(211),
-                                    Props::new()
-                                        .width(Length::Fill(1))
-                                        .height(Length::Content)
-                                        .fg(t.text)
-                                        .font(t.font())
-                                        .text(TextRef::Static("Auto")),
-                                )?;
-                                ThemedUi::new(a, t)
-                                    .toggle(Key(101), liuli_widgets::bind!(values, CheckInputs::A))
-                            },
-                        )?;
-                        r.raw().row(
-                            Key(202),
-                            NodeProps::new()
-                                .width(Length::Fill(1))
-                                .height(Length::Content)
-                                .gap(3)
-                                .align_cross(Align::Center),
-                            |b| {
-                                b.label(
-                                    Key(212),
-                                    Props::new()
-                                        .width(Length::Fill(1))
-                                        .height(Length::Content)
-                                        .fg(t.text)
-                                        .font(t.font())
-                                        .text(TextRef::Static("Sync")),
-                                )?;
-                                ThemedUi::new(b, t)
-                                    .toggle(Key(102), liuli_widgets::bind!(values, CheckInputs::B))
-                            },
-                        )
-                    },
-                )?;
-                checkbox(c.raw(), Key(103), TextRef::Static("Write Lock"), m.chk_a, t)?;
-                c.row(
-                    Key(13),
-                    NodeProps::new()
-                        .width(Length::Fill(1))
-                        .height(Length::Content)
-                        .gap(2),
-                    |r| {
-                        for (i, lbl) in ["Lo", "Md", "Hi"].into_iter().enumerate() {
-                            radio(
-                                r.raw(),
-                                Key(104 + i as u32),
-                                TextRef::Static(lbl),
-                                m.radio_idx as usize == i,
-                                t,
-                            )?;
-                        }
-                        Ok(())
-                    },
-                )
-            },
-        )
+        page! { children(ui.raw()) {
+            Column(Key(10)) {
+                width: Fill; height: Fill; gap: 3; monochrome: t.is_monochrome();
+                Row(Key(11)) {
+                    width: Fill; height: Content; gap: 4; align_cross: Align::Center;
+                    monochrome: t.is_monochrome();
+                    Row(Key(201)) {
+                        width: Fill; height: Content; gap: 3; align_cross: Align::Center;
+                        Label(Key(211)) { width: Fill; height: Content; fg: t.text; font: t.font(); text: "Auto"; }
+                        mount |ui| ThemedUi::new(ui, t).toggle(Key(101), liuli_widgets::bind!(values, CheckInputs::A));
+                    }
+                    Row(Key(202)) {
+                        width: Fill; height: Content; gap: 3; align_cross: Align::Center;
+                        Label(Key(212)) { width: Fill; height: Content; fg: t.text; font: t.font(); text: "Sync"; }
+                        mount |ui| ThemedUi::new(ui, t).toggle(Key(102), liuli_widgets::bind!(values, CheckInputs::B));
+                    }
+                }
+                mount checkbox(Key(103), TextRef::Static("Write Lock"), m.chk_a, t);
+                Row(Key(13)) {
+                    width: Fill; height: Content; gap: 2; monochrome: t.is_monochrome();
+                    for i in 0..3 {
+                        mount radio(Key(104 + i as u32), TextRef::Static(["Lo", "Md", "Hi"][i]), m.radio_idx as usize == i, t);
+                    }
+                }
+            }
+        }}
     } else {
         let gap = if m.is_compact_h() {
             3
@@ -2570,52 +2440,32 @@ fn view_switch_check(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), 
         } else {
             ["Slow", "Mid", "Fast"]
         };
-        ui.column(
-            Key(10),
-            Props::new().size(Length::Fill(1), Length::Fill(1)).gap(gap),
-            |c| {
-                c.toggle_row(
+        page! { children(ui.raw()) {
+            Column(Key(10)) {
+                width: Fill; height: Fill; gap: gap; monochrome: t.is_monochrome();
+                mount |ui| ThemedUi::new(ui, t).toggle_row(
                     Key(11),
                     Key(201),
                     Key(101),
                     TextRef::Static(m.txt("Auto Sync", "自动同步")),
                     liuli_widgets::bind!(values, CheckInputs::A),
-                )?;
-                c.toggle_row(
+                );
+                mount |ui| ThemedUi::new(ui, t).toggle_row(
                     Key(12),
                     Key(202),
                     Key(102),
                     TextRef::Static(m.txt("High Contrast", "高对比模式")),
                     liuli_widgets::bind!(values, CheckInputs::B),
-                )?;
-                checkbox(
-                    c.raw(),
-                    Key(103),
-                    TextRef::Static(m.txt("Write Protect", "锁定关键参数")),
-                    m.chk_a,
-                    t,
-                )?;
-                c.row(
-                    Key(13),
-                    NodeProps::new()
-                        .width(Length::Fill(1))
-                        .height(Length::Content)
-                        .gap(4),
-                    |r| {
-                        for (i, lbl) in r_labels.into_iter().enumerate() {
-                            radio(
-                                r.raw(),
-                                Key(104 + i as u32),
-                                TextRef::Static(lbl),
-                                m.radio_idx as usize == i,
-                                t,
-                            )?;
-                        }
-                        Ok(())
-                    },
-                )
-            },
-        )
+                );
+                mount checkbox(Key(103), TextRef::Static(m.txt("Write Protect", "锁定关键参数")), m.chk_a, t);
+                Row(Key(13)) {
+                    width: Fill; height: Content; gap: 4; monochrome: t.is_monochrome();
+                    for i in 0..3 {
+                        mount radio(Key(104 + i as u32), TextRef::Static(r_labels[i]), m.radio_idx as usize == i, t);
+                    }
+                }
+            }
+        }}
     }?;
     with_values(m, |v| {
         ui.raw().bind_output(
@@ -2675,19 +2525,24 @@ fn view_slider(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildE
     } else {
         8
     };
-    ui.column(Key(10), Props::new().size(Length::Fill(1), Length::Fill(1)).gap(gap), |c| {
-        const SHORT: Output = text_output!([v = SlideInputs::Value.source(), ref r = SlideInputs::Range.source()], "V={} R={}-{}", v, r.low, r.high);
-        const LONG: Output = text_output!([v = SlideInputs::Value.source(), ref r = SlideInputs::Range.source(), k = SlideInputs::Kelvin.source()], "V={} R={}-{} {}K", v, r.low, r.high, k);
-        with_values(m, |v| c.raw().output(Key(100), t.caption(), v, if m.is_micro() { &SHORT } else { &LONG }))?;
-        with_values(m, |v| number_editor(c.raw(), Key(101), 0..=100, liuli_widgets::bind!(v, SlideInputs::Value), 5, t))?;
-        if !m.is_micro() {
-            with_values(m, |v| number_editor(c.raw(), Key(102), 0..=100, liuli_widgets::bind!(v, SlideInputs::Tick), 10, t))?;
-        }
-        range_slider(c.raw(), Key(103), m.range, Length::Fill(1), t)?;
-        if !m.is_micro() {
-            color_temp_slider(c.raw(), Key(104), m.kelvin, 2700, 6500, t)?;
-        }
-        Ok(())
+    const SHORT: Output = text_output!([v = SlideInputs::Value.source(), ref r = SlideInputs::Range.source()], "V={} R={}-{}", v, r.low, r.high);
+    const LONG: Output = text_output!([v = SlideInputs::Value.source(), ref r = SlideInputs::Range.source(), k = SlideInputs::Kelvin.source()], "V={} R={}-{} {}K", v, r.low, r.high, k);
+    with_values(m, |values| {
+        page! { children(ui.raw()) {
+            values: values;
+            Column(Key(10)) {
+                width: Fill; height: Fill; gap: gap; monochrome: t.is_monochrome();
+                Label(Key(100)) { props: t.caption(); output: if m.is_micro() { &SHORT } else { &LONG }; }
+                mount |ui| with_values(m, |v| number_editor(ui, Key(101), 0..=100, liuli_widgets::bind!(v, SlideInputs::Value), 5, t));
+                if !m.is_micro() {
+                    mount |ui| with_values(m, |v| number_editor(ui, Key(102), 0..=100, liuli_widgets::bind!(v, SlideInputs::Tick), 10, t));
+                }
+                mount range_slider(Key(103), m.range, Length::Fill(1), t);
+                if !m.is_micro() {
+                    mount color_temp_slider(Key(104), m.kelvin, 2700, 6500, t);
+                }
+            }
+        }}
     })?;
     with_values(m, |v| {
         ui.raw().bind_output(Key(103), v, &const { output!(widget(NodeKind::Custom), [ref x = SlideInputs::Range.source()], LeafUpdate::new().revision(x.revision()).segment(Some(x.active_segment()))) })?;
@@ -2720,52 +2575,28 @@ fn view_arc_knob(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Buil
         96
     };
     let gap = if m.is_micro() { 2 } else { 6 };
-    ui.column(
-        Key(10),
-        Props::new()
-            .size(Length::Fill(1), Length::Fill(1))
-            .gap(gap)
-            .align_cross(Align::Center),
-        |c| {
-            const READING: Output = text_output!(
-                [g = KnobInputs::Gain.source(), m = KnobInputs::Mix.source()],
-                "GAIN {}% / MIX {}%",
-                g,
-                m
-            );
-            with_values(m, |v| c.raw().output(Key(100), t.caption(), v, &READING))?;
-            c.row(
-                Key(11),
-                NodeProps::new()
-                    .width(Length::Fill(1))
-                    .height(Length::Fill(1))
-                    .justify(Justify::SpaceAround)
-                    .align_cross(Align::Center),
-                |r| {
-                    arc_knob(
-                        r.raw(),
-                        Key(110),
-                        d,
-                        0..=100,
-                        m.knob_gain,
-                        5,
-                        TextRef::Static("GAIN"),
-                        t,
-                    )?;
-                    arc_knob(
-                        r.raw(),
-                        Key(111),
-                        d,
-                        0..=100,
-                        m.knob_mix,
-                        5,
-                        TextRef::Static("MIX"),
-                        t,
-                    )
-                },
-            )
-        },
-    )?;
+    const READING: Output = text_output!(
+        [g = KnobInputs::Gain.source(), m = KnobInputs::Mix.source()],
+        "GAIN {}% / MIX {}%",
+        g,
+        m
+    );
+    with_values(m, |values| {
+        page! { children(ui.raw()) {
+            values: values;
+            Column(Key(10)) {
+                width: Fill; height: Fill; gap: gap; align_cross: Align::Center;
+                monochrome: t.is_monochrome();
+                Label(Key(100)) { props: t.caption(); output: &READING; }
+                Row(Key(11)) {
+                    width: Fill; height: Fill; justify: Justify::SpaceAround;
+                    align_cross: Align::Center; monochrome: t.is_monochrome();
+                    mount arc_knob(Key(110), d, 0..=100, m.knob_gain, 5, TextRef::Static("GAIN"), t);
+                    mount arc_knob(Key(111), d, 0..=100, m.knob_mix, 5, TextRef::Static("MIX"), t);
+                }
+            }
+        }}
+    })?;
     with_values(m, |v| {
         ui.raw().bind_output(
             Key(110),
@@ -2796,79 +2627,40 @@ fn view_dropdown_roller(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(
         TextRef::Static("1.5 Mbps"),
     ];
     if m.is_micro() {
-        return ui.row(
-            Key(10),
-            NodeProps::new()
-                .size(Length::Fill(1), Length::Fill(1))
-                .gap(4)
-                .align_cross(Align::Center),
-            |r| {
-                r.column(
-                    Key(11),
-                    Props::new()
-                        .width(Length::Fill(1))
-                        .height(Length::Content)
-                        .gap(3),
-                    |left| {
-                        left.caption(Key(101), TextRef::Static("UART Baud"))?;
-                        dropdown(
-                            left.raw(),
-                            [Key(102), Key(103), Key(104)],
-                            110,
-                            &micro_opts,
-                            m.dropdown,
-                            t,
-                        )
-                    },
-                )?;
-                roller(r.raw(), Key(120), Length::Px(54), 54, m.roller, t)
-            },
-        );
+        return page! { children(ui.raw()) {
+            Row(Key(10)) {
+                width: Fill; height: Fill; gap: 4; align_cross: Align::Center;
+                monochrome: t.is_monochrome();
+                Column(Key(11)) {
+                    width: Fill; height: Content; gap: 3; monochrome: t.is_monochrome();
+                    Label(Key(101)) { props: t.caption(); text: TextRef::Static("UART Baud"); }
+                    mount dropdown([Key(102), Key(103), Key(104)], 110, &micro_opts, m.dropdown, t);
+                }
+                mount roller(Key(120), Length::Px(54), 54, m.roller, t);
+            }
+        }};
     }
     let roller_w = if m.is_round() { 68 } else { 108 };
     let roller_h = if m.is_compact_h() { 108 } else { 116 };
-    ui.row(
-        Key(10),
-        NodeProps::new()
-            .size(Length::Fill(1), Length::Fill(1))
-            .gap(if m.is_round() { 6 } else { 10 })
-            .align_cross(Align::Center),
-        |r| {
-            r.column(
-                Key(11),
-                Props::new()
-                    .width(Length::Fill(1))
-                    .height(Length::Content)
-                    .gap(6),
-                |left| {
-                    left.caption(
-                        Key(101),
-                        TextRef::Static(if m.is_round() {
-                            "UART Baud"
-                        } else {
-                            "UART Baud (Dropdown)"
-                        }),
-                    )?;
-                    dropdown(
-                        left.raw(),
-                        [Key(102), Key(103), Key(104)],
-                        110,
-                        &full_opts,
-                        m.dropdown,
-                        t,
-                    )
-                },
-            )?;
-            roller(
-                r.raw(),
-                Key(120),
-                Length::Px(roller_w),
-                roller_h,
-                m.roller,
-                t,
-            )
-        },
-    )
+    page! { children(ui.raw()) {
+        Row(Key(10)) {
+            width: Fill; height: Fill; gap: if m.is_round() { 6 } else { 10 };
+            align_cross: Align::Center; monochrome: t.is_monochrome();
+            Column(Key(11)) {
+                width: Fill; height: Content; gap: 6; monochrome: t.is_monochrome();
+                Label(Key(101)) {
+                    props: t.caption();
+                    text: TextRef::Static(if m.is_round() {
+                        "UART Baud"
+                    } else {
+                        "UART Baud (Dropdown)"
+                    });
+                }
+                mount dropdown([Key(102), Key(103), Key(104)], 110, &full_opts, m.dropdown, t);
+            }
+            mount roller(Key(120), Length::Px(roller_w), roller_h, m.roller, t);
+        }
+    }}
 }
 
 struct SpinReading<'a>(&'a SpinBoxState, bool);
@@ -2887,53 +2679,29 @@ impl core::fmt::Display for SpinReading<'_> {
 
 fn view_spinbox(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError> {
     let t = ui.theme();
-    ui.column(
-        Key(10),
-        Props::new()
-            .size(Length::Fill(1), Length::Fill(1))
-            .gap(if m.is_micro() { 3 } else { 8 })
-            .justify(Justify::Center),
-        |c| {
-            const SHORT: Output =
-                text_output!([ref s = SpinInputs::State.source()], "{}", SpinReading(s, true));
-            const LONG: Output =
-                text_output!([ref s = SpinInputs::State.source()], "{}", SpinReading(s, false));
-            with_values(m, |v| {
-                c.raw().output(
-                    Key(99),
-                    t.caption(),
-                    v,
-                    if m.is_micro() { &SHORT } else { &LONG },
-                )
-            })?;
-            spin_box(c.raw(), Key(100), m.spin, Length::Fill(1), t)?;
-            if m.is_micro() {
-                c.row(
-                    Key(11),
-                    NodeProps::new()
-                        .width(Length::Fill(1))
-                        .height(Length::Content)
-                        .gap(3),
-                    |r| {
-                        r.raw().button(
-                            Key(101),
-                            t.button(ButtonVariant::Outline).text(TextRef::Static("-1")),
-                        )?;
-                        r.raw().button(
-                            Key(102),
-                            t.button(ButtonVariant::Outline).text(TextRef::Static("+1")),
-                        )?;
-                        r.raw().button(
-                            Key(103),
-                            t.button(ButtonVariant::Secondary)
-                                .text(TextRef::Static("Digit")),
-                        )
-                    },
-                )?;
+    const SHORT: Output =
+        text_output!([ref s = SpinInputs::State.source()], "{}", SpinReading(s, true));
+    const LONG: Output =
+        text_output!([ref s = SpinInputs::State.source()], "{}", SpinReading(s, false));
+    with_values(m, |values| {
+        page! { children(ui.raw()) {
+            values: values;
+            Column(Key(10)) {
+                width: Fill; height: Fill; gap: if m.is_micro() { 3 } else { 8 };
+                justify: Justify::Center; monochrome: t.is_monochrome();
+                Label(Key(99)) { props: t.caption(); output: if m.is_micro() { &SHORT } else { &LONG }; }
+                mount spin_box(Key(100), m.spin, Length::Fill(1), t);
+                if m.is_micro() {
+                    Row(Key(11)) {
+                        width: Fill; height: Content; gap: 3; monochrome: t.is_monochrome();
+                        Button(Key(101)) { props: t.button(ButtonVariant::Outline).into(); text: "-1"; }
+                        Button(Key(102)) { props: t.button(ButtonVariant::Outline).into(); text: "+1"; }
+                        Button(Key(103)) { props: t.button(ButtonVariant::Secondary).into(); text: "Digit"; }
+                    }
+                }
             }
-            Ok(())
-        },
-    )?;
+        }}
+    })?;
     with_values(m, |v| {
         ui.raw().bind_output(Key(100), v, &const { output!(widget(NodeKind::Custom), [ref x = SpinInputs::State.source()], LeafUpdate::new().revision(x.revision()).segment(x.active_segment())) })?;
         Ok(())
@@ -2942,22 +2710,15 @@ fn view_spinbox(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Build
 
 fn view_segmented(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError> {
     let t = ui.theme();
-    ui.column(
-        Key(10),
-        Props::new()
-            .size(Length::Fill(1), Length::Fill(1))
-            .gap(if m.is_compact_h() { 3 } else { 4 })
-            .justify(Justify::Center),
-        |c| {
-            if m.is_micro() {
-                ipv4_input(c.raw(), Key(102), m.ipv4, Length::Fill(1), t)?;
-                return hex_input(c.raw(), Key(103), m.hex, Length::Fill(1), t);
-            }
-            pin_input(c.raw(), Key(101), &m.pin, Length::Fill(1), t)?;
-            ipv4_input(c.raw(), Key(102), m.ipv4, Length::Fill(1), t)?;
-            hex_input(c.raw(), Key(103), m.hex, Length::Fill(1), t)
-        },
-    )?;
+    page! { children(ui.raw()) {
+        Column(Key(10)) {
+            width: Fill; height: Fill; justify: Justify::Center; monochrome: t.is_monochrome();
+            gap: if m.is_compact_h() { 3 } else { 4 };
+            if !m.is_micro() { mount pin_input(Key(101), &m.pin, Length::Fill(1), t); }
+            mount ipv4_input(Key(102), m.ipv4, Length::Fill(1), t);
+            mount hex_input(Key(103), m.hex, Length::Fill(1), t);
+        }
+    }}?;
     with_values(m, |v| {
         if !m.is_micro() {
             ui.raw().bind_output(Key(101), v, &const { output!(widget(NodeKind::Custom), [ref x = SegmentsInputs::Pin.source()], LeafUpdate::new().revision(x.revision()).segment(Some(x.len().min(3) as u8))) })?;
@@ -2971,43 +2732,32 @@ fn view_segmented(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Bui
 fn view_datetime(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError> {
     let t = ui.theme();
     if m.is_micro() {
-        ui.column(
-            Key(10),
-            Props::new()
-                .size(Length::Fill(1), Length::Fill(1))
-                .gap(4)
-                .justify(Justify::Center),
-            |c| {
-                date_picker(c.raw(), Key(101), m.date, Length::Fill(1), 24, t)?;
-                weekday_repeat(c.raw(), Key(104), m.repeat, Length::Fill(1), t)
-            },
-        )
+        page! { children(ui.raw()) {
+            Column(Key(10)) {
+                width: Fill; height: Fill; gap: 4; justify: Justify::Center;
+                monochrome: t.is_monochrome();
+                mount date_picker(Key(101), m.date, Length::Fill(1), 24, t);
+                mount weekday_repeat(Key(104), m.repeat, Length::Fill(1), t);
+            }
+        }}
     } else {
         let compact = m.is_compact_h() || m.is_round();
         let picker_h: u16 = if compact { 52 } else { 70 };
         let gap = if compact { 3 } else { 6 };
-        ui.column(
-            Key(10),
-            Props::new()
-                .size(Length::Fill(1), Length::Fill(1))
-                .gap(gap)
-                .justify(Justify::Center),
-            |c| {
-                c.row(
-                    Key(11),
-                    NodeProps::new()
-                        .width(Length::Fill(1))
-                        .height(Length::Px(u32::from(picker_h) + 2))
-                        .gap(gap),
-                    |r| {
-                        date_picker(r.raw(), Key(101), m.date, Length::Fill(1), picker_h, t)?;
-                        time_picker(r.raw(), Key(102), m.time, Length::Fill(1), picker_h, t)
-                    },
-                )?;
-                duration_picker(c.raw(), Key(103), m.dur, Length::Fill(1), t)?;
-                weekday_repeat(c.raw(), Key(104), m.repeat, Length::Fill(1), t)
-            },
-        )
+        page! { children(ui.raw()) {
+            Column(Key(10)) {
+                width: Fill; height: Fill; gap: gap; justify: Justify::Center;
+                monochrome: t.is_monochrome();
+                Row(Key(11)) {
+                    width: Fill; height: Px(u32::from(picker_h) + 2); gap: gap;
+                    monochrome: t.is_monochrome();
+                    mount date_picker(Key(101), m.date, Length::Fill(1), picker_h, t);
+                    mount time_picker(Key(102), m.time, Length::Fill(1), picker_h, t);
+                }
+                mount duration_picker(Key(103), m.dur, Length::Fill(1), t);
+                mount weekday_repeat(Key(104), m.repeat, Length::Fill(1), t);
+            }
+        }}
     }?;
     with_values(m, |v| {
         ui.raw().bind_output(Key(104), v, &const { output!(widget(NodeKind::Custom), [ref x = DaysInputs::State.source()], LeafUpdate::new().revision(x.revision()).segment(Some(x.active_segment()))) })?;
@@ -3032,12 +2782,16 @@ fn view_calendar(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Buil
             calendar(ui.raw(), Key(100), m.cal, Length::Fill(1), cal_height, t)?;
             return ui.raw().bind_output(Key(100), v, &GRID);
         }
-        ui.column(Key(10), Props::new().size(Length::Fill(1), Length::Fill(1)).gap(4), |c| {
-            const DATE: Output = text_output!([ref cal = CalendarInputs::Date.source()], "{:04}-{:02}-{:02}", cal.selected.year, cal.selected.month, cal.selected.day);
-            c.raw().output(Key(99), t.caption(), v, &DATE)?;
-            calendar(c.raw(), Key(100), m.cal, Length::Fill(1), cal_height, t)?;
-            c.raw().bind_output(Key(100), v, &GRID)
-        })
+        const DATE: Output = text_output!([ref cal = CalendarInputs::Date.source()], "{:04}-{:02}-{:02}", cal.selected.year, cal.selected.month, cal.selected.day);
+        page! { children(ui.raw()) {
+            values: v;
+            Column(Key(10)) {
+                width: Fill; height: Fill; gap: 4; monochrome: t.is_monochrome();
+                Native(Key(99)) { kind: DATE.kind(); props: t.caption(); output: &DATE; }
+                mount calendar(Key(100), m.cal, Length::Fill(1), cal_height, t);
+                mount |ui| ui.bind_output(Key(100), v, &GRID);
+            }
+        }}
     })
 }
 
@@ -3046,16 +2800,37 @@ fn view_textbox_ime(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), B
         LeafUpdate::new().revision(c.editor.revision()).text(format_args!("{}", c.editor.display_or("input..."))));
     let t = ui.theme();
     if m.is_micro() {
-        return ui.column(Key(10), Props::new().size(Length::Fill(1), Length::Fill(1)).gap(3), |c| {
-            with_values(m, |v| c.raw().output(Key(101), liuli_widgets::ime::text_box_props(&t).checked(true), v, &EDITOR))?;
-            const LENGTH: Output = text_output!([ref c = ImeInputs::Editor.source()], "Text ({} ch)", c.editor.text().chars().count());
-            with_values(m, |v| c.raw().output(Key(109), t.caption(), v, &LENGTH))?;
-            c.row(Key(11), NodeProps::new().width(Length::Fill(1)).height(Length::Content).gap(2), |r| {
-                r.raw().button(Key(105), t.button(ButtonVariant::Secondary).padding(EdgeInsets::symmetric(2, 1)).text(TextRef::Static("+OK")))?;
-                r.raw().button(Key(106), t.button(ButtonVariant::Secondary).padding(EdgeInsets::symmetric(2, 1)).text(TextRef::Static("+1")))?;
-                r.raw().button(Key(107), t.button(ButtonVariant::Outline).padding(EdgeInsets::symmetric(2, 1)).text(TextRef::Static("Bs")))?;
-                r.raw().button(Key(108), t.button(ButtonVariant::Outline).padding(EdgeInsets::symmetric(2, 1)).text(TextRef::Static("Clr")))
-            })
+        const LENGTH: Output = text_output!([ref c = ImeInputs::Editor.source()], "Text ({} ch)", c.editor.text().chars().count());
+        return with_values(m, |values| {
+            page! { children(ui.raw()) {
+                values: values;
+                Column(Key(10)) {
+                    width: Fill; height: Fill; gap: 3; monochrome: t.is_monochrome();
+                    Custom(Key(101)) {
+                        props: liuli_widgets::ime::text_box_props(&t).checked(true); output: &EDITOR;
+                    }
+                    Label(Key(109)) { props: t.caption(); output: &LENGTH; }
+                    Row(Key(11)) {
+                        width: Fill; height: Content; gap: 2; monochrome: t.is_monochrome();
+                        Button(Key(105)) {
+                            props: t.button(ButtonVariant::Secondary).into();
+                            padding: EdgeInsets::symmetric(2, 1); text: "+OK";
+                        }
+                        Button(Key(106)) {
+                            props: t.button(ButtonVariant::Secondary).into();
+                            padding: EdgeInsets::symmetric(2, 1); text: "+1";
+                        }
+                        Button(Key(107)) {
+                            props: t.button(ButtonVariant::Outline).into();
+                            padding: EdgeInsets::symmetric(2, 1); text: "Bs";
+                        }
+                        Button(Key(108)) {
+                            props: t.button(ButtonVariant::Outline).into();
+                            padding: EdgeInsets::symmetric(2, 1); text: "Clr";
+                        }
+                    }
+                }
+            }}
         });
     }
     let row_h = if m.is_compact_h() { 26 } else { 32 };
@@ -3066,19 +2841,34 @@ fn view_textbox_ime(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), B
     } else {
         132
     };
-    ui.column(Key(10), Props::new().size(Length::Fill(1), Length::Fill(1)).gap(4), |c| {
-        c.row(Key(11), NodeProps::new().width(Length::Fill(1)).height(Length::Px(row_h)).gap(4), |r| {
-            with_values(m, |v| r.raw().output(Key(101), liuli_widgets::ime::text_box_props(&t).checked(true), v, &EDITOR))?;
-            const MODE: Output = output!(widget(NodeKind::Button), [ref c = ImeInputs::Mode.source()],
-                LeafUpdate::new().text(format_args!("{}", match c.ime.mode() {
-                    InputMode::ZhPinyin => "CN", InputMode::ZhT9 => "T9", InputMode::Numeric => "123", _ => "abc"
-                })));
-            with_values(m, |v| r.raw().output(Key(103), NodeProps { width: Length::Px(38), height: Length::Fill(1), padding: EdgeInsets::ZERO, ..t.button(ButtonVariant::Secondary).into() }, v, &MODE))?;
-            r.raw().button(Key(104), t.button(ButtonVariant::Outline).width(Length::Px(38)).height(Length::Fill(1)).padding(EdgeInsets::ZERO).text(TextRef::Static("Clr")))
-        })?;
-        soft_keyboard(c.raw(), Key(102), &m.ime_ctrl.ime, kb_h, t)?;
-        const KEYBOARD: Output = output!(widget(NodeKind::Custom), [ref c = ImeInputs::Keyboard.source()], LeafUpdate::new().revision(c.ime.revision()));
-        with_values(m, |v| c.raw().bind_output(Key(102), v, &KEYBOARD))
+    const MODE: Output = output!(widget(NodeKind::Button), [ref c = ImeInputs::Mode.source()],
+    LeafUpdate::new().text(format_args!("{}", match c.ime.mode() {
+        InputMode::ZhPinyin => "CN", InputMode::ZhT9 => "T9", InputMode::Numeric => "123", _ => "abc"
+    })));
+    const KEYBOARD: Output = output!(widget(NodeKind::Custom), [ref c = ImeInputs::Keyboard.source()], LeafUpdate::new().revision(c.ime.revision()));
+    with_values(m, |values| {
+        page! { children(ui.raw()) {
+            values: values;
+            Column(Key(10)) {
+                width: Fill; height: Fill; gap: 4; monochrome: t.is_monochrome();
+                Row(Key(11)) {
+                    width: Fill; height: Px(row_h); gap: 4; monochrome: t.is_monochrome();
+                    Custom(Key(101)) {
+                        props: liuli_widgets::ime::text_box_props(&t).checked(true); output: &EDITOR;
+                    }
+                    Button(Key(103)) {
+                        props: NodeProps { width: Length::Px(38), height: Length::Fill(1), padding: EdgeInsets::ZERO, ..t.button(ButtonVariant::Secondary).into() };
+                        output: &MODE;
+                    }
+                    Button(Key(104)) {
+                        props: t.button(ButtonVariant::Outline).into(); width: Px(38); height: Fill;
+                        padding: EdgeInsets::ZERO; text: "Clr";
+                    }
+                }
+                mount soft_keyboard(Key(102), &m.ime_ctrl.ime, kb_h, t);
+                mount |ui| ui.bind_output(Key(102), values, &KEYBOARD);
+            }
+        }}
     })
 }
 
@@ -3094,29 +2884,26 @@ fn view_richtext(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Buil
     } else {
         110
     };
-    ui.column(
-        Key(10),
-        Props::new()
-            .size(Length::Fill(1), Length::Fill(1))
-            .gap(if m.is_micro() { 3 } else { 6 }),
-        |c| {
+    page! { children(ui.raw()) {
+        Column(Key(10)) {
+            width: Fill; height: Fill; gap: if m.is_micro() { 3 } else { 6 };
+            monochrome: t.is_monochrome();
             let lbl = if m.is_micro() {
-                c.raw().text_fmt(format_args!(
+                ui.text_fmt(format_args!(
                     "Tap:{} ({})",
                     m.rich_clicks,
                     if m.rich_narrow { "Narrow" } else { "Full" }
                 ))?
             } else {
-                c.raw().text_fmt(format_args!(
+                ui.text_fmt(format_args!(
                     "Link clicks: {} ({})",
                     m.rich_clicks,
                     if m.rich_narrow { "Narrow" } else { "Full" }
                 ))?
             };
-            c.caption(Key(100), lbl)?;
-            c.raw().custom(
-                Key(101),
-                NodeProps {
+            Label(Key(100)) { props: t.caption(); text: lbl; }
+            Custom(Key(101)) {
+                props: NodeProps {
                     width: if m.rich_narrow {
                         Length::Px(narrow_w)
                     } else {
@@ -3136,10 +2923,10 @@ fn view_richtext(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Buil
                     clickable: true,
                     focusable: true,
                     ..NodeProps::new()
-                },
-            )
-        },
-    )
+                };
+            }
+        }
+    }}
 }
 
 fn view_gauge(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError> {
@@ -3167,66 +2954,45 @@ fn view_gauge(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildEr
     } else {
         18
     };
-    ui.column(
-        Key(10),
-        Props::new()
-            .size(Length::Fill(1), Length::Fill(1))
-            .gap(if m.is_micro() { 4 } else { 8 })
-            .justify(Justify::Center),
-        |c| {
-            c.row(
-                Key(11),
-                NodeProps::new()
-                    .width(Length::Fill(1))
-                    .height(Length::Content)
-                    .justify(Justify::SpaceAround)
-                    .align_cross(Align::Center),
-                |r| {
-                    r.raw().custom(
-                        Key(101),
-                        NodeProps {
-                            focus_color: t.focus,
-                            focus_ring: t.interaction.focus,
-                            ..NodeProps::new()
-                                .width(Length::Px(d))
-                                .height(Length::Px(d))
-                                .bg(t.surface_alt)
-                                .fg(t.text)
-                                .accent(t.accent)
-                                .font(t.font())
-                                .text(TextRef::Static("RPM"))
-                                .range(0, 100, 1)
-                                .value(m.gauge_val)
-                                .editable(true)
-                                .focusable(true)
-                                .clickable(true)
-                                .state_motion(t.motion.state(MotionState::Value, None))
-                        },
-                    )?;
-                    r.raw().custom(
-                        Key(102),
-                        NodeProps::new()
-                            .size(Length::Px(d), Length::Px(d))
+    page! { children(ui.raw()) {
+        Column(Key(10)) {
+            width: Fill; height: Fill; gap: if m.is_micro() { 4 } else { 8 };
+            justify: Justify::Center; monochrome: t.is_monochrome();
+            Row(Key(11)) {
+                width: Fill; height: Content; justify: Justify::SpaceAround;
+                align_cross: Align::Center; monochrome: t.is_monochrome();
+                Custom(Key(101)) {
+                    props: NodeProps {
+                        focus_color: t.focus,
+                        focus_ring: t.interaction.focus,
+                        ..NodeProps::new()
+                            .width(Length::Px(d))
+                            .height(Length::Px(d))
+                            .bg(t.surface_alt)
                             .fg(t.text)
                             .accent(t.accent)
-                            .bg(t.surface_alt)
-                            .font(t.font()),
-                    )?;
-                    spinner(r.raw(), Key(104), spin_d, m.now, t)
-                },
-            )?;
-            c.raw().custom(
-                Key(103),
-                NodeProps::new()
-                    .width(Length::Fill(1))
-                    .height(Length::Px(meter_h))
-                    .range(0, 100, 1)
-                    .value(m.gauge_val)
-                    .bg(t.surface_alt)
-                    .accent(t.accent),
-            )
-        },
-    )?;
+                            .font(t.font())
+                            .text(TextRef::Static("RPM"))
+                            .range(0, 100, 1)
+                            .value(m.gauge_val)
+                            .editable(true)
+                            .focusable(true)
+                            .clickable(true)
+                            .state_motion(t.motion.state(MotionState::Value, None))
+                    };
+                }
+                Custom(Key(102)) {
+                    width: Px(d); height: Px(d); fg: t.text; accent: t.accent; bg: t.surface_alt;
+                    font: t.font();
+                }
+                mount spinner(Key(104), spin_d, m.now, t);
+            }
+            Custom(Key(103)) {
+                width: Fill; height: Px(meter_h); range: 0..=100; step: 1; value: m.gauge_val;
+                bg: t.surface_alt; accent: t.accent;
+            }
+        }
+    }}?;
     with_values(m, |v| {
         ui.raw().bind_output(
             Key(101),
@@ -3278,39 +3044,40 @@ fn view_gauge(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildEr
 
 fn view_chart(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError> {
     let t = ui.theme();
-    ui.column(
-        Key(10),
-        Props::new().size(Length::Fill(1), Length::Fill(1)).gap(3),
-        |c| {
-            if !m.is_micro() {
-                const READING: Output = text_output!(
-                    [
-                        mode = ChartInputs::Mode.source(),
-                        cursor = ChartInputs::Cursor.source()
-                    ],
-                    "Chart #{} Cursor={} (tap to move)",
-                    mode,
-                    cursor
-                );
-                with_values(m, |v| c.raw().output(Key(100), t.caption(), v, &READING))?;
+    const READING: Output = text_output!(
+        [
+            mode = ChartInputs::Mode.source(),
+            cursor = ChartInputs::Cursor.source()
+        ],
+        "Chart #{} Cursor={} (tap to move)",
+        mode,
+        cursor
+    );
+    with_values(m, |values| {
+        page! { children(ui.raw()) {
+            values: values;
+            Column(Key(10)) {
+                width: Fill; height: Fill; gap: 3; monochrome: t.is_monochrome();
+                if !m.is_micro() {
+                    Label(Key(100)) { props: t.caption(); output: &READING; }
+                }
+                Custom(Key(101)) {
+                    props: NodeProps {
+                        focus_color: t.focus,
+                        focus_ring: t.interaction.focus,
+                        ..NodeProps::new()
+                            .size(Length::Fill(1), Length::Fill(1))
+                            .bg(t.surface)
+                            .fg(t.text)
+                            .accent(t.accent)
+                            .border(t.border, 1)
+                            .radius(t.shape.radius_md)
+                            .input(InputSpec::CANVAS_2D)
+                    };
+                }
             }
-            c.raw().custom(
-                Key(101),
-                NodeProps {
-                    focus_color: t.focus,
-                    focus_ring: t.interaction.focus,
-                    ..NodeProps::new()
-                        .size(Length::Fill(1), Length::Fill(1))
-                        .bg(t.surface)
-                        .fg(t.text)
-                        .accent(t.accent)
-                        .border(t.border, 1)
-                        .radius(t.shape.radius_md)
-                        .input(InputSpec::CANVAS_2D)
-                },
-            )
-        },
-    )?;
+        }}
+    })?;
     with_values(m, |v| {
         ui.raw().bind_output(
             Key(101),
@@ -3342,13 +3109,11 @@ fn view_waveform(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Buil
         52
     };
     let gap = if m.is_micro() { 2 } else { 5 };
-    ui.column(
-        Key(10),
-        Props::new().size(Length::Fill(1), Length::Fill(1)).gap(gap),
-        |c| {
-            c.raw().custom(
-                Key(101),
-                NodeProps {
+    page! { children(ui.raw()) {
+        Column(Key(10)) {
+            width: Fill; height: Fill; gap: gap; monochrome: t.is_monochrome();
+            Custom(Key(101)) {
+                props: NodeProps {
                     focus_color: t.focus,
                     focus_ring: t.interaction.focus,
                     ..NodeProps::new()
@@ -3360,35 +3125,19 @@ fn view_waveform(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Buil
                         .radius(t.shape.radius_md)
                         .clickable(true)
                         .focusable(true)
-                },
-            )?;
-            c.row(
-                Key(11),
-                NodeProps::new()
-                    .width(Length::Fill(1))
-                    .height(Length::Px(bot_h))
-                    .gap(gap),
-                |r| {
-                    r.raw().custom(
-                        Key(102),
-                        NodeProps::new()
-                            .size(Length::Fill(1), Length::Fill(1))
-                            .bg(t.surface)
-                            .fg(t.text)
-                            .accent(t.accent),
-                    )?;
-                    r.raw().custom(
-                        Key(103),
-                        NodeProps::new()
-                            .size(Length::Fill(1), Length::Fill(1))
-                            .bg(t.surface)
-                            .fg(t.text)
-                            .accent(t.accent),
-                    )
-                },
-            )
-        },
-    )?;
+                };
+            }
+            Row(Key(11)) {
+                width: Fill; height: Px(bot_h); gap: gap; monochrome: t.is_monochrome();
+                Custom(Key(102)) {
+                    width: Fill; height: Fill; bg: t.surface; fg: t.text; accent: t.accent;
+                }
+                Custom(Key(103)) {
+                    width: Fill; height: Fill; bg: t.surface; fg: t.text; accent: t.accent;
+                }
+            }
+        }
+    }}?;
     with_values(m, |v| {
         ui.raw().bind_output(
             Key(101),
@@ -3419,29 +3168,18 @@ fn view_waveform(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Buil
 fn view_table_list(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError> {
     let t = ui.theme();
     let gap = if m.is_micro() { 2 } else { 4 };
-    ui.column(
-        Key(10),
-        Props::new().size(Length::Fill(1), Length::Fill(1)).gap(gap),
-        |c| {
+    page! { children(ui.raw()) {
+        Column(Key(10)) {
+            width: Fill; height: Fill; gap: gap; monochrome: t.is_monochrome();
             if m.is_micro() {
-                c.raw().button(
-                    Key(101),
-                    t.button(ButtonVariant::Secondary)
-                        .height(Length::Px(14))
-                        .padding(EdgeInsets::symmetric(4, 1))
-                        .text(TextRef::Static(if m.vlist_mode {
-                            "Mode: VirtualList"
-                        } else {
-                            "Mode: DataTable"
-                        })),
-                )?;
+                Button(Key(101)) {
+                    props: t.button(ButtonVariant::Secondary).into(); height: Px(14);
+                    padding: EdgeInsets::symmetric(4, 1);
+                    text: TextRef::Static(if m.vlist_mode { "Mode: VirtualList" } else { "Mode: DataTable" });
+                }
             } else {
-                let icon = if m.is_round() {
-                    IconKind::None
-                } else {
-                    IconKind::Sliders
-                };
-                c.button(
+                let icon = if m.is_round() { IconKind::None } else { IconKind::Sliders };
+                mount |ui| ThemedUi::new(ui, t).button(
                     Key(101),
                     if m.vlist_mode {
                         "VirtualList (1000 rows)"
@@ -3450,53 +3188,24 @@ fn view_table_list(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Bu
                     },
                     icon,
                     ButtonVariant::Secondary,
-                )?;
+                );
             }
             if m.vlist_mode {
-                let vp = if m.is_micro() {
-                    40u16
-                } else if m.is_compact_h() {
-                    96
-                } else if m.is_round() {
-                    128
-                } else {
-                    142
+                let vp = if m.is_micro() { 40u16 } else if m.is_compact_h() { 96 } else if m.is_round() { 128 } else { 142 };
+                let rh = NonZeroU16::new(if m.is_micro() { 15 } else if m.is_compact_h() { 22 } else { 26 }) .unwrap();
+                widget virtual_list_with_policy {
+                    keys: [Key(720), Key(721), Key(722)]; count: 1000;
+                    row_height: rh; offset: m.vlist_offset; viewport: vp; policy: ScrollPolicy::FREE;
+                    row: slot! { |idx|
+                        let selected = m.vlist_sel == idx;
+                        Button(Key(1000 + idx)) {
+                            props: t.button(if selected { ButtonVariant::Primary } else { ButtonVariant::Surface }).into();
+                            height: Px(u32::from(rh.get()) - 2); padding: EdgeInsets::symmetric(t.density.pad_x, 0);
+                            checked: selected; text_align: TextAlign::Start;
+                            text: ui.text_fmt(format_args!("#{:04} CH{} OK", idx + 1, (idx % 4) + 1))?;
+                        }
+                    };
                 };
-                let rh = NonZeroU16::new(if m.is_micro() {
-                    15
-                } else if m.is_compact_h() {
-                    22
-                } else {
-                    26
-                })
-                .unwrap();
-                virtual_list_with_policy(
-                    c.raw(),
-                    [Key(720), Key(721), Key(722)],
-                    1000,
-                    rh,
-                    m.vlist_offset,
-                    vp,
-                    ScrollPolicy::FREE,
-                    |list, idx| {
-                        let s =
-                            list.text_fmt(format_args!("#{:04} CH{} OK", idx + 1, (idx % 4) + 1))?;
-                        let sel = m.vlist_sel == idx;
-                        let bp = t.button(if sel {
-                            ButtonVariant::Primary
-                        } else {
-                            ButtonVariant::Surface
-                        });
-                        list.button(
-                            Key(1000 + idx),
-                            bp.height(Length::Px(u32::from(rh.get()) - 2))
-                                .padding(EdgeInsets::symmetric(t.density.pad_x, 0))
-                                .checked(sel)
-                                .text(s)
-                                .text_align(TextAlign::Start),
-                        )
-                    },
-                )
             } else {
                 let state_w = if m.is_micro() { 40 } else { 58 };
                 let cols = [
@@ -3506,24 +3215,12 @@ fn view_table_list(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Bu
                 let r0: &[&str] = &["IMU_0", "48Hz"];
                 let r1: &[&str] = &["ADC_1", "OK"];
                 let r2: &[&str] = &["CAN_2", "12ms"];
-                let rows: &[&[&str]] = if m.is_micro() {
-                    &[r0, r1]
-                } else {
-                    &[r0, r1, r2]
-                };
-                let row_h = if m.is_micro() {
-                    14
-                } else if m.is_compact_h() {
-                    20
-                } else {
-                    26
-                };
-                with_values(m, |values| {
-                    DOC_TABLE.show(c.raw(), values, &cols, rows, row_h, t)
-                })
+                let rows: &[&[&str]] = if m.is_micro() { &[r0, r1] } else { &[r0, r1, r2] };
+                let row_h = if m.is_micro() { 14 } else if m.is_compact_h() { 20 } else { 26 };
+                mount |ui| with_values(m, |values| { DOC_TABLE.show(ui, values, &cols, rows, row_h, t) });
             }
-        },
-    )
+        }
+    }}
 }
 
 fn view_tabs_nav(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError> {
@@ -3533,163 +3230,86 @@ fn view_tabs_nav(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Buil
     } else {
         ["Overview", "Channels", "Alarms"]
     };
-    ui.column(
-        Key(10),
-        Props::new()
-            .size(Length::Fill(1), Length::Fill(1))
-            .gap(if m.is_micro() { 2 } else { 6 }),
-        |c| {
-            let items = [
-                (Key(110), TextRef::Static(names[0])),
-                (Key(111), TextRef::Static(names[1])),
-                (Key(112), TextRef::Static(names[2])),
-            ];
-            tab_strip(
-                c.raw(),
-                Key(100),
-                &items,
-                Key(110 + u32::from(m.tabs_idx)),
-                TabLayout::Scroll,
-                t,
-            )?;
-            let depth = m.nav.current();
-            if m.is_micro() {
-                return c.card(
-                    Key(105 + u32::from(depth > 0) * 2),
-                    SurfaceSpec::CARD,
-                    |card| {
-                        card.row(
-                            Key(109),
-                            NodeProps::new()
-                                .width(Length::Fill(1))
-                                .height(Length::Content)
-                                .gap(4)
-                                .align_cross(Align::Center),
-                            |r| {
-                                let msg = if depth == 0 {
-                                    names[m.tabs_idx as usize % 3]
-                                } else {
-                                    "Depth = 1"
-                                };
-                                r.raw().label(
-                                    Key(106 + u32::from(depth > 0) * 2),
-                                    Props::new()
-                                        .width(Length::Fill(1))
-                                        .height(Length::Content)
-                                        .fg(t.text)
-                                        .font(t.font())
-                                        .text(TextRef::Static(msg)),
-                                )?;
-                                if depth == 0 {
-                                    r.raw().button(
-                                        Key(120),
-                                        t.button(ButtonVariant::Primary)
-                                            .width(Length::Px(52))
-                                            .height(Length::Px(16))
-                                            .padding(EdgeInsets::ZERO)
-                                            .text(TextRef::Static("Push->")),
-                                    )
-                                } else {
-                                    r.raw().button(
-                                        Key(121),
-                                        t.button(ButtonVariant::Outline)
-                                            .width(Length::Px(52))
-                                            .height(Length::Px(16))
-                                            .padding(EdgeInsets::ZERO)
-                                            .text(TextRef::Static("<-Back")),
-                                    )
-                                }
-                            },
-                        )
-                    },
-                );
-            }
-            let icon_p = if m.is_round() {
-                IconKind::None
-            } else {
-                IconKind::ChevronRight
-            };
-            let icon_b = if m.is_round() {
-                IconKind::None
-            } else {
-                IconKind::Reset
-            };
-            if depth == 0 {
-                c.card(Key(105), SurfaceSpec::CARD, |card| {
-                    card.paragraph(Key(106), TextRef::Static(names[m.tabs_idx as usize % 3]))?;
-                    card.button(Key(120), "Push Detail ->", icon_p, ButtonVariant::Primary)
-                })
-            } else {
-                c.card(Key(107), SurfaceSpec::CARD, |card| {
-                    card.paragraph(Key(108), TextRef::Static("Route Stack Depth = 1"))?;
-                    card.button(Key(121), "<- Pop Back", icon_b, ButtonVariant::Outline)
-                })
-            }
-        },
-    )
+    let detail = m.nav.current() != 0;
+    let card_key = Key(if detail { 107 } else { 105 });
+    let label_key = Key(if detail { 108 } else { 106 });
+    let button_key = Key(if detail { 121 } else { 120 });
+    let selected = names[m.tabs_idx as usize % 3];
+    let variant = if detail {
+        ButtonVariant::Outline
+    } else {
+        ButtonVariant::Primary
+    };
+    let tabs = [
+        (Key(110), names[0].into()),
+        (Key(111), names[1].into()),
+        (Key(112), names[2].into()),
+    ];
+    page! { children(ui.raw()) {
+        Column(Key(10)) {
+            width: Fill; height: Fill; gap: if m.is_micro() { 2 } else { 6 }; monochrome: t.is_monochrome();
+            mount tab_strip(Key(100), &tabs, Key(110 + u32::from(m.tabs_idx)), TabLayout::Scroll, t);
+            mount |ui| ThemedUi::new(ui, t).card(card_key, SurfaceSpec::CARD, |card| {
+                if m.is_micro() {
+                    page! { children(card.raw()) {
+                        Row(Key(109)) {
+                            width: Fill; height: Content; gap: 4; align_cross: Align::Center; monochrome: t.is_monochrome();
+                            Label(label_key) { width: Fill; height: Content; fg: t.text; font: t.font(); text: TextRef::Static(if detail { "Depth = 1" } else { selected }); }
+                            Button(button_key) {
+                                props: t.button(variant).into(); width: Px(52); height: Px(16); padding: 0;
+                                text: TextRef::Static(if detail { "<-Back" } else { "Push->" });
+                            }
+                        }
+                    }}
+                } else {
+                    let icon = if m.is_round() { IconKind::None } else if detail { IconKind::Reset } else { IconKind::ChevronRight };
+                    card.paragraph(label_key, TextRef::Static(if detail { "Route Stack Depth = 1" } else { selected }))?;
+                    card.button(button_key, if detail { "<- Pop Back" } else { "Push Detail ->" }, icon, variant)
+                }
+            });
+        }
+    }}
 }
 
 fn view_menu(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError> {
     if m.uses_mono_page() {
-        return ui.raw().stack(
-            Key(980),
-            NodeProps::new().size(Length::Fill(1), Length::Fill(1)),
-            |s| {
-                s.column(
-                    Key(981),
-                    Props::new().size(Length::Fill(1), Length::Fill(1)).gap(0),
-                    |col| {
-                        let page_w = m.mono_frame.width() as u32;
-                        let frame_h = m.mono_frame.height();
-                        for p in 0..m.mono_frame.pages() {
-                            let k = Key(990 + p as u32);
-                            let page_h = frame_h.saturating_sub(p * 8).min(8) as u32;
-                            col.custom(
-                                k,
-                                NodeProps::new()
-                                    .size(Length::Px(page_w), Length::Px(page_h))
-                                    .clickable(false)
-                                    .focusable(false),
-                            )?;
-                            const fn page(p: u8) -> Output {
-                                Output::new(NodeKind::Custom, 1 << p, |mask, inputs, key, out| {
-                                    let rev = inputs
-                                        .get(Source::<u32>::new(mask.trailing_zeros() as u8))?;
-                                    out.widget(
-                                        key,
-                                        NodeKind::Custom,
-                                        LeafUpdate::new().revision(rev),
-                                    )
-                                })
-                                .as_widget()
+        const fn page(p: u8) -> Output {
+            Output::new(NodeKind::Custom, 1 << p, |mask, inputs, key, out| {
+                let rev = inputs.get(Source::<u32>::new(mask.trailing_zeros() as u8))?;
+                out.widget(key, NodeKind::Custom, LeafUpdate::new().revision(rev))
+            })
+            .as_widget()
+        }
+        const PAGES: [Output; 8] = [
+            page(0),
+            page(1),
+            page(2),
+            page(3),
+            page(4),
+            page(5),
+            page(6),
+            page(7),
+        ];
+        let page_w = m.mono_frame.width() as u32;
+        let height = m.mono_frame.height();
+        return with_values(m, |values| {
+            page! { children(ui.raw()) {
+                values: values;
+                Stack(Key(980)) {
+                    width: Fill; height: Fill;
+                    Column(Key(981)) {
+                        width: Fill; height: Fill; gap: 0;
+                        for p in 0..m.mono_frame.pages() bounded(PAGES.len()) {
+                            Custom(Key(990 + p as u32)) {
+                                width: Px(page_w); height: Px(height.saturating_sub(p * 8).min(8) as u32);
+                                clickable: false; focusable: false; output: &PAGES[p];
                             }
-                            const PAGES: [Output; 8] = [
-                                page(0),
-                                page(1),
-                                page(2),
-                                page(3),
-                                page(4),
-                                page(5),
-                                page(6),
-                                page(7),
-                            ];
-                            with_values(m, |v| col.bind_output(k, v, &PAGES[p]))?;
                         }
-                        Ok(())
-                    },
-                )?;
-                s.custom(
-                    Key(998),
-                    NodeProps {
-                        focus_ring: FocusRingStyle::OFF,
-                        ..NodeProps::new()
-                            .size(Length::Fill(1), Length::Fill(1))
-                            .clickable(true)
-                            .focusable(true)
-                    },
-                )
-            },
-        );
+                    }
+                    Custom(Key(998)) { width: Fill; height: Fill; clickable: true; focusable: true; focus_ring: (NodeProps::new().focus_color, FocusRingStyle::OFF); }
+                }
+            }}
+        });
     }
     let t = m.effective_menu_theme();
     let vals = MenuValues::new("LIULI ", "Tap >  Hold OK", m.menu_level);
@@ -3721,55 +3341,27 @@ fn view_hmi(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildErro
     let t = ui.theme();
     let compact = m.is_compact_h();
     let gap = if m.is_micro() || compact { 2 } else { 4 };
-    ui.column(
-        Key(10),
-        Props::new().size(Length::Fill(1), Length::Fill(1)).gap(gap),
-        |c| {
+    page! { children(ui.raw()) {
+        Column(Key(10)) {
+            width: Fill; height: Fill; gap: gap; monochrome: t.is_monochrome();
             let form_spec = if m.is_micro() {
                 FormRowSpec::new(TextRef::Static("Sample"))
             } else {
                 FormRowSpec::new(TextRef::Static("Sample Rate")).with_icon(IconKind::Sliders)
             };
-            form_row(c.raw(), 240, form_spec, t, |tr| {
-                tr.toggle(Key(250), t.toggle(m.form_toggle))
-            })?;
-            accordion_header(
-                c.raw(),
-                Key(200),
-                TextRef::Static(if m.is_micro() { "Diag" } else { "Diagnostics" }),
-                Some(TextRef::Static("2 ch")),
-                m.accordion_open,
-                t,
-            )?;
+            mount form_row(240, form_spec, t, |tr| { tr.toggle(Key(250), t.toggle(m.form_toggle)) });
+            mount accordion_header(Key(200), TextRef::Static(if m.is_micro() { "Diag" } else { "Diagnostics" }), Some(TextRef::Static("2 ch")), m.accordion_open, t);
             if !m.is_micro() {
                 if !compact {
-                    tree_row(
-                        c.raw(),
-                        Key(210),
-                        TreeNodeSpec::new(TextRef::Static("Sensor Bus"), 1)
-                            .with_children(true, m.tree_expanded)
-                            .with_selected(m.tree_expanded),
-                        t,
-                    )?;
+                    mount tree_row(Key(210), TreeNodeSpec::new(TextRef::Static("Sensor Bus"), 1)
+                    .with_children(true, m.tree_expanded)
+                    .with_selected(m.tree_expanded), t);
                 }
-                wizard_steps(
-                    c.raw(),
-                    Key(220),
-                    &["Init", "Cal", "Run"],
-                    m.wizard_step,
-                    if compact { 20 } else { 26 },
-                    t,
-                )?;
+                mount wizard_steps(Key(220), &["Init", "Cal", "Run"], m.wizard_step, if compact { 20 } else { 26 }, t);
             }
-            softkey_bar(
-                c.raw(),
-                280,
-                &["F1", "F2", "F3"],
-                Some(m.wizard_step as usize % 3),
-                t,
-            )
-        },
-    )?;
+            mount softkey_bar(280, &["F1", "F2", "F3"], Some(m.wizard_step as usize % 3), t);
+        }
+    }}?;
     with_values(m, |v| {
         ui.raw().bind_output(
             Key(250),
@@ -3806,114 +3398,67 @@ fn view_overlays(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Buil
         t,
         |content| {
             let mut content = ThemedUi::new(content, t);
-            content.column(
-                Key(10),
-                Props::new()
-                    .size(Length::Fill(1), Length::Fill(1))
-                    .gap(gap)
-                    .justify(Justify::Center),
-                |c| {
-                    c.grid(
-                        Key(11),
-                        2,
-                        NodeProps::new()
-                            .width(Length::Fill(1))
-                            .height(Length::Content)
-                            .gap(gap),
-                        |g| {
-                            g.raw().button(
-                                Key(101),
-                                t.button(ButtonVariant::Primary)
-                                    .width(Length::Fill(1))
-                                    .height(Length::Px(btn_h))
-                                    .padding(EdgeInsets::ZERO)
-                                    .text(TextRef::Static("Confirm")),
-                            )?;
-                            g.raw().button(
-                                Key(102),
-                                t.button(ButtonVariant::Secondary)
-                                    .width(Length::Fill(1))
-                                    .height(Length::Px(btn_h))
-                                    .padding(EdgeInsets::ZERO)
-                                    .text(TextRef::Static(if m.w < 200 {
-                                        "Sheet"
-                                    } else {
-                                        "BottomSheet"
-                                    })),
-                            )?;
-                            g.raw().button(
-                                Key(103),
-                                t.button(ButtonVariant::Outline)
-                                    .width(Length::Fill(1))
-                                    .height(Length::Px(btn_h))
-                                    .padding(EdgeInsets::ZERO)
-                                    .text(TextRef::Static("Drawer")),
-                            )?;
-                            g.raw().button(
-                                Key(104),
-                                t.button(ButtonVariant::Surface)
-                                    .width(Length::Fill(1))
-                                    .height(Length::Px(btn_h))
-                                    .padding(EdgeInsets::ZERO)
-                                    .text(TextRef::Static("Toast")),
-                            )
-                        },
-                    )?;
+            page! { children(content.raw()) {
+                Column(Key(10)) {
+                    width: Fill; height: Fill; gap: gap; justify: Justify::Center;
+                    monochrome: t.is_monochrome();
+                    Grid(Key(11)) {
+                        width: Fill; height: Content; gap: gap; grid_cols: 2;
+                        monochrome: t.is_monochrome();
+                        Button(Key(101)) {
+                            props: t.button(ButtonVariant::Primary).into(); width: Fill; height: Px(btn_h);
+                            padding: EdgeInsets::ZERO; text: "Confirm";
+                        }
+                        Button(Key(102)) {
+                            props: t.button(ButtonVariant::Secondary).into(); width: Fill;
+                            height: Px(btn_h); padding: EdgeInsets::ZERO;
+                            text: TextRef::Static(if m.w < 200 { "Sheet" } else { "BottomSheet" });
+                        }
+                        Button(Key(103)) {
+                            props: t.button(ButtonVariant::Outline).into(); width: Fill; height: Px(btn_h);
+                            padding: EdgeInsets::ZERO; text: "Drawer";
+                        }
+                        Button(Key(104)) {
+                            props: t.button(ButtonVariant::Surface).into(); width: Fill; height: Px(btn_h);
+                            padding: EdgeInsets::ZERO; text: "Toast";
+                        }
+                    }
                     if m.overlay_mode == 1 {
-                        dialog(
-                            c.raw(),
-                            DialogKeys::new([Key(930), Key(933), Key(931), Key(932)]),
-                            DialogSpec::confirm(
-                                if m.is_micro() { "OK" } else { "Confirm Save" },
-                                "Cancel",
-                            ),
-                            t,
-                        )?;
-                    } else if m.overlay_mode == 2 {
-                        m.sheet.view_responsive(
-                            c.raw(),
-                            [Key(940), Key(941), Key(942)],
-                            t,
-                            |s| {
-                                s.button(
-                                    Key(945),
-                                    t.primary_button().padding(EdgeInsets::ZERO).text(
-                                        TextRef::Static(if m.is_micro() {
-                                            "Saved"
-                                        } else {
-                                            "Snapshot Saved"
-                                        }),
-                                    ),
-                                )
-                            },
-                        )?;
+                        mount dialog(DialogKeys::new([Key(930), Key(933), Key(931), Key(932)]), DialogSpec::confirm(
+                            if m.is_micro() { "OK" } else { "Confirm Save" },
+                            "Cancel",
+                        ), t);
+                    } else {
+                        if m.overlay_mode == 2 {
+                            mount |ui| m.sheet.view_responsive(
+                                ui,
+                                [Key(940), Key(941), Key(942)],
+                                t,
+                                |s| {
+                                    s.button(
+                                        Key(945),
+                                        t.primary_button().padding(EdgeInsets::ZERO).text(
+                                            TextRef::Static(if m.is_micro() {
+                                                "Saved"
+                                            } else {
+                                                "Snapshot Saved"
+                                            }),
+                                        ),
+                                    )
+                                },
+                            );
+                        }
                     }
                     if m.toast_until.is_some() {
-                        c.raw().overlay(
-                            Key(961),
-                            OverlayPolicy::Modeless,
-                            NodeProps::new()
-                                .width(Length::Fill(1))
-                                .height(Length::Fill(1))
-                                .stack_align(StackAlign::BottomCenter)
-                                .padding(EdgeInsets::all(if m.is_micro() { 3 } else { 8 })),
-                            |ov| {
-                                toast(
-                                    ov,
-                                    Key(960),
-                                    TextRef::Static(if m.is_micro() {
-                                        "Saved"
-                                    } else {
-                                        "Action Saved"
-                                    }),
-                                    t,
-                                )
-                            },
-                        )?;
+                        Modal(Key(961)) {
+                            width: Fill; height: Fill; stack_align: StackAlign::BottomCenter;
+                            padding: EdgeInsets::all(if m.is_micro() { 3 } else { 8 });
+                            overlay_policy: OverlayPolicy::Modeless;
+                            mount toast(Key(960), TextRef::Static(if m.is_micro() { "Saved" } else { "Action Saved" }), t);
+                        }
                     }
-                    Ok(())
-                },
-            )
+                }
+            }}
         },
     )
 }
@@ -3939,98 +3484,77 @@ fn view_qrcode(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildE
     } else {
         IconKind::Check
     };
-    ui.row(Key(10), NodeProps::new().size(Length::Fill(1), Length::Fill(1)).gap(if m.is_micro() { 4 } else { 8 }).align_cross(Align::Center), |r| {
-        qr_code(r.raw(), Key(100), &m.qr, qr_sz, t)?;
-        const MATRIX: Output = output!(widget(NodeKind::Custom), [ref q = QrInputs::Matrix.source()], LeafUpdate::new().revision(q.revision()));
-        with_values(m, |v| r.raw().bind_output(Key(100), v, &MATRIX))?;
-        r.column(Key(11), Props::new().width(Length::Fill(1)).height(Length::Content).gap(if m.is_micro() { 3 } else { 6 }), |col| {
-            const SHORT: Output = text_output!([ref q = QrInputs::Matrix.source(), e = QrInputs::Ecc.source()], "V{} {:?}", q.version(), e);
-            const LONG: Output = text_output!([ref q = QrInputs::Matrix.source(), e = QrInputs::Ecc.source()], "V{} ({}x{}) {:?}", q.version(), q.size(), q.size(), e);
-            with_values(m, |v| col.raw().output(Key(99), t.caption(), v, if m.is_micro() { &SHORT } else { &LONG }))?;
-            col.button(Key(101), if m.w < 220 { "Next" } else { "Next Payload" }, icon_n, ButtonVariant::Primary)?;
-            col.button(Key(102), if m.w < 220 { "ECC" } else { "Toggle ECC" }, icon_e, ButtonVariant::Outline)
-        })
+    const MATRIX: Output = output!(widget(NodeKind::Custom), [ref q = QrInputs::Matrix.source()], LeafUpdate::new().revision(q.revision()));
+    const SHORT: Output = text_output!([ref q = QrInputs::Matrix.source(), e = QrInputs::Ecc.source()], "V{} {:?}", q.version(), e);
+    const LONG: Output = text_output!([ref q = QrInputs::Matrix.source(), e = QrInputs::Ecc.source()], "V{} ({}x{}) {:?}", q.version(), q.size(), q.size(), e);
+    with_values(m, |values| {
+        page! { children(ui.raw()) {
+            values: values;
+            Row(Key(10)) {
+                width: Fill; height: Fill; gap: if m.is_micro() { 4 } else { 8 };
+                align_cross: Align::Center; monochrome: t.is_monochrome();
+                mount qr_code(Key(100), &m.qr, qr_sz, t);
+                mount |ui| ui.bind_output(Key(100), values, &MATRIX);
+                Column(Key(11)) {
+                    width: Fill; height: Content; gap: if m.is_micro() { 3 } else { 6 };
+                    monochrome: t.is_monochrome();
+                    Label(Key(99)) { props: t.caption(); output: if m.is_micro() { &SHORT } else { &LONG }; }
+                    mount |ui| ThemedUi::new(ui, t).button(Key(101), if m.w < 220 { "Next" } else { "Next Payload" }, icon_n, ButtonVariant::Primary);
+                    mount |ui| ThemedUi::new(ui, t).button(Key(102), if m.w < 220 { "ECC" } else { "Toggle ECC" }, icon_e, ButtonVariant::Outline);
+                }
+            }
+        }}
     })
 }
 
 fn view_transactions(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError> {
     let t = ui.theme();
-    ui.column(
-        Key(10),
-        Props::new()
-            .size(Length::Fill(1), Length::Fill(1))
-            .gap(if m.is_micro() { 3 } else { 6 })
-            .justify(Justify::Center),
-        |c| {
-            const SHORT: Output = text_output!(
-                [
-                    x = TxInputs::Committed.source(),
-                    r = TxInputs::Rollbacks.source()
-                ],
-                "TX {}%  RB:{}",
-                x,
-                r
-            );
-            const LONG: Output = text_output!(
-                [
-                    x = TxInputs::Committed.source(),
-                    r = TxInputs::Rollbacks.source()
-                ],
-                "Committed: {}%  RB: {}",
-                x,
-                r
-            );
-            let (props, reading) = if m.is_micro() {
-                (t.caption(), &SHORT)
-            } else {
-                (t.title(), &LONG)
-            };
-            with_values(m, |v| c.raw().output(Key(100), props, v, reading))?;
-            c.raw().custom(
-                Key(103),
-                NodeProps::new()
-                    .width(Length::Fill(1))
-                    .height(Length::Px(if m.is_micro() { 8 } else { 14 }))
-                    .range(0, 100, 1)
-                    .value(m.tx_val)
-                    .bg(t.surface_alt)
-                    .accent(t.accent),
-            )?;
-            c.row(
-                Key(11),
-                NodeProps::new()
-                    .width(Length::Fill(1))
-                    .height(Length::Content)
-                    .gap(if m.is_micro() { 4 } else { 6 }),
-                |r| {
+    const SHORT: Output = text_output!(
+        [
+            x = TxInputs::Committed.source(),
+            r = TxInputs::Rollbacks.source()
+        ],
+        "TX {}%  RB:{}",
+        x,
+        r
+    );
+    const LONG: Output = text_output!(
+        [
+            x = TxInputs::Committed.source(),
+            r = TxInputs::Rollbacks.source()
+        ],
+        "Committed: {}%  RB: {}",
+        x,
+        r
+    );
+    with_values(m, |values| {
+        page! { children(ui.raw()) {
+            values: values;
+            Column(Key(10)) {
+                width: Fill; height: Fill; gap: if m.is_micro() { 3 } else { 6 };
+                justify: Justify::Center; monochrome: t.is_monochrome();
+                let (props, reading) = if m.is_micro() { (t.caption(), &SHORT) } else { (t.title(), &LONG) };
+                Label(Key(100)) { props: props; output: reading; }
+                Custom(Key(103)) {
+                    width: Fill; height: Px(if m.is_micro() { 8 } else { 14 }); range: 0..=100;
+                    step: 1; value: m.tx_val; bg: t.surface_alt; accent: t.accent;
+                }
+                Row(Key(11)) {
+                    width: Fill; height: Content; gap: if m.is_micro() { 4 } else { 6 };
+                    monochrome: t.is_monochrome();
                     if m.is_micro() {
-                        r.raw().button(
-                            Key(101),
-                            t.button(ButtonVariant::Outline)
-                                .text(TextRef::Static("+10")),
-                        )?;
-                        r.raw().button(
-                            Key(102),
-                            t.button(ButtonVariant::Outline).text(TextRef::Static("-5")),
-                        )
+                        Button(Key(101)) { props: t.button(ButtonVariant::Outline).into(); text: "+10"; }
+                        Button(Key(102)) { props: t.button(ButtonVariant::Outline).into(); text: "-5"; }
                     } else {
-                        let icon_p = if m.is_round() {
-                            IconKind::None
-                        } else {
-                            IconKind::Check
-                        };
-                        let icon_m = if m.is_round() {
-                            IconKind::None
-                        } else {
-                            IconKind::Reset
-                        };
-                        r.button(Key(101), "+10 Commit", icon_p, ButtonVariant::Primary)?;
-                        r.button(Key(102), "-5 Commit", icon_m, ButtonVariant::Secondary)
+                        let icon_p = if m.is_round() { IconKind::None } else { IconKind::Check };
+                        let icon_m = if m.is_round() { IconKind::None } else { IconKind::Reset };
+                        mount |ui| ThemedUi::new(ui, t).button(Key(101), "+10 Commit", icon_p, ButtonVariant::Primary);
+                        mount |ui| ThemedUi::new(ui, t).button(Key(102), "-5 Commit", icon_m, ButtonVariant::Secondary);
                     }
-                },
-            )
-        },
-    )?;
+                }
+            }
+        }}
+    })?;
     with_values(m, |v| {
         ui.raw().bind_output(
             Key(103),
@@ -4050,113 +3574,61 @@ fn view_transactions(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), 
 fn view_layout(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError> {
     let t = ui.theme();
     let cols = if m.is_micro() || m.w >= 280 { 3 } else { 2 };
-    ui.column(
-        Key(10),
-        Props::new()
-            .size(Length::Fill(1), Length::Fill(1))
-            .gap(if m.is_micro() { 3 } else { 4 }),
-        |c| {
-            let lbl = c
-                .raw()
-                .text_fmt(format_args!("{}x{} ({} cols)", m.w, m.h, cols))?;
-            c.caption(Key(99), lbl)?;
-            c.grid(
-                Key(100),
-                cols,
-                NodeProps::new()
-                    .size(Length::Fill(1), Length::Fill(1))
-                    .gap(if m.is_micro() { 3 } else { 5 }),
-                |g| {
-                    let cards = [
-                        (
-                            101u32,
-                            if m.is_micro() { "A" } else { "Card A" },
-                            IconKind::Gauge,
-                        ),
-                        (
-                            102u32,
-                            if m.is_micro() { "B" } else { "Card B" },
-                            IconKind::Sliders,
-                        ),
-                        (
-                            103u32,
-                            if m.is_micro() { "C" } else { "Card C" },
-                            IconKind::Check,
-                        ),
-                    ];
-                    for (i, (kid, text, ic)) in cards.into_iter().enumerate() {
-                        let sel = usize::from(m.layout_sel) == i;
-                        let bp = t.button(if sel {
-                            ButtonVariant::Primary
-                        } else {
-                            ButtonVariant::Outline
-                        });
-                        g.raw().button(
-                            Key(kid),
-                            bp.size(Length::Fill(1), Length::Fill(1))
-                                .padding(EdgeInsets::symmetric(2, 2))
-                                .icon(if m.w < 220 { IconKind::None } else { ic })
-                                .text(TextRef::Static(text))
-                                .checked(sel),
-                        )?;
+    let cards = [
+        (101, "A", "Card A", IconKind::Gauge),
+        (102, "B", "Card B", IconKind::Sliders),
+        (103, "C", "Card C", IconKind::Check),
+    ];
+    page! { children(ui.raw()) {
+        Column(Key(10)) {
+            width: Fill; height: Fill; gap: if m.is_micro() { 3 } else { 4 }; monochrome: t.is_monochrome();
+            let label = ui.text_fmt(format_args!("{}x{} ({} cols)", m.w, m.h, cols))?;
+            Label(Key(99)) { props: t.caption(); text: label; }
+            Grid(Key(100)) {
+                width: Fill; height: Fill; gap: if m.is_micro() { 3 } else { 5 }; grid_cols: cols; monochrome: t.is_monochrome();
+                for i in 0..3 {
+                    let (key, short, long, icon) = cards[i];
+                    let selected = usize::from(m.layout_sel) == i;
+                    Button(Key(key)) {
+                        props: t.button(if selected { ButtonVariant::Primary } else { ButtonVariant::Outline }).into();
+                        width: Fill; height: Fill; padding: EdgeInsets::symmetric(2, 2);
+                        text: TextRef::Static(if m.is_micro() { short } else { long }); checked: selected;
+                        icon: if m.w < 220 { IconKind::None } else { icon };
                     }
-                    Ok(())
-                },
-            )
-        },
-    )
+                }
+            }
+        }
+    }}
 }
 
 fn view_scrolling(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError> {
     let t = ui.theme();
     let gap = if m.is_micro() { 2 } else { 4 };
-    ui.column(
-        Key(10),
-        Props::new().size(Length::Fill(1), Length::Fill(1)).gap(gap),
-        |c| {
-            const OFFSET: Output =
-                text_output!([y = ScrollInputs::Offset.source()], "Scroll Y={}px", y);
-            with_values(m, |v| c.raw().output(Key(99), t.caption(), v, &OFFSET))?;
-            c.scroll_y(
-                Key(500),
-                NodeProps::new()
-                    .size(Length::Fill(1), Length::Fill(1))
-                    .gap(gap)
-                    .scroll_policy(ScrollPolicy::FREE),
-                |list| {
-                    for i in 0..8u32 {
-                        let sel = m.scroll_sel == i;
-                        let s = if m.is_micro() {
-                            list.raw().text_fmt(format_args!("Row #{} OK", i + 1))?
-                        } else {
-                            list.raw()
-                                .text_fmt(format_args!("Telemetry Row #{}", i + 1))?
-                        };
-                        let var = if sel {
-                            ButtonVariant::Primary
-                        } else if i % 2 == 0 {
-                            ButtonVariant::Surface
-                        } else {
-                            ButtonVariant::Secondary
-                        };
-                        list.raw().button(
-                            Key(510 + i),
-                            t.button(var)
-                                .text(s)
-                                .icon(if m.is_micro() {
-                                    IconKind::None
-                                } else {
-                                    IconKind::Waveform
-                                })
-                                .checked(sel)
-                                .text_align(TextAlign::Start),
-                        )?;
+    const OFFSET: Output = text_output!([y = ScrollInputs::Offset.source()], "Scroll Y={}px", y);
+    let scroll = NodeProps::new()
+        .size(Length::Fill(1), Length::Fill(1))
+        .gap(gap)
+        .scroll_policy(ScrollPolicy::FREE);
+    with_values(m, |values| {
+        page! { children(ui.raw()) {
+            values: values;
+            Column(Key(10)) {
+                width: Fill; height: Fill; gap: gap; monochrome: t.is_monochrome();
+                Label(Key(99)) { props: t.caption(); output: &OFFSET; }
+                mount |ui| ThemedUi::new(ui, t).scroll_y(Key(500), scroll, |list| page! { children(list.raw()) {
+                    for i in 0..8 {
+                        let selected = m.scroll_sel == i as u32;
+                        let text = if m.is_micro() { ui.text_fmt(format_args!("Row #{} OK", i + 1))? } else { ui.text_fmt(format_args!("Telemetry Row #{}", i + 1))? };
+                        let variant = if selected { ButtonVariant::Primary } else if i % 2 == 0 { ButtonVariant::Surface } else { ButtonVariant::Secondary };
+                        Button(Key(510 + i as u32)) {
+                            props: t.button(variant).into(); text: text; checked: selected; text_align: TextAlign::Start;
+                            icon: if m.is_micro() { IconKind::None } else { IconKind::Waveform };
+                        }
                     }
-                    Ok(())
-                },
-            )
-        },
-    )
+                }});
+            }
+        }}
+    })
 }
 
 fn view_indev(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError> {
@@ -4164,79 +3636,38 @@ fn view_indev(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildEr
     let values = OutputValues::new(&read);
     let t = ui.theme();
     if m.is_micro() {
-        ui.column(
-            Key(10),
-            Props::new()
-                .size(Length::Fill(1), Length::Fill(1))
-                .gap(3)
-                .justify(Justify::Center),
-            |c| {
-                c.row(
-                    Key(11),
-                    NodeProps::new()
-                        .width(Length::Fill(1))
-                        .height(Length::Content)
-                        .gap(4)
-                        .align_cross(Align::Center),
-                    |r| {
-                        r.raw().label(
-                            Key(200),
-                            Props::new()
-                                .width(Length::Fill(1))
-                                .height(Length::Content)
-                                .fg(t.text)
-                                .font(t.font())
-                                .text(TextRef::Static("Focus En")),
-                        )?;
-                        r.toggle(Key(101), liuli_widgets::bind!(values, FocusInputs::Checked))
-                    },
-                )?;
-                number_editor(
-                    c.raw(),
-                    Key(102),
-                    0..=100,
-                    liuli_widgets::bind!(values, FocusInputs::Value),
-                    5,
-                    t,
-                )?;
-                c.raw().button(
-                    Key(103),
-                    t.button(ButtonVariant::Primary)
-                        .text(TextRef::Static("Reset")),
-                )
-            },
-        )
+        page! { children(ui.raw()) {
+            Column(Key(10)) {
+                width: Fill; height: Fill; gap: 3; justify: Justify::Center;
+                monochrome: t.is_monochrome();
+                Row(Key(11)) {
+                    width: Fill; height: Content; gap: 4; align_cross: Align::Center;
+                    monochrome: t.is_monochrome();
+                    Label(Key(200)) {
+                        width: Fill; height: Content; fg: t.text; font: t.font(); text: "Focus En";
+                    }
+                    mount |ui| ThemedUi::new(ui, t).toggle(Key(101), liuli_widgets::bind!(values, FocusInputs::Checked));
+                }
+                mount number_editor(Key(102), 0..=100, liuli_widgets::bind!(values, FocusInputs::Value), 5, t);
+                Button(Key(103)) { props: t.button(ButtonVariant::Primary).into(); text: "Reset"; }
+            }
+        }}
     } else {
-        ui.column(
-            Key(10),
-            Props::new()
-                .size(Length::Fill(1), Length::Fill(1))
-                .gap(6)
-                .justify(Justify::Center),
-            |c| {
-                c.toggle_row(
+        page! { children(ui.raw()) {
+            Column(Key(10)) {
+                width: Fill; height: Fill; gap: 6; justify: Justify::Center;
+                monochrome: t.is_monochrome();
+                mount |ui| ThemedUi::new(ui, t).toggle_row(
                     Key(11),
                     Key(200),
                     Key(101),
                     TextRef::Static(m.txt("Focus Enable", "焦点链路")),
                     liuli_widgets::bind!(values, FocusInputs::Checked),
-                )?;
-                number_editor(
-                    c.raw(),
-                    Key(102),
-                    0..=100,
-                    liuli_widgets::bind!(values, FocusInputs::Value),
-                    5,
-                    t,
-                )?;
-                c.button(
-                    Key(103),
-                    "Reset Value",
-                    IconKind::Reset,
-                    ButtonVariant::Primary,
-                )
-            },
-        )
+                );
+                mount number_editor(Key(102), 0..=100, liuli_widgets::bind!(values, FocusInputs::Value), 5, t);
+                mount |ui| ThemedUi::new(ui, t).button( Key(103), "Reset Value", IconKind::Reset, ButtonVariant::Primary, );
+            }
+        }}
     }
 }
 
@@ -4245,38 +3676,24 @@ fn view_themes(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildE
     let names = ["Liuli", "MD1", "MD2", "MD3", "iOS", "Fluent", "Mono"];
     let idx = (m.theme_preset_idx as usize) % names.len();
     if m.is_micro() {
-        ui.column(
-            Key(10),
-            Props::new()
-                .size(Length::Fill(1), Length::Fill(1))
-                .gap(3)
-                .justify(Justify::Center),
-            |c| {
-                c.row(
-                    Key(11),
-                    NodeProps::new()
-                        .width(Length::Fill(1))
-                        .height(Length::Content)
-                        .gap(3),
-                    |r| {
-                        r.raw().button(
-                            Key(109),
-                            t.button(ButtonVariant::Secondary)
-                                .width(Length::Fill(1))
-                                .padding(EdgeInsets::symmetric(3, 1))
-                                .text(TextRef::Static(names[idx]))
-                                .checked(true),
-                        )?;
-                        r.raw().button(
-                            Key(108),
-                            t.button(ButtonVariant::Outline)
-                                .width(Length::Px(44))
-                                .padding(EdgeInsets::ZERO)
-                                .text(TextRef::Static(if m.dark { "Light" } else { "Dark" })),
-                        )
-                    },
-                )?;
-                c.card(Key(110), SurfaceSpec::CARD, |card| {
+        page! { children(ui.raw()) {
+            Column(Key(10)) {
+                width: Fill; height: Fill; gap: 3; justify: Justify::Center;
+                monochrome: t.is_monochrome();
+                Row(Key(11)) {
+                    width: Fill; height: Content; gap: 3; monochrome: t.is_monochrome();
+                    Button(Key(109)) {
+                        props: t.button(ButtonVariant::Secondary).into(); width: Fill;
+                        padding: EdgeInsets::symmetric(3, 1); text: TextRef::Static(names[idx]);
+                        checked: true;
+                    }
+                    Button(Key(108)) {
+                        props: t.button(ButtonVariant::Outline).into(); width: Px(44);
+                        padding: EdgeInsets::ZERO;
+                        text: TextRef::Static(if m.dark { "Light" } else { "Dark" });
+                    }
+                }
+                mount |ui| ThemedUi::new(ui, t).card(Key(110), SurfaceSpec::CARD, |card| {
                     card.row(
                         Key(115),
                         NodeProps::new()
@@ -4297,9 +3714,9 @@ fn view_themes(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildE
                             )
                         },
                     )
-                })
-            },
-        )
+                });
+            }
+        }}
     } else {
         let btn_h = if m.is_compact_h() { 20 } else { 24 };
         let narrow_font = if m.w < 220 { FontId::Small12 } else { t.font() };
@@ -4386,134 +3803,75 @@ fn view_animations(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Bu
     let t = ui.theme();
     let names = ["SlideLeft", "SlideUp", "ZoomIn", "Pop", "Bounce", "Flip"];
     let narrow = m.w < 220;
-    ui.column(
-        Key(10),
-        Props::new()
-            .size(Length::Fill(1), Length::Fill(1))
-            .gap(if m.is_micro() { 3 } else { 6 }),
-        |c| {
-            c.row(
-                Key(11),
-                NodeProps::new()
-                    .width(Length::Fill(1))
-                    .height(Length::Content)
-                    .gap(if m.is_micro() { 3 } else { 6 }),
-                |r| {
-                    r.raw().button(
-                        Key(101),
-                        t.button(ButtonVariant::Outline)
-                            .icon(if narrow {
-                                IconKind::None
-                            } else {
-                                IconKind::Sliders
-                            })
-                            .padding(EdgeInsets::symmetric(4, 2))
-                            .text(TextRef::Static(names[m.anim_kind_idx % names.len()])),
-                    )?;
-                    r.raw().button(
-                        Key(102),
-                        t.button(ButtonVariant::Primary)
-                            .icon(if narrow {
-                                IconKind::None
-                            } else {
-                                IconKind::ChevronRight
-                            })
-                            .padding(EdgeInsets::symmetric(4, 2))
-                            .text(TextRef::Static(if narrow {
-                                "Next ->"
-                            } else {
-                                "Trigger ->"
-                            })),
-                    )
-                },
-            )?;
-            c.card(Key(700), SurfaceSpec::CARD, |card| {
+    page! { children(ui.raw()) {
+        Column(Key(10)) {
+            width: Fill; height: Fill; gap: if m.is_micro() { 3 } else { 6 };
+            monochrome: t.is_monochrome();
+            Row(Key(11)) {
+                width: Fill; height: Content; gap: if m.is_micro() { 3 } else { 6 };
+                monochrome: t.is_monochrome();
+                Button(Key(101)) {
+                    props: t.button(ButtonVariant::Outline).into();
+                    icon: if narrow { IconKind::None } else { IconKind::Sliders };
+                    padding: EdgeInsets::symmetric(4, 2);
+                    text: TextRef::Static(names[m.anim_kind_idx % names.len()]);
+                }
+                Button(Key(102)) {
+                    props: t.button(ButtonVariant::Primary).into();
+                    icon: if narrow { IconKind::None } else { IconKind::ChevronRight };
+                    padding: EdgeInsets::symmetric(4, 2);
+                    text: TextRef::Static(if narrow { "Next ->" } else { "Trigger ->" });
+                }
+            }
+            mount |ui| ThemedUi::new(ui, t).card(Key(700), SurfaceSpec::CARD, |card| {
                 let s = card
                     .raw()
                     .text_fmt(format_args!("Page #{}", m.anim_page_num))?;
                 card.title(Key(701), s)?;
                 card.progress_bar(Key(702), ((m.anim_page_num as i16) * 33).min(100))
-            })?;
-            m.trans.frame().apply(c.raw(), Key(700))
-        },
-    )
+            });
+            mount |ui| m.trans.frame().apply(ui, Key(700));
+        }
+    }}
 }
 
 fn view_fonts(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError> {
     let t = ui.theme();
-    ui.column(
-        Key(10),
-        Props::new()
-            .size(Length::Fill(1), Length::Fill(1))
-            .gap(if m.is_micro() { 3 } else { 6 }),
-        |c| {
-            c.row(
-                Key(11),
-                NodeProps::new()
-                    .width(Length::Fill(1))
-                    .height(Length::Content)
-                    .gap(if m.is_micro() { 2 } else { 4 }),
-                |r| {
-                    let v0 = if m.font_script == 0 {
-                        ButtonVariant::Primary
-                    } else {
-                        ButtonVariant::Outline
-                    };
-                    let v1 = if m.font_script == 1 {
-                        ButtonVariant::Primary
-                    } else {
-                        ButtonVariant::Outline
-                    };
-                    let v2 = if m.font_script == 2 {
-                        ButtonVariant::Primary
-                    } else {
-                        ButtonVariant::Outline
-                    };
-                    r.raw().button(
-                        Key(101),
-                        t.button(v0)
-                            .padding(EdgeInsets::ZERO)
-                            .checked(m.font_script == 0)
-                            .text(TextRef::Static(if m.is_micro() { "CJK" } else { "CJK+EN" })),
-                    )?;
-                    r.raw().button(
-                        Key(102),
-                        t.button(v1)
-                            .padding(EdgeInsets::ZERO)
-                            .checked(m.font_script == 1)
-                            .text(TextRef::Static(if m.is_micro() {
-                                "Arab"
-                            } else {
-                                "Arabic"
-                            })),
-                    )?;
-                    r.raw().button(
-                        Key(103),
-                        t.button(v2)
-                            .padding(EdgeInsets::ZERO)
-                            .checked(m.font_script == 2)
-                            .text(TextRef::Static("Deva")),
-                    )
-                },
-            )?;
-            c.raw().custom(
-                Key(110),
-                NodeProps::new()
-                    .size(Length::Fill(1), Length::Fill(1))
-                    .bg(t.surface)
-                    .clickable(true),
-            )?;
-            let rev = u32::from(m.field.as_ref().map_or(1, |f| f.revision() + 1))
-                + u32::from(m.font_script) * 100;
-            c.raw().set_custom_rev(Key(110), rev)?;
-            if !m.is_micro() && !m.is_compact_h() {
-                c.card(Key(120), SurfaceSpec::CARD, |card| {
-                    card.caption(Key(121), TextRef::Static("GlyphCache + BiDi Shaping"))
-                })?;
+    page! { children(ui.raw()) {
+        Column(Key(10)) {
+            width: Fill; height: Fill; gap: if m.is_micro() { 3 } else { 6 };
+            monochrome: t.is_monochrome();
+            Row(Key(11)) {
+                width: Fill; height: Content; gap: if m.is_micro() { 2 } else { 4 };
+                monochrome: t.is_monochrome();
+                let v0 = if m.font_script == 0 { ButtonVariant::Primary } else { ButtonVariant::Outline };
+                let v1 = if m.font_script == 1 { ButtonVariant::Primary } else { ButtonVariant::Outline };
+                let v2 = if m.font_script == 2 { ButtonVariant::Primary } else { ButtonVariant::Outline };
+                Button(Key(101)) {
+                    props: t.button(v0).into(); padding: EdgeInsets::ZERO;
+                    checked: m.font_script == 0;
+                    text: TextRef::Static(if m.is_micro() { "CJK" } else { "CJK+EN" });
+                }
+                Button(Key(102)) {
+                    props: t.button(v1).into(); padding: EdgeInsets::ZERO;
+                    checked: m.font_script == 1;
+                    text: TextRef::Static(if m.is_micro() { "Arab" } else { "Arabic" });
+                }
+                Button(Key(103)) {
+                    props: t.button(v2).into(); padding: EdgeInsets::ZERO;
+                    checked: m.font_script == 2; text: "Deva";
+                }
             }
-            Ok(())
-        },
-    )
+            Custom(Key(110)) { width: Fill; height: Fill; bg: t.surface; clickable: true; }
+            let rev = u32::from(m.field.as_ref().map_or(1, |f| f.revision() + 1)) + u32::from(m.font_script) * 100;
+            mount |ui| ui.set_custom_rev(Key(110), rev);
+            if !m.is_micro() && !m.is_compact_h() {
+                mount |ui| ThemedUi::new(ui, t).card(Key(120), SurfaceSpec::CARD, |card| {
+                    card.caption(Key(121), TextRef::Static("GlyphCache + BiDi Shaping"))
+                });
+            }
+        }
+    }}
 }
 
 fn view_layers(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError> {
@@ -4528,106 +3886,78 @@ fn view_layers(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildE
             Material::Solid
         })
         .with_compositor(Compositor::isolated(m.glass_alpha, Projection(m.tilt_deg)));
-    ui.column(
-        Key(10),
-        Props::new()
-            .size(Length::Fill(1), Length::Fill(1))
-            .gap(if m.is_micro() { 3 } else { 6 }),
-        |c| {
-            c.row(
-                Key(11),
-                NodeProps::new()
-                    .width(Length::Fill(1))
-                    .height(Length::Content)
-                    .gap(if m.is_micro() { 2 } else { 6 }),
-                |r| {
-                    r.raw().button(
-                        Key(101),
-                        t.button(ButtonVariant::Outline)
-                            .icon(if narrow {
-                                IconKind::None
-                            } else {
-                                IconKind::Reset
-                            })
-                            .padding(EdgeInsets::symmetric(2, 1))
-                            .text(TextRef::Static(tilt_lbl)),
-                    )?;
-                    r.raw().button(
-                        Key(102),
-                        t.button(ButtonVariant::Secondary)
-                            .icon(if narrow {
-                                IconKind::None
-                            } else {
-                                IconKind::Check
-                            })
-                            .padding(EdgeInsets::symmetric(2, 1))
-                            .text(TextRef::Static(if m.glass_on { "Glass" } else { "Solid" })),
-                    )?;
-                    const STAMP: Output = output!(
-                        widget(NodeKind::Button),
-                        [n = LayerInputs::Stamp.source()],
-                        LeafUpdate::new().text(format_args!("Stp {}", n))
-                    );
-                    with_values(m, |v| {
-                        r.raw().output(
-                            Key(103),
-                            NodeProps {
-                                padding: EdgeInsets::symmetric(2, 1),
-                                ..t.primary_button().into()
+    const STAMP: Output = output!(
+        widget(NodeKind::Button),
+        [n = LayerInputs::Stamp.source()],
+        LeafUpdate::new().text(format_args!("Stp {}", n))
+    );
+    with_values(m, |values| {
+        page! { children(ui.raw()) {
+            values: values;
+            Column(Key(10)) {
+                width: Fill; height: Fill; gap: if m.is_micro() { 3 } else { 6 };
+                monochrome: t.is_monochrome();
+                Row(Key(11)) {
+                    width: Fill; height: Content; gap: if m.is_micro() { 2 } else { 6 };
+                    monochrome: t.is_monochrome();
+                    Button(Key(101)) {
+                        props: t.button(ButtonVariant::Outline).into();
+                        icon: if narrow { IconKind::None } else { IconKind::Reset };
+                        padding: EdgeInsets::symmetric(2, 1); text: TextRef::Static(tilt_lbl);
+                    }
+                    Button(Key(102)) {
+                        props: t.button(ButtonVariant::Secondary).into();
+                        icon: if narrow { IconKind::None } else { IconKind::Check };
+                        padding: EdgeInsets::symmetric(2, 1);
+                        text: TextRef::Static(if m.glass_on { "Glass" } else { "Solid" });
+                    }
+                    Button(Key(103)) {
+                        props: NodeProps {
+                            padding: EdgeInsets::symmetric(2, 1),
+                            ..t.primary_button().into()
+                        };
+                        output: &STAMP;
+                    }
+                }
+                mount |ui| ThemedUi::new(ui, t).with_effects(
+                    if m.panel.is_monochrome() {
+                        EffectsConfig::FLAT
+                    } else {
+                        EffectsConfig::GLASS
+                    },
+                    |gc| {
+                        gc.surface_column(
+                            Key(99),
+                            spec,
+                            NodeProps::new()
+                                .size(Length::Fill(1), Length::Fill(1))
+                                .padding(EdgeInsets::all(if m.is_micro() { 2 } else { 6 })),
+                            |inner| {
+                                inner.raw().custom(
+                                    Key(100),
+                                    NodeProps::new().size(Length::Fill(1), Length::Fill(1)),
+                                )
                             },
-                            v,
-                            &STAMP,
                         )
-                    })
-                },
-            )?;
-            c.with_effects(
-                if m.panel.is_monochrome() {
-                    EffectsConfig::FLAT
-                } else {
-                    EffectsConfig::GLASS
-                },
-                |gc| {
-                    gc.surface_column(
-                        Key(99),
-                        spec,
-                        NodeProps::new()
-                            .size(Length::Fill(1), Length::Fill(1))
-                            .padding(EdgeInsets::all(if m.is_micro() { 2 } else { 6 })),
-                        |inner| {
-                            inner.raw().custom(
-                                Key(100),
-                                NodeProps::new().size(Length::Fill(1), Length::Fill(1)),
-                            )
-                        },
-                    )
-                },
-            )
-        },
-    )
+                    },
+                );
+            }
+        }}
+    })
 }
 
 fn view_dma_sample(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError> {
     let t = ui.theme();
-    ui.row(
-        Key(10),
-        NodeProps::new()
-            .size(Length::Fill(1), Length::Fill(1))
-            .gap(if m.is_micro() { 4 } else { 6 }),
-        |r| {
-            r.raw().custom(
-                Key(101),
-                NodeProps::new()
-                    .size(
-                        Length::Px(if m.is_micro() { 52 } else { 86 }),
-                        Length::Fill(1),
-                    )
-                    .fg(t.text)
-                    .accent(t.accent),
-            )?;
-            r.raw().custom(
-                Key(102),
-                NodeProps {
+    page! { children(ui.raw()) {
+        Row(Key(10)) {
+            width: Fill; height: Fill; gap: if m.is_micro() { 4 } else { 6 };
+            monochrome: t.is_monochrome();
+            Custom(Key(101)) {
+                width: Px(if m.is_micro() { 52 } else { 86 }); height: Fill; fg: t.text;
+                accent: t.accent;
+            }
+            Custom(Key(102)) {
+                props: NodeProps {
                     focus_color: t.focus,
                     focus_ring: t.interaction.focus,
                     ..NodeProps::new()
@@ -4638,10 +3968,10 @@ fn view_dma_sample(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Bu
                         .border(t.border, 1)
                         .clickable(true)
                         .focusable(true)
-                },
-            )
-        },
-    )?;
+                };
+            }
+        }
+    }}?;
     with_values(m, |v| {
         ui.raw().bind_output(
             Key(102),

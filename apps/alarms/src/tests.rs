@@ -122,35 +122,19 @@ fn threshold_drag_patches_both_controls_and_preserves_the_recorded_screen() {
     #[cfg(feature = "scene-planner")]
     {
         let model = Model::new(536);
-        let theme = &Theme::DARK;
-        let read = |s| Fields::read(&model, s);
-        let children = controls::<TEST_VIEWPORT>(&model, theme, OutputValues::new(&read));
-        let declared = scene(
-            Key(1),
-            Props::new()
-                .size(Length::Fill(1), Length::Fill(1))
-                .bg(theme.background),
-            children,
-        )
-        .static_full_demand()
-        .unwrap();
         let actual =
             liuli::scene::capacity_full_for::<AlarmApp<TEST_VIEWPORT>>(&model, Size::new(240, 536))
                 .unwrap();
         assert_eq!(
-            (
-                declared.tree.nodes,
-                declared.tree.depth,
-                declared.tree.text_slots
-            ),
+            (actual.tree.nodes, actual.tree.depth, actual.tree.text_slots),
             (32, 5, 26)
         );
-        assert_eq!(actual.tree, declared.tree);
-        for plan in [declared, actual] {
-            assert_eq!(plan.aux.property_bindings, 2);
-            assert_eq!(plan.aux.output_sources, Fields::Draft.source().mask());
-            assert_eq!(plan.aux.output_kinds, 1 << NodeKind::Slider as u8);
-            assert_eq!(plan.aux.output_behavior_kinds, 1 << NodeKind::Custom as u8);
-        }
+        assert_eq!(actual.aux.property_bindings, 2);
+        assert_eq!(actual.aux.output_sources, Fields::Draft.source().mask());
+        assert_eq!(actual.aux.output_kinds, 1 << NodeKind::Slider as u8);
+        assert_eq!(
+            actual.aux.output_behavior_kinds,
+            1 << NodeKind::Custom as u8
+        );
     }
 }

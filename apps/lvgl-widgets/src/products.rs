@@ -80,49 +80,33 @@ pub fn product_rows(
     } else {
         &WIDE_PRODUCT
     };
-    for product in products {
-        let n = product.sku as u32;
-        ui.responsive_grid(
-            Key(300 + n),
-            &COMPACT_PRODUCT,
-            breakpoint,
-            NodeProps::new()
-                .width(Length::Fill(1))
-                .height(Length::Content)
-                .align_cross(Align::Stretch)
-                .gap(6),
-            |ui| {
-                ui.custom(
-                    Key(310 + n),
-                    NodeProps::new()
-                        .width(Length::Fill(1))
-                        .height(Length::Px(38)),
-                )?;
-                let label = |props: NodeProps, value| {
-                    props
-                        .text(locale.text(value).into())
-                        .height(Length::Content)
-                        .wrap(WrapMode::Word)
-                        .max_lines(0)
-                        .ellipsis(EllipsisMode::None)
-                };
-                ui.raw().leaf(
-                    Key(320 + n),
-                    NodeKind::Label,
-                    label(t.paragraph(), product.name),
-                )?;
-                ui.raw().leaf(
-                    Key(330 + n),
-                    NodeKind::Label,
-                    label(t.caption(), product.category),
-                )?;
-                ui.raw().leaf(
-                    Key(340 + n),
-                    NodeKind::Label,
-                    label(t.paragraph(), product.price),
-                )
-            },
-        )?;
-    }
-    Ok(())
+    let sample = |i: usize| {
+        let stock = CATALOG[i];
+        products
+            .iter()
+            .find(|p| p.sku == stock.sku)
+            .copied()
+            .unwrap_or(stock)
+    };
+    let label = |style: NodeProps, text| {
+        style
+            .text(locale.text(text).into())
+            .height(Length::Content)
+            .wrap(WrapMode::Word)
+            .max_lines(0)
+            .ellipsis(EllipsisMode::None)
+    };
+    page! { children(ui.raw()) {
+        for product in products.iter().copied() bounded(CATALOG.len(), sample) {
+            Grid(Key(300 + product.sku as u32)) {
+                tracks: &COMPACT_PRODUCT; breakpoint: breakpoint;
+                width: Fill; height: Content; align_cross: Align::Stretch; gap: 6; monochrome: t.is_monochrome();
+                let n = product.sku as u32;
+                Custom(Key(310 + n)) { width: Fill; height: Px(38); monochrome: t.is_monochrome(); }
+                Label(Key(320 + n)) { props: label(t.paragraph(), product.name); }
+                Label(Key(330 + n)) { props: label(t.caption(), product.category); }
+                Label(Key(340 + n)) { props: label(t.paragraph(), product.price); }
+            }
+        }
+    }}
 }

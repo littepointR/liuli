@@ -1385,30 +1385,20 @@ impl App for MonoDemoApp {
         }
     }
 
-    fn animations(m: &mut Self::Model, bind: &mut dyn FnMut(Key, &mut dyn Animation)) {
-        bind(KEY_PAGE_BODY, &mut m.page_slide);
-        bind(KEY_CTL_CURSOR, &mut m.cursor);
-        bind(KEY_CTL_SPINNER, &mut m.spin_clock);
-        bind(KEY_SEL_SWIPE, &mut m.swipe);
-        bind(KEY_SEL_SCROLL, &mut m.pull);
-        bind(KEY_SEL_GLOW, &mut m.glow);
-        bind(KEY_NAV_SHEET_OV, &mut m.sheet);
-        bind(KEY_NAV_DRAWER_WRAP, &mut m.drawer);
-        bind(KEY_NAV_TOAST_OV, &mut m.toast);
-        m.menu.bind_animation(KEY_NAV_MENU, bind);
-    }
-
-    fn animation_change(key: Key) -> Change {
-        if key == KEY_CTL_SPINNER {
-            Change::Sources(Inputs::Spinner.source().mask())
-        } else {
-            Change::View
-        }
-    }
-
-    fn animation_paints_only(key: Key) -> bool {
-        key == KEY_CTL_CURSOR
-    }
+    page! { interactions(m) {
+        animate(KEY_PAGE_BODY) => &mut m.page_slide;
+        animate(KEY_CTL_CURSOR) => &mut m.cursor;
+        animate(KEY_CTL_SPINNER) => &mut m.spin_clock;
+        animate(KEY_SEL_SWIPE) => &mut m.swipe;
+        animate(KEY_SEL_SCROLL) => &mut m.pull;
+        animate(KEY_SEL_GLOW) => &mut m.glow;
+        animate(KEY_NAV_SHEET_OV) => &mut m.sheet;
+        animate(KEY_NAV_DRAWER_WRAP) => &mut m.drawer;
+        animate(KEY_NAV_TOAST_OV) => &mut m.toast;
+        animate_with(|bind| m.menu.bind_animation(KEY_NAV_MENU, bind));
+        animation_change(KEY_CTL_SPINNER) => Change::Sources(Inputs::Spinner.source().mask());
+        paint_only(KEY_CTL_CURSOR) => true;
+    }}
 
     const OUTPUT_VIEW: Option<OutputView<MonoDemoModel, Self::ViewState>> =
         Some(OutputView::pages(read_output, pages::build_view));

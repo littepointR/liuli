@@ -5,7 +5,7 @@ use liuli::prelude::Key;
 use liuli::prelude::{BuildError, Children, Output, OutputValues};
 use liuli_widgets::{
     Menu, MenuItem, MenuState,
-    flow::{Control, FlowItem, FlowLayout, FlowValues},
+    flow::{FlowLayout, FlowValues, page},
 };
 
 pub const MENU: Key = Key(10000);
@@ -13,14 +13,16 @@ pub const HEADER: Key = Key(802);
 const TITLE: Key = Key(803);
 const GAUGE: Key = Key(804);
 pub const HELP: Key = Key(805);
-pub const PAGE: FlowLayout<6> = FlowLayout::new([
-    FlowItem::new(0, Key(801), Control::Column),
-    FlowItem::new(0, HEADER, Control::Row),
-    FlowItem::new(1, TITLE, Control::Title),
-    FlowItem::new(1, GAUGE, Control::ProgressBar),
-    FlowItem::new(0, MENU, Control::Menu),
-    FlowItem::new(0, HELP, Control::Label),
-]);
+pub const PAGE: FlowLayout<6> = page! {
+    Column(Key(801)) {
+        Row(HEADER) {
+            Title(TITLE) {}
+            ProgressBar(GAUGE) {}
+        }
+        Menu(MENU) {}
+        Label(HELP) {}
+    }
+};
 
 /// The deepest menu contains preset rows whose check icons also depend on level.
 pub fn level_changes_only_header<const D: usize, T>(state: &MenuState<D, T>) -> bool {

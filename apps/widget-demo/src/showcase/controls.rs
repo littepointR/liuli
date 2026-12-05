@@ -70,65 +70,34 @@ pub fn build(
                     hits
                 );
                 left.output(Key(302), theme.caption(), values, &STATUS)?;
-                left.wrap(
-                    Key(303),
-                    NodeProps::new()
-                        .width(Length::Fill(1))
-                        .height(Length::Content)
-                        .gap(6),
-                    |wrap| {
-                        let card_w = if model.is_narrow() {
-                            model.content_width()
-                        } else {
-                            model.content_width().saturating_sub(10) / 2
-                        };
+                page! { children(left) {
+                    Wrap(Key(303)) {
+                        width: Fill; height: Content; gap: 6;
+                        let card_w = if model.is_narrow() { model.content_width() } else { model.content_width().saturating_sub(10) / 2 };
                         let inner_w = card_w.saturating_sub(u32::from(pad) * 2);
-                        let cols = if inner_w < 280 {
-                            2
-                        } else if inner_w < 460 {
-                            3
-                        } else {
-                            4
-                        };
+                        let cols = if inner_w < 280 { 2 } else if inner_w < 460 { 3 } else { 4 };
                         let bw = (inner_w.saturating_sub(6 * (cols - 1)) / cols).max(72);
-                        for (i, (v, icon, name)) in VARIANTS.into_iter().enumerate() {
-                            wrap.button(
-                                Key(304 + i as u32),
-                                model
-                                    .styled_button(v, theme)
-                                    .width(Length::Px(bw))
-                                    .height(Length::Px(30))
-                                    .padding(EdgeInsets::symmetric(4, 0))
-                                    .font(FontId::Small12)
-                                    .icon(icon)
-                                    .text(TextRef::Static(name)),
-                            )?;
+                        for i in 0..VARIANTS.len() {
+                            let (variant, icon, name) = VARIANTS[i];
+                            Button(Key(304 + i as u32)) {
+                                props: model.styled_button(variant, theme).into(); width: Px(bw); height: Px(30);
+                                padding: EdgeInsets::symmetric(4, 0); font: FontId::Small12; icon: icon; text: TextRef::Static(name);
+                            }
                         }
-                        wrap.button(
-                            Key(310),
-                            theme
-                                .disabled_button()
-                                .width(Length::Px(bw))
-                                .height(Length::Px(30))
-                                .padding(EdgeInsets::symmetric(4, 0))
-                                .font(FontId::Small12)
-                                .icon(IconKind::Bell)
-                                .text(TextRef::Static(c.disabled_btn)),
-                        )?;
+                        Button(Key(310)) {
+                            props: theme.disabled_button().into();
+                            width: Px(bw); height: Px(30); padding: EdgeInsets::symmetric(4, 0);
+                            font: FontId::Small12; icon: IconKind::Bell;
+                            text: TextRef::Static(c.disabled_btn);
+                        }
                         let active_icon = i18n::DEMO_ICONS[model.icon_idx % i18n::DEMO_ICONS.len()];
-                        wrap.button(
-                            Key(312),
-                            model
-                                .styled_button(ButtonVariant::Secondary, theme)
-                                .width(Length::Px(bw))
-                                .height(Length::Px(30))
-                                .padding(EdgeInsets::symmetric(4, 0))
-                                .font(FontId::Small12)
-                                .icon(active_icon)
-                                .text(TextRef::Static(c.icon_btn)),
-                        )
-                    },
-                )?;
+                        Button(Key(312)) {
+                            props: model.styled_button(ButtonVariant::Secondary, theme).into();
+                            width: Px(bw); height: Px(30); padding: EdgeInsets::symmetric(4, 0);
+                            font: FontId::Small12; icon: active_icon; text: TextRef::Static(c.icon_btn);
+                        }
+                    }
+                }}?;
 
                 let badge_num = left.text_fmt(format_args!("{}", model.badge_count))?;
                 badge_button(

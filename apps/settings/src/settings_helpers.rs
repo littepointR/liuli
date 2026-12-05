@@ -30,17 +30,7 @@ impl RowDensity {
     };
 }
 
-pub(crate) fn setting_row<F>(
-    ui: &mut Children<'_, '_>,
-    key: Key,
-    t: &Theme,
-    density: RowDensity,
-    clickable: bool,
-    f: F,
-) -> Result<(), BuildError>
-where
-    F: FnOnce(&mut Children<'_, '_>) -> Result<(), BuildError>,
-{
+pub(crate) fn setting_row_props(t: &Theme, density: RowDensity, clickable: bool) -> NodeProps {
     let mut row_p = NodeProps::new();
     row_p.width = Length::Fill(1);
     row_p.height = Length::Px(density.height);
@@ -52,7 +42,7 @@ where
     row_p.border_width = 1;
     row_p.radius = 6;
     row_p.clickable = clickable;
-    ui.row(key, row_p, f)
+    row_p
 }
 
 pub(crate) fn add_row_label(
@@ -81,22 +71,6 @@ pub(crate) fn toggle_props(t: &Theme, density: RowDensity) -> NodeProps {
         p.anim_easing = easing;
     }
     p
-}
-
-pub(crate) fn add_toggle(
-    ui: &mut Children<'_, '_>,
-    key: Key,
-    checked: bool,
-    t: &Theme,
-    density: RowDensity,
-) -> Result<(), BuildError> {
-    ui.toggle(
-        key,
-        NodeProps {
-            checked,
-            ..toggle_props(t, density)
-        },
-    )
 }
 
 pub(crate) const fn reset_dialog_keys(

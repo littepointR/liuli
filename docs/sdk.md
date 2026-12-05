@@ -7,7 +7,7 @@ python tools/build-ui.py --offline --app device-ui/Cargo.toml --action run -- --
 python tools/build-ui.py --offline --app device-ui/Cargo.toml --action run -- --example preview
 ~~~
 
-第二条命令默认打开原生桌面模拟窗口（传入 `--web` 时启动浏览器预览并打印本机地址）。第一条命令会用模板应用构建两帧，对照完整重绘。第二条命令会提供交互预览。模板在 `device-ui/src/lib.rs` 实现 `App`。模板启用 `output-routing`。亮度事件通过 `Input::Brightness.set(model, v)` 修改状态。百分比标签和滑块通过 `liuli_widgets::bind!` 在视图中声明对 `Input::Brightness` 的依赖。页面声明布局，主题提供控件的默认外观。引擎只对已挂载且输入改变的输出求值，文字度量、命令数量或布局变化时自动重建。普通 `scene` 和 `layout` 的调用方使用 `type ViewState = ();`。桌面和设备使用相同的键、布局和逻辑坐标。在 api/liuli/index.html 和 api/liuli_widgets/index.html 查看 API。
+第二条命令默认打开原生桌面模拟窗口（传入 `--web` 时启动浏览器预览并打印本机地址）。第一条命令会用模板应用构建两帧，对照完整重绘。模板在 `device-ui/src/lib.rs` 实现 `App`，启用 `output-routing`。标签和滑块直接读取 `brightness`；拖动产生业务消息，`update` 通过 `Input::Brightness.set(model, v)` 确认新的亮度。页面声明布局，主题提供控件的默认外观。桌面和设备使用相同的键、布局和逻辑坐标。在 api/liuli/index.html 和 api/liuli_widgets/index.html 查看 API。
 
 ## 按模型字段更新控件
 
@@ -60,37 +60,195 @@ const EDIT_VALUE: Output = Output::slider(Inputs::Draft.source());
 
 大型页面可用 `OutputView::model` 借用业务模型完成挂载。应用返回字段变更时，当前页面里每个读取该字段的声明都要绑定，包含单位、语言或同一值的第二处读数。切页、未绑定读者、同时改变控件结构等情况返回 `Change::View`。直接读取模型的自绘、测量或布局回调可用 `App::custom_view_sources(model, key)` 声明字段依赖，默认依赖所有字段。在启用输出视图的页面，依赖发生变化时引擎会重新测量并损伤旧、新区域。动态键盘、编辑器和其他会改变绘制结构的控件可以沿用完整提交。[库外消费者的尺寸与像素回归](../checks/capacity-consumer/tests/complex_outputs.rs)
 
-### 固定页面的编译期声明
+### 页面 DSL：节点、绑定和动作
 
-控件集合和顺序固定时，可以用 `fixed_page!` 声明整页。花括号表示父子关系，同级控件按书写顺序排列。例如，用同一字段驱动百分比读数和滑块：
+用 `page!` 声明整页。`page` 自身就是根节点，默认填满视口。花括号表示父子关系，同级控件按书写顺序排列。宏在宿主编译期选择构建方式：只有固定节点、常量布局和可路由属性时生成只读固定页表；需要条件子树、运行时布局或组合控件时生成有作用域的构建函数。也可以用 `fixed_page!` 明确要求固定页。两个入口都使用 `output-routing`，设备不需要解释器。下面沿用设备模板的 `Input` 字段组（`Light: bool => light`、`Brightness: i16 => brightness`）和 `Message`：
 
 ```rust
-fixed_page! {
-    static CONTROLS = root(ROOT) {
-        column(COLUMN).gap(4) {
-            label(READOUT).text(bind!(Input::Brightness, "{:>3}%"));
-            slider(BRIGHTNESS).range(0, 100, 1).value(bind!(Input::Brightness));
+page! {
+    page CONTROLS {
+        inputs: Input;
+        theme: if light { Theme::LIGHT } else { Theme::DARK };
+        Column {
+            width: Fill;
+            height: Fill;
+            align: Center;
+            Button(THEME) {
+                text: "Theme";
+                variant: Primary;
+                activated => Message::Theme;
+            }
+            Label(READOUT) { text: "{brightness:>3}%"; }
+            Slider(BRIGHTNESS) {
+                range: 0..=100;
+                value: brightness;
+                changed(v) => Message::Brightness(v);
+            }
         }
-    };
+    }
 }
 ```
 
-固定数量的重复控件可以写成 `repeat(i, COUNT) { label(Key(100 + i as u32)).text(NAMES[i]); }`，其中 `i` 从 `0` 到 `COUNT - 1`。使用底层控件种类时，在它所属的容器内写 `node(key, kind, props)`。编译器检查整页的键是否重复，只为有绑定的控件生成绑定记录，只为非默认范围生成范围记录。
+在同一模块、页面声明之后的 `impl App for Device` 内写 `CONTROLS!();`，即可接入页面的 `ViewState`、`OUTPUT_VIEW` 和 `on_action`。应用提供 `Model`、`Msg` 和 `update`。`activated` 包含按键和旋钮激活；`changed(v)` 只在用户调节时产生消息。`value: brightness` 是从模型到滑块的单向读取，模型上报新值不会触发 `changed`。
 
-`OutputView::fixed` 的最后一个参数为整页选择主题。模板点击 `Theme` 按钮时翻转 `Light` 字段，根背景、按钮、正文和滑块在下一次挂载时一起换色。拖动亮度不重新选择主题。
+`inputs` 和 `theme` 都可省略。不读模型的页面无需字段组；`theme: Theme::DARK;` 始终用暗色，不指定主题则使用原生默认值。用 `if` 或 `match` 在命名预设之间选择时，页面借用选中的预设。固定页还会比较预设的选择结果：例如 `theme: if brightness > 50 { Theme::LIGHT } else { Theme::DARK };`，亮度从 40 到 45 只更新相关输出，跨过 50 才因换主题重新挂载。若直接使用模型里的主题，或通过函数按字段构造主题，相关字段变化时会重新挂载。文字度量或绘制命令结构改变也可能触发完整构建。
+
+| 声明位置 | 属性与含义 |
+|---|---|
+| 通用 | `width`、`height` 接受 `Fill`、`Fill(权重)`、`Content`、`Px(像素)` 或 `Length` 常量。`padding: 0` 或 `EdgeInsets`，`bg`、`border: (颜色, 宽度)`、`radius`、`smooth_corners`、`parts`、`visible`。 |
+| `page`、`Column` | `dir`、`align_cross`、`clip_children`、`monochrome`；页面另有 `theme_id`。列支持 `gap`、`justify`；`align: Center` 同时设置两个轴，不能与单轴设置混用。普通列不自动加内边距。 |
+| 叶控件 | `stack_align`、`fg`、`accent`；`palette` 同时拥有前景、背景和强调色。 |
+| `Button`、`Label` | `text`、`icon`、`font`、`text_align`、`wrap`、`ellipsis`、`max_lines`、`fit_font`。`"{field:>3}"` 使用 Rust 的命名字段格式；`{{` 与 `}}` 显示花括号。按钮另有 `checked` 和 `variant`（`Surface`、`Primary`、`Secondary`、`Outline`、`Ghost`、`Danger`）。 |
+| `Button`、`Slider` | `enabled`、`focusable`、`clickable`、`input`、`focus_ring: (颜色, 样式)`。滑块可声明 `range: min..=max;`、`step`（默认 1）和 `value`。 |
+
+`text`、`value`、`checked`、`fg`、`palette` 可以直接订阅模型字段，例如 `fg: if warning { ALERT } else { ink };`。`Sparkline` 和采样型 `Custom` 的 `samples: history;` 借用 `SampleRing`。`widget: LeafUpdate::new().value(level).checked(alarm);` 把多个属性作为一个输出提交。已有程序可写成 `output: &PROGRAM;` 或 `outputs: [&BODY, &COLORS];`；目标节点类型必须一致，两个输出不能同时拥有同一属性。一个组合输出拥有整个叶节点的内容和配色。字段有多个投影时，用明确指定投影的 `Output`。
+
+固定声明中的其他属性是常量。`page!` 也接受 `enabled: level > 0;`、`height: Px(row.height);` 等运行时属性。它们读取的字段变化时用最新模型重建；只被独立输出读取的字段仍可局部更新。运行时表达式能用 `model` 直接借用完整模型，此时任一字段变化都可能需要重建。显式值（包括零内边距）优先于主题默认值，当前绑定值最后生效。
+
+可以省略控件键；需要从测试或应用定位、或在页面改版后保持身份时写 `Label(READOUT)` 这样的显式键。定长重复用 `for i in 0..COUNT { Label(Key(100 + i as u32)) { text: NAMES[i]; } }`。低层控件写成 `Native(METER) { kind: NodeKind::ProgressBar; props: METER_PROPS; }`，由完整的 `NodeProps` 决定外观。编译器检查键、父子关系和范围，并按实际使用量生成只读表。
+
+全部原生节点都可以按 `NodeKind` 的名字直接声明：
+
+| 用途 | 节点和示例 |
+|---|---|
+| 容器 | `Row`、`Column`、`Stack`、`Wrap`、`Grid`、`ScrollX`、`ScrollY`、`Modal`、`CustomContainer`。例如 `Grid { grid_cols: 3; … }`、`Modal { overlay_policy: OverlayPolicy::LightDismiss; … }`。 |
+| 页签 | `TabBar { tab_layout: TabLayout::Columns(3); … }`、`Tab { text: "状态"; checked: active; }`、`TabPanel { active_tab: STATUS; … }`。`TabLayout` 在 `liuli::core::view`。 |
+| 内容和输入 | `Label`、`Button`、`Toggle`、`Slider`、`ProgressBar`、`Sparkline`、`Custom`。`Toggle { checked: armed; toggled => Msg::Toggle; }` 的模型写入不会产生 `toggled` 消息。 |
+| 布局与绘制扩展 | `size: (Fill, Px(24));`、`margin: EdgeInsets::all(2);`、`offset: (dx, dy);`、`constraints: (min_w, max_w, min_h, max_h);`、`surface`、`z_index`、`anchor`、`aspect_ratio`、`sticky`、`hit_slop`、`paint_overflow`、`revision`、`layout_motion`、`flow_collapse_y`、`layer_transform` 等调用对应的 `Children` 操作。`Grid { tracks: &BASE; breakpoint: &WIDE; … }` 使用现有轨道布局与可选断点。需要的 Cargo feature 与 Rust 构建器相同。 |
+
+每个节点可同时声明不同动作：`activated`、`changed(value)`、`toggled`、`dismissed`、`swiped_left`、`swiped_right`、`long_pressed`、`adjusted(delta)` 和 `navigated(dir)`，右侧均为业务消息。`changed` 对应 `SetValue`，`adjusted` 对应相对步进 `Adjust`。动作仍取决于节点的输入角色，例如自绘二维控件可以设 `input: InputSpec::CANVAS_2D;`。未显式设置 `input` 时，声明长按和滑动处理器会启用相应的手势标志。
+
+### 条件子树、有界列表和组合控件
 
 ```rust
-OutputView::fixed(
-    layout_inputs!([light = Input::Light.source()], light),
-    Input::read,
-    &CONTROLS,
-    |light| if *light { &Theme::LIGHT } else { &Theme::DARK },
-)
+page! {
+    page RECORDS {
+        inputs: Fields;
+        theme: Theme::DARK;
+        ScrollY {
+            Column {
+                if open {
+                    for id in rows.iter().copied() bounded(3, |i| SAMPLE_IDS[i]) {
+                        Button(row_key(id)) {
+                            text: "记录 {id}";
+                            activated => Msg::Select(id);
+                        }
+                    }
+                } else {
+                    Label { text: "已收起"; }
+                }
+                show product_controls::record(3);
+                mount liuli_widgets::badge_button(
+                    [Key(500), Key(501), Key(502)],
+                    TextRef::Static("详情"), TextRef::Static("!"), theme.accent, theme
+                ) => |event: UiAction| decode_badge(event);
+            }
+        }
+    }
+}
 ```
 
-普通按钮使用主题的表面色。主操作可以声明 `button(SAVE).variant(ButtonVariant::Primary).text("Save");`。显式写出的宽度、字体、颜色和零内边距优先于主题默认值，绑定值最后生效。普通 `column` 不自动增加内边距。使用 `node(key, kind, props)` 时由传入的完整属性决定外观；只用原生默认值的页面可选择 `|_| &()`。
+- `if` / `else if` / `else` 选择子树。`match mode { Mode::A => { … } Mode::B => { … } }` 选择互斥页面；若模式要取出数据，用 `match selected variants([None, Some(SAMPLE)]) { None => { … } Some(id) => { … } }`。规划时覆盖备选，设备上只挂载当前分支。
+- `bounded(MAX, sample_at)` 给出业务上限和仅用于主机规划的逐行样本。样本应有不同键并覆盖支持的内容尺寸。即使初始集合为空，规划器也会运行最大行数。若行只依赖数字索引，可写 `for i in 0..count bounded(MAX) { … }`。超出上限报告 `BuildError::ItemLimit`，保留上一棵已提交的树。动态行根使用稳定业务键；省略键的子节点以行键加声明位置偏移派生。为每行预留不重叠的键段，或给子节点显式业务键。重排不改变记录身份，挂载时会检查键冲突。
+- `show expression;` 接受实现 `Component` 的库内或第三方控件，使用它自己的容量声明。`mount path(args…);` 在首个参数传入当前 `Children`，其余参数按原签名传递。也可写 `mount |ui| { … };` 调用多项公开构建操作。可选 `=> decoder` 接受 `UiAction` 并返回 `Option<Msg>`；返回 `None` 继续分发。整页共用的解码器写 `on_action: decode;`，签名为 `fn(&Model, UiAction) -> Option<Msg>`。两者都只生成消息，业务状态仍由 `App::update` 修改。
 
-由业务数据决定列表长度、插入或删除节点的页面使用 `OutputView::tracked` 或 `OutputView::pages`。[完整设备应用](../templates/device-ui/src/lib.rs) · [属性和容量规划](capacity.md)
+已有 `OutputView::pages` 或 `OutputView::tracked` 的应用可以保留路由和布局投影，用 `scene` 返回 `Scene`，或用 `children` 向现有容器写入带稳定键的子树。两种表达式都支持局部 `let`；`values:` 接收当前路由传入的 `OutputValues`。例如，下面的子树保留进度条的局部更新：
+
+```rust
+page! { children(ui) {
+    values: values;
+    Column(Key(40)) {
+        width: Fill; height: Content;
+        let bar_height = theme.control_height() / 3;
+        ProgressBar(Key(41)) {
+            props: theme.progress_bar(0);
+            height: Px(u32::from(bar_height)); output: &LEVEL;
+        }
+    }
+}}
+```
+
+`props:` 提供完整的 `NodeProps` 基础样式，节点内的显式属性覆盖它，输出值最后生效。命名动态页也可用 `NAME!(model(Fields::read));` 接入 `OutputView::model`：业务更新用 `Change::View` 表示结构已变，字段更新只通知订阅控件。需要在保留树和直接单色帧缓冲上共用菜单时，见[菜单 Demo 的 `flow::page!` 声明](../apps/menu-demo/src/lib.rs)。
+
+### 高层 UI 的覆盖范围
+
+写页面时依次决定三件事：控件及其内容由哪段声明构建，哪些字段变化需要更新它，用户交互交给哪个消息或控制器。控件仍由提供它的库实现；应用无需为了使用 DSL 复制虚拟化、焦点、动画、输入法或布局算法。
+
+| 功能 | 声明入口 | 验证位置 |
+|---|---|---|
+| 原生节点、布局、主题、绑定及九类 `UiAction` | 命名页、`scene`、`fragment`、`children`；`bind key => &OUTPUT;` 也可订阅组合控件内的叶节点 | [独立页面消费者](../checks/capacity-consumer/tests/page_dsl.rs) |
+| 控件库的 60 个自由构建函数 | `widget path { 参数名: 值; … };`；启用 `liuli-widgets/output-routing`，各控件原有 feature 仍适用 | [公开参数契约](../crates/widgets/tests/page_widgets.rs)、[OLED 导航与表单](../apps/mono-demo/src/pages.rs) |
+| 固定行高、可变行高的虚拟列表，表单尾部，页签的前后配件，弹层内容 | `slot!` 直接写子树；有几处内容参数就可传几个 slot。`show` 仍使用 `Component` 自带的静态容量契约 | [手册的虚拟列表](../apps/manual-demo/src/lib.rs)、[告警](../apps/alarms/src/lib.rs) |
+| Tabs、菜单、日期字段、响应式抽屉、底部面板，以及应用自己的组合控件 | `widget receiver.method(…)` 或 `show component;`；`=> decoder` 收到整个控件的动作，`include` 转发子树自己的动作 | [OLED](../apps/mono-demo/src/pages.rs)、[共享菜单](../apps/menu-demo/src/lib.rs) |
+| 侧滑、下拉刷新、滚动协调、动画和页面过渡 | 节点上的 `apply:`、应用上的 `interactions`；动效仍由原控制器按同一时钟推进 | [主题页侧滑](../apps/widget-demo/src/theme_showcase.rs)、[OLED 动画](../apps/mono-demo/src/lib.rs) |
+| 图表、二维码、富文本、编辑器和软键盘 | 有构建函数的控件直接用 `widget`；仅提供画法的图表用 `Custom` 与 `paint` 关联模型和库中的画法。`pointer`、`text`、`transform` 可分别路由输入 | [IME 示例及指针回放](../crates/widgets/examples/ime_demo.rs) |
+
+**按参数名使用控件。** 声明中的属性名取自公开 Rust 函数的参数（主题参数统一写 `theme`，省略时继承）。缺失、拼错或重复的参数都是编译错误。覆盖的构建函数如下；同一行列出的变体保留各自原有语义。
+
+| 类别 | 构建函数 |
+|---|---|
+| 选择、输入和数值 | `checkbox`、`inputs::checkbox_enabled`、`radio`、`dropdown`、`roller`、`multi_line_editor`、`selector`、`number_editor`、`spin_box`、`pin_input`、`pin_input_sized`、`ipv4_input`、`hex_input`、`range_slider`、`color_temp_slider` |
+| 读数和文字 | `meter`、`arc_knob`、`ticked_slider`、`slider_readout`、`badge_button`、`gauge`、`spinner`、`rich_text`、`rich_text_with_input`、`marquee_label`、`qr_code` |
+| 日期和输入法 | `calendar`、`date_picker`、`time_picker`、`duration_picker`、`duration_picker_sized`、`weekday_repeat`、`text_box`、`text_box_with_focus`、`soft_keyboard`、`soft_keyboard_measured`、`soft_keyboard_nodes` |
+| 列表、表格和导航 | `virtual_list`、`virtual_list_with_policy`、`virtual_list_fill`、`variable_virtual_list`、`variable_virtual_list_fill`、`data_table`、`tabs`、`tab_strip` |
+| 表单和 HMI | `form_row`、`accordion_header`、`tree_row`、`wizard_steps`、`wizard_steps_row`、`banner`、`empty_state`、`softkey_bar` |
+| 浮层 | `dialog`、`dialog_with_presence`、`toast`、`anchored_popover`、`anchored_popover_with_policy`、`dropdown_with_presence`、`apply_modal_backdrop_scale` |
+
+```rust
+widget liuli_widgets::virtual_list {
+    keys: [LIST, BEFORE, AFTER]; count: 1000;
+    row_height: ROW_HEIGHT; offset: model.offset; viewport: model.height;
+    row: slot! { |index| from row_for_key;
+        Button(Key(FIRST + index)) {
+            text: "记录 {index}";
+            activated => Msg::Select(index);
+        }
+    };
+};
+```
+
+`row_for_key: fn(Key) -> Option<u32>` 把事件目标还原为业务行。只在行内声明事件时需要它。多参数 slot 的解码器返回元组，例如 `Option<(u32, u16)>`。解码器应校验当前有效的键；引擎只向已挂载的目标发输入。分发不遍历全部记录，也不再运行构建函数。行根用稳定键。需要在空数据时规划未来窗口的应用应提供最大记录数、视口和有代表性的行数据，或使用 `VirtualRows::rows` 的静态容量契约。
+
+按位置调用时，`widget f(a, b);` 与 `widget ctrl.view(a, b);` 都把当前父容器作为第一个参数；`_` 可以指定其他位置，例如 `widget ThemedUi::new(_, theme).card(CARD, spec, slot! { … });`。普通 slot 继承页面主题，`ThemedUi` 的 slot 继承控件实际使用的局部主题。回调的父容器不在首位时写 `slot! { |key, _| … }`。自定义构建函数可以用 `#[liuli::page_widget]` 发布命名参数；`page!` 不需要知道控件所在的 crate。
+
+**复用带动作的子树。** 下面的函数可以在命名页、场景或另一个 fragment 中写 `include details(model, id);`。子树沿用调用方的输出读取器和主题，可以声明自己的 `inputs:` 或覆盖 `theme:`。省略的节点键派生自 fragment 的基键，挂载多个实例时应分配不相交的键段。
+
+```rust
+fn details(model: &Model, id: u32) -> impl Fragment<Msg, Theme> + '_ {
+    page! { fragment::<Theme>(row_key(id)) {
+        Label { text: "详情"; }
+        if model.can_save {
+            Button { text: "保存"; activated => Msg::Save(id); }
+        }
+    }}
+}
+```
+
+带动作的 `scene` 同时实现 `Scene` 和 `ActionRoute<Msg>`，可从 `App::on_action` 调用 `.dispatch(event)`；带动作的 `children(ui)` 在成功挂载后返回一个解码闭包。需要分别构建和分发的可复用部分优先用 `fragment`。只被动作引用的 `let` 在解码时读取当前模型，不会把对应字段加入布局的订阅范围；只在构建时分配的文本和节点装饰也不会在解码时执行。
+
+**接入控件交互。** 把 `interactions` 写在 `impl App` 内。只生成声明过的钩子。指针、滚动和手势返回 `Option<Msg>`，业务更新仍在 `update`；借用的文本可以直接传给编辑器并返回 `Option<Change>`。`text` 和 `transform` 自动用相同的键和守卫生成资格检查，因此它们的 `if` 只应依赖模型和目标键。
+
+```rust
+page! { interactions(m) {
+    pointer(KEYBOARD, ev) => Some(Msg::Keyboard(ev));
+    scroll(LIST, y) => Some(Msg::Scroll(y));
+    text(EDITOR, input, _) if m.editing => Some(Fields::Editor.edit(m, |e| e.apply(input)));
+    text_target(KEYBOARD) => EDITOR;
+    animate(SHEET) => &mut m.sheet;
+}}
+```
+
+| 交互 | 可用声明 |
+|---|---|
+| 输入与导航 | `action`（自行组合 `App::view` 时使用）、`back`、`pointer`、`transform`、`text`、`text_message`、`text_target`、`focus_lost`、`tab_key` |
+| 滚动 | `scroll`、`scroll_controller`、`pre_scroll`、`overscroll`、`scroll_update` |
+| 布局与绘制 | `layout`、`layout_committed`、`measure`、`layout_custom`、`paint`、`paint_override`、`sources` |
+| 页面生命周期 | `page_id`、`page_restore`、`page_committed` |
+| 动画与时钟 | `animate`、`animate_with`、`paint_only`、`animation_change`、`deadline`、`timer` |
+
+参数顺序与 `App` 对应钩子相同，省去模型参数；同一钩子的匹配项按声明顺序处理。`text` 直接更新模型；未匹配的文本可通过 `text_message` 返回业务消息，交给 `update`。`layout` 自动启用自适应布局，声明嵌套滚动处理时自动启用相应回调。`apply: model.swipe_back.attach(interactive);` 在节点挂载后把该节点的键传给控制器。设备输入采集、显示驱动和绘制原语使用原有 Rust 接口。
+
+[完整设备应用](../templates/device-ui/src/lib.rs) · [可运行的动态列表与组合控件消费者](../checks/capacity-consumer/tests/page_dsl.rs) · [属性和容量规划](capacity.md)
 
 ### 同一个控件有多个输出
 

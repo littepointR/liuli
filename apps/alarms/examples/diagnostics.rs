@@ -17,9 +17,21 @@ struct Model {
     extra_rows: u32,
 }
 
+page! { page DIAGNOSTICS(Key(1)) {
+    theme_id: model.revision;
+    Stack(Key(2)) {
+        width: Fill; height: Fill;
+        Button(Key(11)) { props: Theme::DARK.control(); }
+        // The transparent overlay deliberately claims hits meant for button 11.
+        Label(Key(12)) { props: NodeProps::new(); width: Fill; height: Fill; clickable: true; }
+    }
+    show liuli::component::Bounded::<8>::rows(Key(100), 0..model.extra_rows,
+        |i| liuli::component::leaf(Key(100 + i), NodeKind::Label, NodeProps::new));
+}}
+
 impl App for Fixture {
     type Model = Model;
-    type ViewState = ();
+    DIAGNOSTICS!();
     type Msg = Message;
 
     fn update(model: &mut Model, msg: Message, _: InstantMs) -> Change {
@@ -30,44 +42,6 @@ impl App for Fixture {
             Message::Overflow => model.extra_rows = 64,
         }
         Change::View
-    }
-
-    fn view(model: &Model) -> impl Scene {
-        let fill = NodeProps {
-            width: Length::Fill(1),
-            height: Length::Fill(1),
-            ..NodeProps::new()
-        };
-        layout(
-            Key(1),
-            Props::new()
-                .size(Length::Fill(1), Length::Fill(1))
-                .theme_id(model.revision),
-            move |ui| {
-                ui.stack(Key(2), fill, |layers| {
-                    layers.leaf(Key(11), NodeKind::Button, Theme::DARK.control())?;
-                    // A transparent overlay mistakenly claims hits meant for button 11.
-                    layers.leaf(
-                        Key(12),
-                        NodeKind::Label,
-                        NodeProps {
-                            clickable: true,
-                            ..fill
-                        },
-                    )
-                })?;
-                ui.show(liuli::component::Bounded::<8>::rows(
-                    Key(100),
-                    0..model.extra_rows,
-                    |i| liuli::component::leaf(Key(100 + i), NodeKind::Label, NodeProps::new),
-                ))?;
-                Ok(())
-            },
-        )
-    }
-
-    fn on_action(_: &Model, _: UiAction) -> Option<Message> {
-        None
     }
 
     fn page_id(_: &Model) -> u8 {

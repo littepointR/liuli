@@ -160,19 +160,22 @@ pub(super) fn loaded(
 }
 fn transport(ui: &mut ThemedUi<'_, '_, '_>, values: OutputValues<'_>) -> Result<(), BuildError> {
     let t = ui.theme();
-    ui.row(Key(454), row_props(t), |row| {
-        const PLAY: Output = output!(
-            widget(NodeKind::Button),
-            [state = Clock::Playing.source()],
-            LeafUpdate::new().text(format_args!(
-                "{}",
-                if state.is_some() { "Pause" } else { "Play" }
-            ))
-        );
-        row.raw()
-            .output(Key(90), t.button(V::Primary).into(), values, &PLAY)?;
-        link(row, Page::Feedback, "New take", V::Secondary)
-    })
+    const PLAY: Output = output!(
+        widget(NodeKind::Button),
+        [state = Clock::Playing.source()],
+        LeafUpdate::new().text(format_args!(
+            "{}",
+            if state.is_some() { "Pause" } else { "Play" }
+        ))
+    );
+    page! { children(ui.raw()) {
+        values: values;
+        Row(Key(454)) {
+            props: row_props(t); monochrome: t.is_monochrome();
+            Button(Key(90)) { props: t.button(V::Primary).into(); output: &PLAY; }
+            mount |ui| link(&mut ThemedUi::new(ui, t), Page::Feedback, "New take", V::Secondary);
+        }
+    }}
 }
 fn deck_tools(
     ui: &mut ThemedUi<'_, '_, '_>,
@@ -214,10 +217,13 @@ fn deck_tools(
         },
     )?;
     ui.raw().bind_output(Key(456), values, &WAVEFORM)?;
-    ui.row(Key(457), row_props(t), |r| {
-        link(r, Page::Depth, "Sleeve", V::Surface)?;
-        link(r, Page::Motion, "Fade", V::Surface)
-    })
+    page! { children(ui.raw()) {
+        Row(Key(457)) {
+            props: row_props(t); monochrome: t.is_monochrome();
+            mount |ui| link(&mut ThemedUi::new(ui, t), Page::Depth, "Sleeve", V::Surface);
+            mount |ui| link(&mut ThemedUi::new(ui, t), Page::Motion, "Fade", V::Surface);
+        }
+    }}
 }
 
 // A repeatable waveform thumbnail for each simulated tape. Each column is a single paint command.
@@ -263,45 +269,49 @@ pub(super) fn deck(
 ) -> Result<(), BuildError> {
     if m.landscape {
         let ui_panel = ui.theme().card();
-        ui.row(Key(460), group(), |row| {
-            row.container(
-                Key(461),
-                NodeKind::Column,
-                NodeProps {
-                    width: Length::Fill(6),
-                    ..group()
-                },
-                |left| loaded(left, m, values),
-            )?;
-            row.container(
-                Key(462),
-                NodeKind::Column,
-                NodeProps {
-                    width: Length::Fill(4),
-                    padding: EdgeInsets::all(12),
-                    ..ui_panel
-                },
-                |right| {
-                    right.title(Key(463), TextRef::Static("Transport"))?;
-                    transport(right, values)?;
-                    deck_tools(right, m, values)
-                },
-            )
-        })?;
-        ui.row(Key(466), row_props(ui.theme()), |line| {
-            const LAST_CUE: Output =
-                text_output!([cue = StudioField::LastCue.source()], "{}", CueText(cue));
-            let caption = line.theme().caption();
-            line.raw().output(Key(464), caption, values, &LAST_CUE)?;
-            line.button_props(
-                Key(30),
-                line.theme()
-                    .button_state(V::Outline, m.enabled)
-                    .width(Length::Px(140))
-                    .text(TextRef::Static("Drop cue"))
-                    .icon(pages::ICONS[m.icon].0),
-            )
-        })
+        let t = ui.theme();
+        page! { children(ui.raw()) {
+            Row(Key(460)) {
+                props: group(); monochrome: t.is_monochrome();
+                Column(Key(461)) {
+                    props: NodeProps {
+                        width: Length::Fill(6),
+                        ..group()
+                    };
+                    monochrome: t.is_monochrome();
+                    mount |ui| loaded(&mut ThemedUi::new(ui, t), m, values);
+                }
+                Column(Key(462)) {
+                    props: NodeProps {
+                        width: Length::Fill(4),
+                        padding: EdgeInsets::all(12),
+                        ..ui_panel
+                    };
+                    monochrome: t.is_monochrome();
+                    Label(Key(463)) { props: t.title(); text: TextRef::Static("Transport"); }
+                    mount |ui| transport(&mut ThemedUi::new(ui, t), values);
+                    mount |ui| deck_tools(&mut ThemedUi::new(ui, t), m, values);
+                }
+            }
+        }}?;
+        const LAST_CUE: Output =
+            text_output!([cue = StudioField::LastCue.source()], "{}", CueText(cue));
+        page! { children(ui.raw()) {
+            values: values;
+            Row(Key(466)) {
+                props: row_props(t); monochrome: t.is_monochrome();
+                let caption = t.caption();
+                Label(Key(464)) { props: caption; output: &LAST_CUE; }
+                mount |ui| ThemedUi::new(ui, t).button_props(
+                    Key(30),
+                    t
+                        .button_state(V::Outline, m.enabled)
+                        .width(Length::Px(140))
+                        .text(TextRef::Static("Drop cue"))
+                        .icon(pages::ICONS[m.icon].0),
+                );
+            }
+        }}
     } else {
         loaded(ui, m, values)?;
         transport(ui, values)?;
@@ -379,10 +389,14 @@ pub(super) fn mixer(
     };
     let patch = |ui: &mut ThemedUi<'_, '_, '_>| {
         ui.caption(Key(22), TextRef::Static("Signal path"))?;
-        ui.row(Key(467), row_props(ui.theme()), |r| {
-            link(r, Page::Choices, "Routing", V::Surface)?;
-            link(r, Page::Data, "Line check", V::Surface)
-        })?;
+        let t = ui.theme();
+        page! { children(ui.raw()) {
+            Row(Key(467)) {
+                props: row_props(t); monochrome: t.is_monochrome();
+                mount |ui| link(&mut ThemedUi::new(ui, t), Page::Choices, "Routing", V::Surface);
+                mount |ui| link(&mut ThemedUi::new(ui, t), Page::Data, "Line check", V::Surface);
+            }
+        }}?;
         link(ui, Page::Image, "Deck artwork", V::Outline)
     };
     if m.landscape {

@@ -74,16 +74,13 @@ fn build_keyboard(
     ui: &mut Children<'_, '_>,
 ) -> Result<(), BuildError> {
     if model.viewport.height < 380 {
-        return ui.scroll_y(
-            Key(739),
-            NodeProps::new()
-                .width(Length::Fill(1))
-                .height(Length::Fill(1))
-                .gap(6)
-                .accent(theme.accent)
-                .scroll_policy(theme.scroll_policy(ScrollPolicy::FREE)),
-            |inner| build_keyboard_inner(model, theme, inner),
-        );
+        return page! { children(ui) {
+            ScrollY(Key(739)) {
+                width: Fill; height: Fill; gap: 6; accent: theme.accent;
+                scroll_policy: theme.scroll_policy(ScrollPolicy::FREE);
+                mount |ui| build_keyboard_inner(model, theme, ui);
+            }
+        }};
     }
     build_keyboard_inner(model, theme, ui)
 }
@@ -104,53 +101,38 @@ fn build_keyboard_inner(
         theme,
     )?;
 
-    ui.row(
-        Key(746),
-        NodeProps::new()
-            .width(Length::Fill(1))
-            .height(Length::Content)
-            .gap(6),
-        |r| {
+    page! { children(ui) {
+        Row(Key(746)) {
+            width: Fill; height: Content; gap: 6;
             let mode_str = match model.ime_ctrl.ime.mode() {
                 InputMode::ZhPinyin | InputMode::ZhT9 => "拼音 / EN",
                 _ => "EN / 拼音",
             };
-            r.button(
-                Key(742),
-                model
-                    .styled_button(ButtonVariant::Secondary, theme)
-                    .width(Length::Fill(1))
-                    .height(Length::Px(28))
-                    .padding(EdgeInsets::ZERO)
-                    .font(FontId::Small12)
-                    .text(TextRef::Static(mode_str)),
-            )?;
-            r.button(
-                Key(743),
-                model
-                    .styled_button(ButtonVariant::Outline, theme)
-                    .width(Length::Content)
-                    .height(Length::Px(28))
-                    .padding(EdgeInsets::symmetric(btn_px, 0))
-                    .font(FontId::Small12)
-                    .text(TextRef::Static(c.ime_clear)),
-            )?;
-            #[cfg(feature = "enhanced")]
-            if r.optional(model.shaped.is_some()) {
-                r.button(
-                    Key(744),
-                    model
-                        .styled_button(ButtonVariant::Surface, theme)
-                        .width(Length::Content)
-                        .height(Length::Px(28))
-                        .padding(EdgeInsets::symmetric(btn_px, 0))
-                        .font(FontId::Small12)
-                        .text(TextRef::Static(c.script_next)),
-                )?;
+            Button(Key(742)) {
+                props: model.styled_button(ButtonVariant::Secondary, theme).into();
+                width: Fill; height: Px(28); padding: EdgeInsets::ZERO; font: FontId::Small12;
+                text: TextRef::Static(mode_str);
             }
-            Ok(())
-        },
-    )?;
+            Button(Key(743)) {
+                props: model.styled_button(ButtonVariant::Outline, theme).into();
+                width: Content; height: Px(28); padding: EdgeInsets::symmetric(btn_px, 0);
+                font: FontId::Small12; text: TextRef::Static(c.ime_clear);
+            }
+            mount |_row| {
+                #[cfg(feature = "enhanced")]
+                page! { children(_row) {
+                    if model.shaped.is_some() {
+                        Button(Key(744)) {
+                            props: model.styled_button(ButtonVariant::Surface, theme).into();
+                            width: Content; height: Px(28); padding: EdgeInsets::symmetric(btn_px, 0);
+                            font: FontId::Small12; text: TextRef::Static(c.script_next);
+                        }
+                    }
+                }}?;
+                Ok(())
+            };
+        }
+    }}?;
 
     #[cfg(feature = "enhanced")]
     if ui.optional(model.shaped.is_some()) {
@@ -187,16 +169,13 @@ fn build_pickers(
     ui: &mut Children<'_, '_>,
 ) -> Result<(), BuildError> {
     if model.viewport.height < 380 {
-        return ui.scroll_y(
-            Key(748),
-            NodeProps::new()
-                .width(Length::Fill(1))
-                .height(Length::Fill(1))
-                .gap(6)
-                .accent(theme.accent)
-                .scroll_policy(theme.scroll_policy(ScrollPolicy::FREE)),
-            |inner| build_pickers_inner(model, theme, inner),
-        );
+        return page! { children(ui) {
+            ScrollY(Key(748)) {
+                width: Fill; height: Fill; gap: 6; accent: theme.accent;
+                scroll_policy: theme.scroll_policy(ScrollPolicy::FREE);
+                mount |ui| build_pickers_inner(model, theme, ui);
+            }
+        }};
     }
     build_pickers_inner(model, theme, ui)
 }
@@ -224,67 +203,29 @@ fn build_pickers_inner(
             .height(Length::Content)
             .gap(8),
         |r| {
-            r.column(
-                Key(753),
-                Props::new()
-                    .width(Length::Fill(1))
-                    .height(Length::Content)
-                    .gap(6),
-                |col| {
-                    dropdown_with_presence(
-                        col,
-                        [Key(750), Key(751), Key(752)],
-                        755,
-                        &baud_refs,
-                        model.dropdown,
-                        &model.dropdown_presence,
-                        theme,
-                    )
-                },
-            )?;
-            r.row(
-                Key(759),
-                NodeProps::new()
-                    .width(Length::Fill(1))
-                    .height(Length::Content)
-                    .gap(6)
-                    .align_cross(Align::Center),
-                |roll| {
-                    roller(
-                        roll,
-                        Key(760),
-                        Length::Fill(1),
-                        roller_h,
-                        model.roller,
-                        theme,
-                    )?;
-                    roll.column(
-                        Key(763),
-                        Props::new()
-                            .width(Length::Px(58))
-                            .height(Length::Content)
-                            .gap(6),
-                        |btns| {
-                            btns.button(
-                                Key(761),
-                                model
-                                    .styled_button(ButtonVariant::Secondary, theme)
-                                    .height(Length::Px(28))
-                                    .padding(EdgeInsets::ZERO)
-                                    .text(TextRef::Static("-")),
-                            )?;
-                            btns.button(
-                                Key(762),
-                                model
-                                    .styled_button(ButtonVariant::Primary, theme)
-                                    .height(Length::Px(28))
-                                    .padding(EdgeInsets::ZERO)
-                                    .text(TextRef::Static("+")),
-                            )
-                        },
-                    )
-                },
-            )
+            page! { children(r) {
+                Column(Key(753)) {
+                    width: Fill; height: Content; gap: 6;
+                    mount dropdown_with_presence([Key(750), Key(751), Key(752)], 755, &baud_refs, model.dropdown, &model.dropdown_presence, theme);
+                }
+            }}?;
+            page! { children(r) {
+                Row(Key(759)) {
+                    width: Fill; height: Content; gap: 6; align_cross: Align::Center;
+                    mount roller(Key(760), Length::Fill(1), roller_h, model.roller, theme);
+                    Column(Key(763)) {
+                        width: Px(58); height: Content; gap: 6;
+                        Button(Key(761)) {
+                            props: model.styled_button(ButtonVariant::Secondary, theme).into();
+                            height: Px(28); padding: EdgeInsets::ZERO; text: "-";
+                        }
+                        Button(Key(762)) {
+                            props: model.styled_button(ButtonVariant::Primary, theme).into();
+                            height: Px(28); padding: EdgeInsets::ZERO; text: "+";
+                        }
+                    }
+                }
+            }}
         },
     )?;
 
@@ -297,32 +238,18 @@ fn build_pickers_inner(
         theme,
     )?;
 
-    ui.row(
-        Key(247),
-        NodeProps::new()
-            .width(Length::Fill(1))
-            .height(Length::Content)
-            .gap(6),
-        |r| {
-            for (k, lbl, v) in [
-                (241u32, c.editor_actions[0], ButtonVariant::Primary),
-                (242, c.editor_actions[1], ButtonVariant::Secondary),
-                (246, c.editor_actions[2], ButtonVariant::Outline),
-            ] {
-                r.button(
-                    Key(k),
-                    model
-                        .styled_button(v, theme)
-                        .width(Length::Fill(1))
-                        .height(Length::Px(28))
-                        .padding(EdgeInsets::ZERO)
-                        .font(FontId::Small12)
-                        .text(TextRef::Static(lbl)),
-                )?;
+    page! { children(ui) {
+        Row(Key(247)) {
+            width: Fill; height: Content; gap: 6;
+            for i in 0..3 {
+                let (key, variant) = [(241, ButtonVariant::Primary), (242, ButtonVariant::Secondary), (246, ButtonVariant::Outline)][i];
+                Button(Key(key)) {
+                    props: model.styled_button(variant, theme).into(); width: Fill; height: Px(28);
+                    padding: 0; font: FontId::Small12; text: TextRef::Static(c.editor_actions[i]);
+                }
             }
-            Ok(())
-        },
-    )
+        }
+    }}
 }
 
 fn build_structured(
@@ -331,16 +258,13 @@ fn build_structured(
     ui: &mut Children<'_, '_>,
 ) -> Result<(), BuildError> {
     if model.scrollable() || model.viewport.height < 420 {
-        return ui.scroll_y(
-            Key(770),
-            NodeProps::new()
-                .width(Length::Fill(1))
-                .height(Length::Fill(1))
-                .gap(6)
-                .accent(theme.accent)
-                .scroll_policy(theme.scroll_policy(ScrollPolicy::FREE)),
-            |inner| build_structured_inner(model, theme, inner),
-        );
+        return page! { children(ui) {
+            ScrollY(Key(770)) {
+                width: Fill; height: Fill; gap: 6; accent: theme.accent;
+                scroll_policy: theme.scroll_policy(ScrollPolicy::FREE);
+                mount |ui| build_structured_inner(model, theme, ui);
+            }
+        }};
     }
     build_structured_inner(model, theme, ui)
 }

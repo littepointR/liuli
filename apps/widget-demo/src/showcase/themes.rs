@@ -256,36 +256,25 @@ pub fn build(
         )?;
 
         if mono_mode {
-            st.row(
-                Key(268),
-                NodeProps::new()
-                    .width(Length::Fill(1))
-                    .height(Length::Content)
-                    .gap(6),
-                |r| {
-                    r.output(
-                        Key(262),
-                        theme.button(ButtonVariant::Primary).into(),
-                        values,
-                        &MONO_HITS,
-                    )?;
-                    r.button(
-                        Key(263),
-                        theme
-                            .button(if model.theme_stage_checked {
-                                ButtonVariant::Primary
-                            } else {
-                                ButtonVariant::Secondary
-                            })
-                            .checked(model.theme_stage_checked)
-                            .text(TextRef::Static(if zh {
-                                "切换状态"
-                            } else {
-                                "Toggle State"
-                            })),
-                    )
-                },
-            )?;
+            page! { children(st) {
+                values: values;
+                Row(Key(268)) {
+                    width: Fill; height: Content; gap: 6;
+                    Button(Key(262)) { props: theme.button(ButtonVariant::Primary).into();
+                        output: &MONO_HITS;
+                    }
+                    Button(Key(263)) {
+                        props: (theme
+                        .button(if model.theme_stage_checked {
+                            ButtonVariant::Primary
+                        } else {
+                            ButtonVariant::Secondary
+                        })).into();
+                        checked: model.theme_stage_checked;
+                        text: TextRef::Static(if zh { "切换状态" } else { "Toggle State" });
+                    }
+                }
+            }}?;
         } else {
             match active_design {
                 DemoTheme::Liuli | DemoTheme::Md1 => {
@@ -336,43 +325,25 @@ pub fn build(
                     )?;
                 }
                 DemoTheme::Md2 => {
-                    st.row(
-                        Key(268),
-                        NodeProps::new()
-                            .width(Length::Fill(1))
-                            .height(Length::Content)
-                            .gap(10),
-                        |r| {
-                            r.leaf(
-                                Key(262),
-                                NodeKind::Button,
-                                with_ink_ripple(
+                    page! { children(st) {
+                        Row(Key(268)) {
+                            width: Fill; height: Content; gap: 10;
+                            Button(Key(262)) {
+                                props: with_ink_ripple(
                                     theme.button(ButtonVariant::Primary).into(),
                                     theme.on_accent,
                                     240,
-                                )
-                                .text(TextRef::Static(if zh {
-                                    "切块按钮"
-                                } else {
-                                    "Cut Button"
-                                })),
-                            )?;
-                            r.decorate(Key(262), md2::cut_button_surface(variant))?;
-                            r.leaf(
-                                Key(263),
-                                NodeKind::Button,
-                                theme
-                                    .control()
-                                    .border(theme.border, 0)
-                                    .with_parts(md2::outlined_input_parts())
-                                    .text(TextRef::Static(if zh {
-                                        "文本输入"
-                                    } else {
-                                        "Outlined Field"
-                                    })),
-                            )
-                        },
-                    )?;
+                                );
+                                text: TextRef::Static(if zh { "切块按钮" } else { "Cut Button" });
+                            }
+                            mount |ui| ui.decorate(Key(262), md2::cut_button_surface(variant));
+                            Button(Key(263)) {
+                                props: theme.control();
+                                border: (theme.border, 0); parts: md2::outlined_input_parts();
+                                text: TextRef::Static(if zh { "文本输入" } else { "Outlined Field" });
+                            }
+                        }
+                    }}?;
                 }
                 DemoTheme::Md3 => {
                     let pill = theme.button(ButtonVariant::Primary).radius(18);
@@ -420,65 +391,37 @@ pub fn build(
                     )?;
                 }
                 DemoTheme::Ios => {
-                    st.row(
-                        Key(268),
-                        NodeProps::new()
-                            .width(Length::Fill(1))
-                            .height(Length::Content)
-                            .gap(10)
-                            .align_cross(Align::Center),
-                        |r| {
-                            r.button(
-                                Key(262),
-                                theme.button(ButtonVariant::Primary).radius(14).text(
-                                    TextRef::Static(if zh {
-                                        "高亮色块"
-                                    } else {
-                                        "Squircle Action"
-                                    }),
-                                ),
-                            )?;
-                            r.button(
-                                Key(263),
-                                theme.button(ButtonVariant::Secondary).radius(14).text(
-                                    TextRef::Static(if zh { "透明状态" } else { "Vibrancy" }),
-                                ),
-                            )
-                        },
-                    )?;
+                    page! { children(st) {
+                        Row(Key(268)) {
+                            width: Fill; height: Content; gap: 10; align_cross: Align::Center;
+                            Button(Key(262)) {
+                                props: theme.button(ButtonVariant::Primary).into(); radius: 14;
+                                text: TextRef::Static(if zh { "高亮色块" } else { "Squircle Action" });
+                            }
+                            Button(Key(263)) {
+                                props: theme.button(ButtonVariant::Secondary).into(); radius: 14;
+                                text: TextRef::Static(if zh { "透明状态" } else { "Vibrancy" });
+                            }
+                        }
+                    }}?;
                 }
                 DemoTheme::Fluent => {
-                    st.row(
-                        Key(268),
-                        NodeProps::new()
-                            .width(Length::Fill(1))
-                            .height(Length::Content)
-                            .padding(EdgeInsets::all(8))
-                            .gap(10)
-                            .radius(theme.shape.radius_md)
-                            .bg(theme.colors.surface_floating)
-                            .border(theme.border, 1),
-                        |r| {
-                            r.button(
-                                Key(262),
-                                theme
-                                    .button(ButtonVariant::Surface)
-                                    .text(TextRef::Static(if zh {
-                                        "近点高亮"
-                                    } else {
-                                        "Reveal Border"
-                                    })),
-                            )?;
-                            r.set_proximity_hover(Key(262), 72)?;
-                            r.button(
-                                Key(263),
-                                theme.button(ButtonVariant::Secondary).text(TextRef::Static(
-                                    if zh { "明亮色块" } else { "Top-Lit Rim" },
-                                )),
-                            )?;
-                            r.set_proximity_hover(Key(263), 72)
-                        },
-                    )?;
+                    page! { children(st) {
+                        Row(Key(268)) {
+                            width: Fill; height: Content; padding: 8; gap: 10; radius: theme.shape.radius_md;
+                            bg: theme.colors.surface_floating; border: (theme.border, 1);
+                            Button(Key(262)) {
+                                props: theme.button(ButtonVariant::Surface).into();
+                                text: TextRef::Static(if zh { "近点高亮" } else { "Reveal Border" });
+                            }
+                            mount |ui| ui.set_proximity_hover(Key(262), 72);
+                            Button(Key(263)) {
+                                props: theme.button(ButtonVariant::Secondary).into();
+                                text: TextRef::Static( if zh { "明亮色块" } else { "Top-Lit Rim" }, );
+                            }
+                            mount |ui| ui.set_proximity_hover(Key(263), 72);
+                        }
+                    }}?;
                     #[cfg(feature = "enhanced")]
                     if !model.reveal_anim.running()
                         && model.rendered_modal() == super::ModalKind::None

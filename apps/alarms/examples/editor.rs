@@ -29,20 +29,10 @@ impl<'a> App for Editing<'a> {
             (source.index() == CONTENT.index()).then(|| SourceValue::scalar(field.revision_ref()))
         },
         |_, values, out| {
-            out.root(Key(1), Props::new(), |ui| {
-                ui.output(
-                    FIELD,
-                    NodeProps {
-                        width: Length::Px(240),
-                        height: Length::Px(48),
-                        focusable: true,
-                        clickable: true,
-                        ..NodeProps::new()
-                    },
-                    values,
-                    &FIELD_IMAGE,
-                )
-            })
+            page! { scene(Key(1)) {
+                values: values; width: Content; height: Content;
+                Custom(FIELD) { width: Px(240); height: Px(48); focusable: true; clickable: true; output: &FIELD_IMAGE; }
+            }}.build(out)
         },
     ));
     fn paint_model(

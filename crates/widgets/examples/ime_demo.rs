@@ -49,9 +49,21 @@ const STATUS: Output = text_output!([ref keys = Fields::Mode.source(), done = Fi
 
 struct ImeDemoApp;
 
+page! { page IME(Key(1)) {
+    padding: 6; bg: model.theme.background;
+    Column(Key(2)) {
+        width: Fill; height: Fill; gap: 6;
+        Label(Key(3)) { fg: model.theme.text_muted; font: FontId::Small12; width: Fill; height: Px(16); output: &STATUS; }
+        Custom(KEY_INPUT) { props: text_box_props(&model.theme); output: &EDITOR; }
+        Label(Key(4)) { width: Fill; height: Fill; }
+        mount soft_keyboard(KEY_KEYBOARD, &model.ime, 146, model.theme);
+        bind KEY_KEYBOARD => &KEYBOARD;
+    }
+}}
+
 impl App for ImeDemoApp {
     type Model = DemoModel;
-    type ViewState = ();
+    IME!(model(Fields::read));
     type Msg = ImeMsg;
 
     fn update(model: &mut Self::Model, msg: Self::Msg, _now: InstantMs) -> Change {
@@ -74,74 +86,16 @@ impl App for ImeDemoApp {
         }
     }
 
-    const OUTPUT_VIEW: Option<OutputView<DemoModel, ()>> =
-        Some(OutputView::model(Fields::read, |model, values, out| {
-            let t = model.theme;
-            out.root(
-                Key(1),
-                Props::new()
-                    .width(Length::Fill(1))
-                    .height(Length::Fill(1))
-                    .padding(EdgeInsets::all(6))
-                    .bg(t.background),
-                move |root| {
-                    root.column(
-                        Key(2),
-                        Props::new()
-                            .width(Length::Fill(1))
-                            .height(Length::Fill(1))
-                            .gap(6),
-                        |col| {
-                            col.output(
-                                Key(3),
-                                NodeProps {
-                                    fg: t.text_muted,
-                                    font: FontId::Small12,
-                                    width: Length::Fill(1),
-                                    height: Length::Px(16),
-                                    ..NodeProps::new()
-                                },
-                                values,
-                                &STATUS,
-                            )?;
-                            col.output(KEY_INPUT, text_box_props(&t), values, &EDITOR)?;
-                            col.label(
-                                Key(4),
-                                Props::new().width(Length::Fill(1)).height(Length::Fill(1)),
-                            )?;
-                            soft_keyboard(col, KEY_KEYBOARD, &model.ime, 146, t)?;
-                            col.bind_output(KEY_KEYBOARD, values, &KEYBOARD)
-                        },
-                    )
-                },
-            )
-        }));
-
     fn custom_view_sources(_model: &Self::Model, _: Key) -> u32 {
         // Each editor/keyboard binding includes every mutable input to its painter.
         0
     }
 
-    fn accepts_text(_model: &Self::Model, key: Key) -> bool {
-        key == KEY_INPUT
-    }
-
-    fn update_text(
-        model: &mut Self::Model,
-        _: Key,
-        input: TextInput<'_>,
-        _: InstantMs,
-    ) -> Option<Change> {
-        Some(Fields::Editor.edit(model, |editor| editor.apply(input)))
-    }
-
-    fn on_pointer(_model: &Self::Model, key: Key, ev: PointerEvent) -> Option<Self::Msg> {
-        match key {
-            KEY_INPUT => Some(ImeMsg::TextBoxPointer(ev)),
-            KEY_KEYBOARD => Some(ImeMsg::KeyboardPointer(ev)),
-            _ => None,
-        }
-    }
+    page! { interactions(model) {
+        text(KEY_INPUT, input, _) => Some(Fields::Editor.edit(model, |editor| editor.apply(input)));
+        pointer(KEY_INPUT, ev) => Some(ImeMsg::TextBoxPointer(ev));
+        pointer(KEY_KEYBOARD, ev) => Some(ImeMsg::KeyboardPointer(ev));
+    }}
 
     fn paint_model(
         model: &Self::Model,
@@ -158,10 +112,6 @@ impl App for ImeDemoApp {
             KEY_KEYBOARD => paint_soft_keyboard(&model.ime, &DEFAULT_PINYIN_DICT, props, canvas),
             _ => Ok(()),
         }
-    }
-
-    fn on_action(_model: &Self::Model, _event: UiAction) -> Option<Self::Msg> {
-        None
     }
 }
 

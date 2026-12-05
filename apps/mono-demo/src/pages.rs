@@ -282,55 +282,32 @@ pub fn build_view(
     let is_micro = liuli_widgets::ViewportClass::from_size(m.viewport).is_micro();
     let body_pad = if is_micro { 1 } else { 4 };
     let gap = if is_micro { 1 } else { t.spacing() };
-    layout(
-        KEY_ROOT,
-        Props::new()
-            .size(Length::Fill(1), Length::Fill(1))
-            .bg(t.background)
-            .monochrome(t.is_monochrome()),
-        move |ui| {
-            ui.column(
-                KEY_SHELL,
-                Props::new()
-                    .size(Length::Fill(1), Length::Fill(1))
-                    .padding(EdgeInsets::symmetric(body_pad, 0))
-                    .gap(gap)
-                    .align_cross(Align::Stretch),
-                |shell| {
-                    tab_strip(
-                        shell,
-                        KEY_TAB_BAR,
-                        TABS,
-                        m.page.tab_key(),
-                        liuli_widgets::TabLayout::Scroll,
-                        t,
-                    )?;
-                    shell.stack(
-                        KEY_PAGE_BODY,
-                        NodeProps::new()
-                            .width(Length::Fill(1))
-                            .height(Length::Fill(1))
-                            .align_cross(Align::Stretch),
-                        |body| match body
-                            .variant_with(m.page, MonoPage::ALL.len(), |i| MonoPage::ALL[i])
-                        {
-                            MonoPage::Ctl => build_ctl(body, m, t, values),
-                            MonoPage::Sel => build_sel(body, m, t, values),
-                            MonoPage::Num => build_num(body, m, t, values),
-                            MonoPage::Clk => build_clk(body, m, t, values),
-                            MonoPage::Txt => build_txt(body, m, t, values),
-                            MonoPage::Vis => build_vis(body, m, t, values),
-                            MonoPage::Nav => build_nav(body, m, t, values),
-                        },
-                    )?;
-                    if m.page_slide.offset_px != 0 {
-                        shell.set_offset(KEY_PAGE_BODY, m.page_slide.offset_px, 0)?;
-                    }
-                    Ok(())
-                },
-            )
-        },
-    )
+    page! { scene(KEY_ROOT) {
+        values: values;
+        bg: t.background;
+        monochrome: t.is_monochrome();
+        Column(KEY_SHELL) {
+            width: Fill; height: Fill;
+            padding: EdgeInsets::symmetric(body_pad, 0);
+            gap: gap;
+            align_cross: Align::Stretch;
+            mount tab_strip(KEY_TAB_BAR, TABS, m.page.tab_key(), liuli_widgets::TabLayout::Scroll, t);
+            Stack(KEY_PAGE_BODY) {
+                width: Fill; height: Fill;
+                align_cross: Align::Stretch;
+                offset: (m.page_slide.offset_px, 0);
+                match m.page {
+                    MonoPage::Ctl => { mount build_ctl(m, t, values); }
+                    MonoPage::Sel => { mount build_sel(m, t, values); }
+                    MonoPage::Num => { mount build_num(m, t, values); }
+                    MonoPage::Clk => { mount build_clk(m, t, values); }
+                    MonoPage::Txt => { mount build_txt(m, t, values); }
+                    MonoPage::Vis => { mount build_vis(m, t, values); }
+                    MonoPage::Nav => { mount build_nav(m, t, values); }
+                }
+            }
+        }
+    }}
     .build(out)
 }
 
@@ -339,29 +316,16 @@ fn page_scroll(
     t: &Theme,
     f: impl FnOnce(&mut Children<'_, '_>) -> Result<(), BuildError>,
 ) -> Result<(), BuildError> {
-    ui.scroll_y(
-        KEY_PAGE_SCROLL,
-        NodeProps {
-            scroll: Some(t.scroll_policy(ScrollPolicy::FREE)),
-            width: Length::Fill(1),
-            height: Length::Fill(1),
-            accent: t.accent,
-            parts: t.parts.resolve(WidgetClass::SCROLLBAR),
-            ..NodeProps::new()
-        },
-        |sv| {
-            sv.column(
-                KEY_PAGE_COL,
-                Props::new()
-                    .width(Length::Fill(1))
-                    .height(Length::Content)
-                    .padding(EdgeInsets::symmetric(1, 1))
-                    .gap(2)
-                    .align_cross(Align::Stretch),
-                f,
-            )
-        },
-    )
+    page! { children(ui) {
+        ScrollY(KEY_PAGE_SCROLL) {
+            width: Fill; height: Fill; accent: t.accent; scroll_policy: t.scroll_policy(ScrollPolicy::FREE);
+            parts: t.parts.resolve(WidgetClass::SCROLLBAR);
+            Column(KEY_PAGE_COL) {
+                width: Fill; height: Content; padding: EdgeInsets::symmetric(1, 1); gap: 2; align_cross: Align::Stretch;
+                mount |ui| f(ui);
+            }
+        }
+    }}
 }
 
 fn build_ctl(
@@ -377,85 +341,42 @@ fn build_ctl(
         .align_cross(Align::Center);
 
     page_scroll(ui, t, |col| {
-        col.row(KEY_CTL_ROW1, row_props, |r| {
-            compact_btn(
-                r,
-                KEY_CTL_PRI,
-                "Pri",
-                liuli_widgets::ButtonVariant::Primary,
-                t,
-            )?;
-            compact_btn(
-                r,
-                KEY_CTL_OUT,
-                "Out",
-                liuli_widgets::ButtonVariant::Outline,
-                t,
-            )?;
-            compact_btn(
-                r,
-                KEY_CTL_INV,
-                if m.variant.is_dark() { "D/L" } else { "L/D" },
-                liuli_widgets::ButtonVariant::Ghost,
-                t,
-            )
-        })?;
-        col.row(KEY_CTL_ROW2, row_props, |r| {
-            r.output(KEY_CTL_TOGGLE, t.toggle(false), values, &TOGGLE)?;
-            r.output(
-                KEY_CTL_SLIDER,
-                NodeProps {
-                    width: Length::Fill(1),
-                    ..t.slider(0)
-                },
-                values,
-                &SLIDER,
-            )
-        })?;
-        col.output(KEY_CTL_PROGRESS, t.progress_bar(0), values, &PROGRESS)?;
-        col.stack(
-            KEY_CTL_CURSOR_STACK,
-            NodeProps::new()
-                .width(Length::Fill(1))
-                .height(Length::Px(u32::from(t.density.control_height.max(15))))
-                .align_cross(Align::Stretch),
-            |st| {
-                st.row(
-                    KEY_CTL_CURSOR_ROW,
-                    NodeProps::new()
-                        .size(Length::Fill(1), Length::Fill(1))
-                        .padding(EdgeInsets::symmetric(2, 0))
-                        .gap(4)
-                        .align_cross(Align::Center),
-                    |r| {
-                        for (idx, lbl) in ["SYS", "BUS", "DMA"].iter().enumerate() {
-                            r.label(
-                                Key(CTL_CURSOR_SLOT_BASE + idx as u32),
-                                Props::new()
-                                    .width(Length::Fill(1))
-                                    .height(Length::Content)
-                                    .fg(t.text)
-                                    .font(FontId::Small12)
-                                    .text_align(TextAlign::Center)
-                                    .text(TextRef::Static(lbl)),
-                            )?;
+        page! { children(col) {
+            values: values;
+            Row(KEY_CTL_ROW1) {
+                props: row_props;
+                mount compact_btn(KEY_CTL_PRI, "Pri", liuli_widgets::ButtonVariant::Primary, t);
+                mount compact_btn(KEY_CTL_OUT, "Out", liuli_widgets::ButtonVariant::Outline, t);
+                mount compact_btn(KEY_CTL_INV, if m.variant.is_dark() { "D/L" } else { "L/D" }, liuli_widgets::ButtonVariant::Ghost, t);
+            }
+            Row(KEY_CTL_ROW2) {
+                props: row_props;
+                Toggle(KEY_CTL_TOGGLE) { props: t.toggle(false); output: &TOGGLE; }
+                Slider(KEY_CTL_SLIDER) {
+                    props: t.slider(0); width: Fill;
+                    output: &SLIDER;
+                }
+            }
+            ProgressBar(KEY_CTL_PROGRESS) { props: t.progress_bar(0); output: &PROGRESS; }
+            Stack(KEY_CTL_CURSOR_STACK) {
+                width: Fill; height: Px(u32::from(t.density.control_height.max(15)));
+                align_cross: Align::Stretch;
+                Row(KEY_CTL_CURSOR_ROW) {
+                    width: Fill; height: Fill; padding: EdgeInsets::symmetric(2, 0); gap: 4;
+                    align_cross: Align::Center;
+                    for idx in 0..3 {
+                        Label(Key(CTL_CURSOR_SLOT_BASE + idx as u32)) {
+                            width: Fill; height: Content; fg: t.text; font: FontId::Small12; text_align: TextAlign::Center;
+                            text: TextRef::Static(["SYS", "BUS", "DMA"][idx]);
                         }
-                        Ok(())
-                    },
-                )?;
-                st.leaf(
-                    KEY_CTL_CURSOR,
-                    NodeKind::Custom,
-                    NodeProps::new()
-                        .size(Length::Fill(1), Length::Fill(1))
-                        .fg(t.text)
-                        .accent(t.accent)
-                        .clickable(true)
-                        .focusable(true),
-                )?;
-                st.bind_output(KEY_CTL_CURSOR, values, &CURSOR)
-            },
-        )?;
+                    }
+                }
+                Custom(KEY_CTL_CURSOR) {
+                    width: Fill; height: Fill; fg: t.text; accent: t.accent; clickable: true;
+                    focusable: true; output: &CURSOR;
+                }
+            }
+        }}?;
         badge_button(
             col,
             [KEY_CTL_BADGE_STACK, KEY_CTL_BADGE_BTN, KEY_CTL_BADGE_LBL],
@@ -465,12 +386,15 @@ fn build_ctl(
             t,
         )?;
         col.bind_output(KEY_CTL_BADGE_LBL, values, &BADGE)?;
-        col.row(KEY_CTL_ROW3, row_props, |r| {
-            ticked_slider(r, KEY_CTL_TICKED, 0..=100, 0, 10, 5, t)?;
-            r.bind_output(KEY_CTL_TICKED, values, &TICKED)?;
-            arc_knob(r, KEY_CTL_KNOB, 28, 0..=100, 0, 5, TextRef::Static("K"), t)?;
-            r.bind_output(KEY_CTL_KNOB, values, &KNOB)
-        })?;
+        page! { children(col) {
+            Row(KEY_CTL_ROW3) {
+                props: row_props;
+                mount ticked_slider(KEY_CTL_TICKED, 0..=100, 0, 10, 5, t);
+                mount |ui| ui.bind_output(KEY_CTL_TICKED, values, &TICKED);
+                mount arc_knob(KEY_CTL_KNOB, 28, 0..=100, 0, 5, TextRef::Static("K"), t);
+                mount |ui| ui.bind_output(KEY_CTL_KNOB, values, &KNOB);
+            }
+        }}?;
         col.row(KEY_CTL_ROW4, row_props, |r| {
             spinner(r, KEY_CTL_SPINNER, 22, m.spinner_phase_ms(), t)?;
             if !t.motion.reduced {
@@ -502,138 +426,79 @@ fn build_sel(
     values: OutputValues<'_>,
 ) -> Result<(), BuildError> {
     let hdr_s = ui.text_fmt(format_args!("Pulls:{}", m.refreshes))?;
-    ui.stack(
-        KEY_SEL_STACK,
-        NodeProps::new()
-            .size(Length::Fill(1), Length::Fill(1))
-            .align_cross(Align::Stretch),
-        |st| {
-            st.scroll_y(
-                KEY_SEL_SCROLL,
-                NodeProps {
+    page! { children(ui) {
+        Stack(KEY_SEL_STACK) {
+            width: Fill; height: Fill; align_cross: Align::Stretch;
+            ScrollY(KEY_SEL_SCROLL) {
+                props: NodeProps {
                     scroll: Some(t.scroll_policy(ScrollPolicy::FREE)),
                     width: Length::Fill(1),
                     height: Length::Fill(1),
                     accent: t.accent,
                     parts: t.parts.resolve(WidgetClass::SCROLLBAR),
                     ..NodeProps::new()
-                },
-                |sv| {
-                    sv.column(
-                        KEY_SEL_COL,
-                        Props::new()
+                };
+                Column(KEY_SEL_COL) {
+                    width: Fill; height: Content; padding: EdgeInsets::symmetric(1, 1); gap: 2;
+                    align_cross: Align::Stretch;
+                    mount |ui| m.pull.indicator_view(ui, KEY_SEL_PULL, KEY_SEL_PULL_LBL, TextRef::Static("Pull"), TextRef::Static("Sync"), t);
+                    mount |ui| m.header.view(
+                        ui,
+                        KEY_SEL_COLLAPSE,
+                        NodeProps::new()
+                            .width(Length::Fill(1))
+                            .bg(t.surface)
+                            .border(t.border, 1)
+                            .padding(EdgeInsets::symmetric(4, 1)),
+                        |hcol, _p| {
+                            ThemedUi::new(hcol, t).caption(KEY_SEL_COLLAPSE_LBL, hdr_s)
+                        },
+                    );
+                    mount checkbox(KEY_SEL_CHECK, TextRef::Static("1-bit Mode"), false, t);
+                    mount |ui| ui.bind_output(KEY_SEL_CHECK, values, &CHECKED);
+                    Row(KEY_SEL_RADIO_ROW) {
+                        width: Fill; height: Content; gap: 2;
+                        Column(Key(219)) {
+                            width: Fill; height: Content;
+                            mount radio(KEY_SEL_RADIO_A, TextRef::Static("R1"), false, t);
+                            mount |ui| ui.bind_output(KEY_SEL_RADIO_A, values, &RADIO_A);
+                        }
+                        Column(Key(218)) {
+                            width: Fill; height: Content;
+                            mount radio(KEY_SEL_RADIO_B, TextRef::Static("R2"), false, t);
+                            mount |ui| ui.bind_output(KEY_SEL_RADIO_B, values, &RADIO_B);
+                        }
+                    }
+                    mount dropdown([
+                        KEY_SEL_DROPDOWN_TRIG,
+                        KEY_SEL_DROPDOWN_WRAP,
+                        KEY_SEL_DROPDOWN_LIST,
+                    ], SEL_DROPDOWN_ITEM_BASE, DROPDOWN_OPTS, m.dropdown, t);
+                    mount roller(KEY_SEL_ROLLER, Length::Fill(1), 36, m.roller, t);
+                    mount |ui| m.swipe.view(
+                        ui,
+                        KEY_SEL_SWIPE,
+                        NodeProps::new()
                             .width(Length::Fill(1))
                             .height(Length::Content)
-                            .padding(EdgeInsets::symmetric(1, 1))
-                            .gap(2)
-                            .align_cross(Align::Stretch),
-                        |col| {
-                            m.pull.indicator_view(
-                                col,
-                                KEY_SEL_PULL,
-                                KEY_SEL_PULL_LBL,
-                                TextRef::Static("Pull"),
-                                TextRef::Static("Sync"),
-                                t,
-                            )?;
-                            m.header.view(
-                                col,
-                                KEY_SEL_COLLAPSE,
-                                NodeProps::new()
-                                    .width(Length::Fill(1))
-                                    .bg(t.surface)
-                                    .border(t.border, 1)
-                                    .padding(EdgeInsets::symmetric(4, 1)),
-                                |hcol, _p| {
-                                    ThemedUi::new(hcol, t).caption(KEY_SEL_COLLAPSE_LBL, hdr_s)
-                                },
-                            )?;
-                            checkbox(col, KEY_SEL_CHECK, TextRef::Static("1-bit Mode"), false, t)?;
-                            col.bind_output(KEY_SEL_CHECK, values, &CHECKED)?;
-                            col.row(
-                                KEY_SEL_RADIO_ROW,
-                                NodeProps::new()
-                                    .width(Length::Fill(1))
-                                    .height(Length::Content)
-                                    .gap(2),
-                                |r| {
-                                    r.column(
-                                        Key(219),
-                                        Props::new().width(Length::Fill(1)).height(Length::Content),
-                                        |c| {
-                                            radio(
-                                                c,
-                                                KEY_SEL_RADIO_A,
-                                                TextRef::Static("R1"),
-                                                false,
-                                                t,
-                                            )?;
-                                            c.bind_output(KEY_SEL_RADIO_A, values, &RADIO_A)
-                                        },
-                                    )?;
-                                    r.column(
-                                        Key(218),
-                                        Props::new().width(Length::Fill(1)).height(Length::Content),
-                                        |c| {
-                                            radio(
-                                                c,
-                                                KEY_SEL_RADIO_B,
-                                                TextRef::Static("R2"),
-                                                false,
-                                                t,
-                                            )?;
-                                            c.bind_output(KEY_SEL_RADIO_B, values, &RADIO_B)
-                                        },
-                                    )
-                                },
-                            )?;
-                            dropdown(
-                                col,
-                                [
-                                    KEY_SEL_DROPDOWN_TRIG,
-                                    KEY_SEL_DROPDOWN_WRAP,
-                                    KEY_SEL_DROPDOWN_LIST,
-                                ],
-                                SEL_DROPDOWN_ITEM_BASE,
-                                DROPDOWN_OPTS,
-                                m.dropdown,
-                                t,
-                            )?;
-                            roller(col, KEY_SEL_ROLLER, Length::Fill(1), 36, m.roller, t)?;
-                            m.swipe.view(
-                                col,
-                                KEY_SEL_SWIPE,
-                                NodeProps::new()
-                                    .width(Length::Fill(1))
-                                    .height(Length::Content)
-                                    .bg(t.surface)
-                                    .border(t.border, 1)
-                                    .padding(EdgeInsets::symmetric(4, 2)),
-                                |card| {
-                                    card.button(
-                                        KEY_SEL_SWIPE_BTN,
-                                        t.ghost_button().text(TextRef::Static("Swipe Card ->")),
-                                    )
-                                },
-                            )?;
-                            if col.optional(m.swipe.is_fully_dismissed()) {
-                                compact_btn(
-                                    col,
-                                    KEY_SEL_SWIPE_RESET,
-                                    "Restore Card",
-                                    liuli_widgets::ButtonVariant::Outline,
-                                    t,
-                                )?;
-                            }
-                            Ok(())
+                            .bg(t.surface)
+                            .border(t.border, 1)
+                            .padding(EdgeInsets::symmetric(4, 2)),
+                        |card| {
+                            card.button(
+                                KEY_SEL_SWIPE_BTN,
+                                t.ghost_button().text(TextRef::Static("Swipe Card ->")),
+                            )
                         },
-                    )
-                },
-            )?;
-            m.glow
-                .view(st, KEY_SEL_GLOW, Length::Fill(1), Length::Fill(1), t)
-        },
-    )
+                    );
+                    if m.swipe.is_fully_dismissed() {
+                        mount compact_btn(KEY_SEL_SWIPE_RESET, "Restore Card", liuli_widgets::ButtonVariant::Outline, t);
+                    }
+                }
+            }
+            mount |ui| m.glow.view(ui, KEY_SEL_GLOW, Length::Fill(1), Length::Fill(1), t);
+        }
+    }}
 }
 
 fn build_num(
@@ -643,29 +508,13 @@ fn build_num(
     values: OutputValues<'_>,
 ) -> Result<(), BuildError> {
     page_scroll(ui, t, |col| {
-        col.row(
-            KEY_NUM_HDR,
-            NodeProps::new()
-                .width(Length::Fill(1))
-                .height(Length::Content)
-                .gap(2),
-            |r| {
-                compact_btn(
-                    r,
-                    KEY_NUM_MODE,
-                    if m.num_sub == 0 { "Grp:Val" } else { "Grp:Net" },
-                    liuli_widgets::ButtonVariant::Outline,
-                    t,
-                )?;
-                compact_btn(
-                    r,
-                    KEY_NUM_SEG,
-                    "Seg>",
-                    liuli_widgets::ButtonVariant::Ghost,
-                    t,
-                )
-            },
-        )?;
+        page! { children(col) {
+            Row(KEY_NUM_HDR) {
+                width: Fill; height: Content; gap: 2;
+                mount compact_btn(KEY_NUM_MODE, if m.num_sub == 0 { "Grp:Val" } else { "Grp:Net" }, liuli_widgets::ButtonVariant::Outline, t);
+                mount compact_btn(KEY_NUM_SEG, "Seg>", liuli_widgets::ButtonVariant::Ghost, t);
+            }
+        }}?;
         if col.variant(m.num_sub == 0, &[true, false]) {
             spin_box(col, KEY_NUM_SPIN, m.spin, Length::Fill(1), t)?;
             col.bind_output(KEY_NUM_SPIN, values, &SPIN)?;
@@ -694,29 +543,13 @@ fn build_clk(
     let picker_h = if is_micro { 18 } else { 76 };
     let cal_h = if is_micro { 56 } else { 130 };
     page_scroll(ui, t, |col| {
-        col.row(
-            KEY_CLK_HDR,
-            NodeProps::new()
-                .width(Length::Fill(1))
-                .height(Length::Content)
-                .gap(2),
-            |r| {
-                compact_btn(
-                    r,
-                    KEY_CLK_MODE,
-                    if m.clk_sub == 0 { "Pickers" } else { "Month" },
-                    liuli_widgets::ButtonVariant::Outline,
-                    t,
-                )?;
-                compact_btn(
-                    r,
-                    KEY_CLK_SEG,
-                    "Field>",
-                    liuli_widgets::ButtonVariant::Ghost,
-                    t,
-                )
-            },
-        )?;
+        page! { children(col) {
+            Row(KEY_CLK_HDR) {
+                width: Fill; height: Content; gap: 2;
+                mount compact_btn(KEY_CLK_MODE, if m.clk_sub == 0 { "Pickers" } else { "Month" }, liuli_widgets::ButtonVariant::Outline, t);
+                mount compact_btn(KEY_CLK_SEG, "Field>", liuli_widgets::ButtonVariant::Ghost, t);
+            }
+        }}?;
         if col.variant(m.clk_sub == 0, &[true, false]) {
             date_picker(col, KEY_CLK_DATE, m.date, Length::Fill(1), picker_h, t)?;
             col.bind_output(KEY_CLK_DATE, values, &DATE)?;
@@ -740,35 +573,24 @@ fn build_txt(
     values: OutputValues<'_>,
 ) -> Result<(), BuildError> {
     page_scroll(ui, t, |col| {
-        col.row(
-            KEY_TXT_ROW,
-            NodeProps::new()
-                .width(Length::Fill(1))
-                .height(Length::Content)
-                .gap(2)
-                .align_cross(Align::Center),
-            |r| {
-                r.column(
-                    Key(509),
-                    Props::new().width(Length::Fill(1)).height(Length::Content),
-                    |c| {
-                        c.output(
-                            KEY_TXT_BOX,
-                            liuli_widgets::ime::text_box_props(t).checked(m.kbd_open),
-                            values,
-                            &TEXTBOX,
-                        )?;
-                        c.style_parts(KEY_TXT_BOX, mono::input_parts())
-                    },
-                )?;
-                r.button(
-                    KEY_TXT_KBD_BTN,
-                    t.outline_button()
-                        .width(Length::Px(34))
-                        .text(TextRef::Static(if m.kbd_open { "Hide" } else { "Kbd" })),
-                )
-            },
-        )?;
+        page! { children(col) {
+            values: values;
+            Row(KEY_TXT_ROW) {
+                width: Fill; height: Content; gap: 2; align_cross: Align::Center;
+                Column(Key(509)) {
+                    width: Fill; height: Content;
+                    Custom(KEY_TXT_BOX) {
+                        props: liuli_widgets::ime::text_box_props(t).checked(m.kbd_open);
+                        output: &TEXTBOX;
+                    }
+                    mount |ui| ui.style_parts(KEY_TXT_BOX, mono::input_parts());
+                }
+                Button(KEY_TXT_KBD_BTN) {
+                    props: t.outline_button().into(); width: Px(34);
+                    text: TextRef::Static(if m.kbd_open { "Hide" } else { "Kbd" });
+                }
+            }
+        }}?;
         if col.optional(m.kbd_open) {
             let is_micro = liuli_widgets::ViewportClass::from_size(m.viewport).is_micro();
             let kbd_h = if is_micro {
@@ -801,29 +623,13 @@ fn build_vis(
     };
     let qr_lbl = ui.text_fmt(format_args!("LIULI-U545 v{}", crate::U545_QR.version()))?;
     page_scroll(ui, t, |col| {
-        col.row(
-            KEY_VIS_HDR,
-            NodeProps::new()
-                .width(Length::Fill(1))
-                .height(Length::Content)
-                .gap(2),
-            |r| {
-                compact_btn(
-                    r,
-                    KEY_VIS_MODE,
-                    mode_lbl,
-                    liuli_widgets::ButtonVariant::Outline,
-                    t,
-                )?;
-                compact_btn(
-                    r,
-                    KEY_VIS_PULSE,
-                    "Sample+",
-                    liuli_widgets::ButtonVariant::Ghost,
-                    t,
-                )
-            },
-        )?;
+        page! { children(col) {
+            Row(KEY_VIS_HDR) {
+                width: Fill; height: Content; gap: 2;
+                mount compact_btn(KEY_VIS_MODE, mode_lbl, liuli_widgets::ButtonVariant::Outline, t);
+                mount compact_btn(KEY_VIS_PULSE, "Sample+", liuli_widgets::ButtonVariant::Ghost, t);
+            }
+        }}?;
         match col.variant_with(usize::from(m.vis_mode), 6, |i| i) {
             0 => {
                 col.output(
@@ -945,35 +751,19 @@ fn build_vis(
                 )
             }
             4 => {
-                col.row(
-                    Key(619),
-                    NodeProps::new()
-                        .width(Length::Fill(1))
-                        .height(Length::Content)
-                        .gap(2),
-                    |r| {
-                        r.custom(
-                            KEY_VIS_DONUT,
-                            NodeProps::new()
-                                .width(Length::Px(46))
-                                .height(Length::Px(36))
-                                .bg(t.surface)
-                                .fg(t.text)
-                                .accent(t.accent)
-                                .border(t.border, 1),
-                        )?;
-                        r.custom(
-                            KEY_VIS_SEG_GAUGE,
-                            NodeProps::new()
-                                .width(Length::Fill(1))
-                                .height(Length::Px(36))
-                                .bg(t.surface)
-                                .fg(t.text)
-                                .accent(t.accent)
-                                .border(t.border, 1),
-                        )
-                    },
-                )?;
+                page! { children(col) {
+                    Row(Key(619)) {
+                        width: Fill; height: Content; gap: 2;
+                        Custom(KEY_VIS_DONUT) {
+                            width: Px(46); height: Px(36); bg: t.surface; fg: t.text; accent: t.accent;
+                            border: (t.border, 1);
+                        }
+                        Custom(KEY_VIS_SEG_GAUGE) {
+                            width: Fill; height: Px(36); bg: t.surface; fg: t.text; accent: t.accent;
+                            border: (t.border, 1);
+                        }
+                    }
+                }}?;
                 TABLE.show(
                     col,
                     values,
@@ -986,27 +776,20 @@ fn build_vis(
                     t,
                 )
             }
-            _ => col.row(
-                Key(642),
-                NodeProps::new()
-                    .width(Length::Fill(1))
-                    .height(Length::Content)
-                    .gap(4)
-                    .align_cross(Align::Center),
-                |r| {
-                    qr_code(r, KEY_VIS_QR, &crate::U545_QR, 44, t)?;
-                    r.leaf(
-                        KEY_VIS_QR_LBL,
-                        NodeKind::Label,
-                        NodeProps {
+            _ => page! { children(col) {
+                Row(Key(642)) {
+                    width: Fill; height: Content; gap: 4; align_cross: Align::Center;
+                    mount qr_code(KEY_VIS_QR, &crate::U545_QR, 44, t);
+                    Label(KEY_VIS_QR_LBL) {
+                        props: NodeProps {
                             width: Length::Fill(1),
                             wrap: WrapMode::Word,
                             text: qr_lbl,
                             ..t.caption()
-                        },
-                    )
-                },
-            ),
+                        };
+                    }
+                }
+            }},
         }
     })
 }
@@ -1017,151 +800,62 @@ fn build_nav(
     t: &Theme,
     values: OutputValues<'_>,
 ) -> Result<(), BuildError> {
-    m.drawer.view(
-        ui,
-        [
-            KEY_NAV_DRAWER_WRAP,
-            KEY_NAV_DRAWER_OV,
-            KEY_NAV_DRAWER_PANEL,
-            KEY_NAV_DRAWER_BODY,
-        ],
-        drawer_items(),
-        0,
-        t,
-        |content| {
-            content.row(
-                KEY_NAV_HDR,
-                NodeProps::new()
-                    .width(Length::Fill(1))
-                    .height(Length::Content)
-                    .gap(2),
-                |r| {
-                    compact_btn(
-                        r,
-                        KEY_NAV_MODE,
-                        if m.nav_sub == 0 { "Vw:Menu" } else { "Vw:HMI" },
-                        liuli_widgets::ButtonVariant::Outline,
-                        t,
-                    )?;
-                    compact_btn(
-                        r,
-                        KEY_NAV_OPEN_SHEET,
-                        "Sht",
-                        liuli_widgets::ButtonVariant::Ghost,
-                        t,
-                    )?;
-                    if r.optional(!m.drawer.is_wide(m.viewport.width as u16)) {
-                        compact_btn(
-                            r,
-                            KEY_NAV_OPEN_DRAWER,
-                            "Drw",
-                            liuli_widgets::ButtonVariant::Ghost,
-                            t,
-                        )?;
+    page! { children(ui) {
+        values: values;
+        widget m.drawer.view(
+            [KEY_NAV_DRAWER_WRAP, KEY_NAV_DRAWER_OV, KEY_NAV_DRAWER_PANEL, KEY_NAV_DRAWER_BODY],
+            drawer_items(), 0, t, slot! {
+                Row(KEY_NAV_HDR) {
+                    width: Fill; height: Content; gap: 2;
+                    mount compact_btn(KEY_NAV_MODE, if m.nav_sub == 0 { "Vw:Menu" } else { "Vw:HMI" }, liuli_widgets::ButtonVariant::Outline, t);
+                    mount compact_btn(KEY_NAV_OPEN_SHEET, "Sht", liuli_widgets::ButtonVariant::Ghost, t);
+                    if !m.drawer.is_wide(m.viewport.width as u16) {
+                        mount compact_btn(KEY_NAV_OPEN_DRAWER, "Drw", liuli_widgets::ButtonVariant::Ghost, t);
                     }
-                    compact_btn(
-                        r,
-                        KEY_NAV_OPEN_TOAST,
-                        "Tst",
-                        liuli_widgets::ButtonVariant::Ghost,
-                        t,
-                    )
-                },
-            )?;
-            if content.variant(m.nav_sub == 0, &[true, false]) {
-                crate::with_nav_menu(m.progress_val, m.variant, |menu| {
-                    content.show(m.menu.view(menu, t))
-                })?;
-            } else {
-                page_scroll(content, t, |col| {
-                    banner(
-                        col,
-                        BANNER_BASE,
-                        BannerKind::Warning,
-                        TextRef::Static("I2C Sync"),
-                        Some(TextRef::Static("Max")),
-                        t,
-                    )?;
-                    form_row(
-                        col,
-                        FORM_BASE,
-                        FormRowSpec::new(TextRef::Static("Turbo")).with_compact(true),
-                        t,
-                        |r| r.output(KEY_NAV_FORM_TOGGLE, t.toggle(false), values, &FORM),
-                    )?;
-                    accordion_header(
-                        col,
-                        KEY_NAV_ACCORDION,
-                        TextRef::Static("Bus Tree"),
-                        Some(TextRef::Static("2 ch")),
-                        m.accordion_open,
-                        t,
-                    )?;
-                    if col.optional(m.accordion_open) {
-                        ThemedUi::new(col, t)
-                            .caption(KEY_NAV_ACCORDION_LBL, TextRef::Static("SPI + I2C1"))?;
+                    mount compact_btn(KEY_NAV_OPEN_TOAST, "Tst", liuli_widgets::ButtonVariant::Ghost, t);
+                }
+                if m.nav_sub == 0 {
+                    mount |ui| crate::with_nav_menu(m.progress_val, m.variant, |menu| ui.show(m.menu.view(menu, t)));
+                } else {
+                    widget page_scroll(t, slot! {
+                        widget banner {
+                            base_key: BANNER_BASE; kind: BannerKind::Warning;
+                            message: TextRef::Static("I2C Sync"); action_label: Some(TextRef::Static("Max")); theme: t;
+                        };
+                        widget form_row {
+                            base_key: FORM_BASE; spec: FormRowSpec::new(TextRef::Static("Turbo")).with_compact(true); theme: t;
+                            trailing: slot! { Toggle(KEY_NAV_FORM_TOGGLE) { props: t.toggle(false); output: &FORM; } };
+                        };
+                        widget accordion_header(KEY_NAV_ACCORDION, TextRef::Static("Bus Tree"), Some(TextRef::Static("2 ch")), m.accordion_open, t);
+                        if m.accordion_open {
+                            widget ThemedUi::new(_, t).caption(KEY_NAV_ACCORDION_LBL, TextRef::Static("SPI + I2C1"));
+                        }
+                        widget tree_row(KEY_NAV_TREE, nav_tree(m.tree_expanded), t);
+                        bind KEY_NAV_TREE => &TREE;
+                        widget wizard_steps(KEY_NAV_WIZARD, &["1", "2", "3"], 0, 18, t);
+                        bind KEY_NAV_WIZARD => &STEP;
+                        widget softkey_bar(SOFTKEY_BASE, &["F1", "Ok", "Esc"], Some(m.softkey_sel), t);
+                        for i in 0..SOFTKEYS.len() { bind Key(SOFTKEY_BASE + 1 + i as u32) => SOFTKEYS[i]; }
+                        widget empty_state(EMPTY_BASE, IconKind::Info, TextRef::Static("Idle"), TextRef::Static("Ready"), Some(TextRef::Static("Step0")), t);
+                    });
+                }
+                widget m.sheet.view_responsive([KEY_NAV_SHEET_OV, KEY_NAV_SHEET_PANEL, KEY_NAV_SHEET_HANDLE], t, slot! {
+                    Label(KEY_NAV_SHEET_VAL) { props: t.caption().into(); output: &SHEET_LEVEL; }
+                    widget compact_btn(KEY_NAV_SHEET_CLOSE, "Close Sheet", liuli_widgets::ButtonVariant::Primary, t);
+                });
+                if m.toast.is_mounted() {
+                    Modal(KEY_NAV_TOAST_OV) {
+                        width: Fill; height: Fill; stack_align: StackAlign::BottomCenter; padding: 4;
+                        overlay_policy: m.toast.policy(OverlayPolicy::LightDismiss);
+                        Button(KEY_NAV_TOAST_BTN) {
+                            props: t.primary_button().into(); text: "Saved! (Tap)";
+                            apply: m.toast.apply_toast();
+                        }
                     }
-                    tree_row(col, KEY_NAV_TREE, nav_tree(m.tree_expanded), t)?;
-                    col.bind_output(KEY_NAV_TREE, values, &TREE)?;
-                    wizard_steps(col, KEY_NAV_WIZARD, &["1", "2", "3"], 0, 18, t)?;
-                    col.bind_output(KEY_NAV_WIZARD, values, &STEP)?;
-                    softkey_bar(
-                        col,
-                        SOFTKEY_BASE,
-                        &["F1", "Ok", "Esc"],
-                        Some(m.softkey_sel),
-                        t,
-                    )?;
-                    for (idx, out) in SOFTKEYS.iter().enumerate() {
-                        col.bind_output(Key(SOFTKEY_BASE + 1 + idx as u32), values, out)?;
-                    }
-                    empty_state(
-                        col,
-                        EMPTY_BASE,
-                        IconKind::Info,
-                        TextRef::Static("Idle"),
-                        TextRef::Static("Ready"),
-                        Some(TextRef::Static("Step0")),
-                        t,
-                    )
-                })?;
+                }
             }
-
-            m.sheet.view_responsive(
-                content,
-                [KEY_NAV_SHEET_OV, KEY_NAV_SHEET_PANEL, KEY_NAV_SHEET_HANDLE],
-                t,
-                |panel| {
-                    panel.output(KEY_NAV_SHEET_VAL, t.caption(), values, &SHEET_LEVEL)?;
-                    compact_btn(
-                        panel,
-                        KEY_NAV_SHEET_CLOSE,
-                        "Close Sheet",
-                        liuli_widgets::ButtonVariant::Primary,
-                        t,
-                    )
-                },
-            )?;
-            if content.optional(m.toast.is_mounted()) {
-                content.overlay(
-                    KEY_NAV_TOAST_OV,
-                    m.toast.policy(OverlayPolicy::LightDismiss),
-                    NodeProps::new()
-                        .size(Length::Fill(1), Length::Fill(1))
-                        .stack_align(StackAlign::BottomCenter)
-                        .padding(EdgeInsets::all(4)),
-                    |ov| {
-                        ov.button(
-                            KEY_NAV_TOAST_BTN,
-                            t.primary_button().text(TextRef::Static("Saved! (Tap)")),
-                        )?;
-                        m.toast.apply_toast(ov, KEY_NAV_TOAST_BTN)
-                    },
-                )?;
-            }
-            Ok(())
-        },
-    )
+        );
+    }}
 }
 
 pub fn paint_model(

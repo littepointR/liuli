@@ -1,8 +1,6 @@
 use liuli::prelude::*;
 use liuli_sim::{preview::PreviewServer, session::AppSession};
-use liuli_widgets::{
-    DialogKeys, DialogSpec, Theme, dialog, number_editor, paint_meter, selector, tabs, toast,
-};
+use liuli_widgets::{DialogKeys, DialogSpec, Theme, dialog, paint_meter, selector, tabs, toast};
 struct Catalog;
 struct State {
     tab: Key,
@@ -22,95 +20,37 @@ const METER_VALUE: Output = output!(
     LeafUpdate::new().value(v)
 );
 
+page! { page CATALOG(Key(1)) {
+    inputs: Fields;
+    bg: Theme::DARK.background;
+    on_action: |_, action| Some(action);
+    Column(Key(2)) {
+        width: Fill; gap: Theme::DARK.spacing();
+        mount tabs(Key(3), &[(Key(4), TextRef::Static("Controls")), (Key(5), TextRef::Static("Meter"))], model.tab, Theme::DARK);
+        if model.tab == Key(4) {
+            mount selector(Key(6), &[(Key(7), TextRef::Static("Quiet")), (Key(8), TextRef::Static("Audible"))], model.choice, Theme::DARK);
+            Slider(Key(9)) { props: Theme::DARK.slider(0); range: 0..=100; step: 5; value: value; }
+            Button(Key(10)) { props: Theme::DARK.control(); text: "Save"; }
+            if model.saved { mount toast(Key(11), TextRef::Static("Saved"), Theme::DARK); }
+        } else {
+            Custom(Key(12)) { width: Fill; height: Px(16); bg: Theme::DARK.surface; accent: Theme::DARK.accent; output: &METER_VALUE; }
+        }
+    }
+    if model.confirm {
+        mount dialog(DialogKeys::new([Key(20), Key(21), Key(22), Key(23)]), DialogSpec::confirm("Confirm", "Cancel"), Theme::DARK);
+    }
+}}
+
 impl App for Catalog {
     type Model = State;
-    type ViewState = ();
+    CATALOG!(model(Fields::read));
     type Msg = UiAction;
-    const OUTPUT_VIEW: Option<OutputView<State, ()>> =
-        Some(OutputView::model(Fields::read, |m, values, out| {
-            let t = Theme::DARK;
-            out.root(Key(1), Props::new().bg(t.background), move |root| {
-                root.column(
-                    Key(2),
-                    Props::new().width(Length::Fill(1)).gap(t.spacing()),
-                    |ui| {
-                        tabs(
-                            ui,
-                            Key(3),
-                            &[
-                                (Key(4), TextRef::Static("Controls")),
-                                (Key(5), TextRef::Static("Meter")),
-                            ],
-                            m.tab,
-                            t,
-                        )?;
-                        if ui.variant(m.tab == Key(4), &[true, false]) {
-                            selector(
-                                ui,
-                                Key(6),
-                                &[
-                                    (Key(7), TextRef::Static("Quiet")),
-                                    (Key(8), TextRef::Static("Audible")),
-                                ],
-                                m.choice,
-                                t,
-                            )?;
-                            number_editor(
-                                ui,
-                                Key(9),
-                                0..=100,
-                                liuli_widgets::bind!(values, Fields::Value),
-                                5,
-                                t,
-                            )?;
-                            ui.leaf(
-                                Key(10),
-                                NodeKind::Button,
-                                NodeProps {
-                                    text: TextRef::Static("Save"),
-                                    ..t.control()
-                                },
-                            )?;
-                            if ui.optional(m.saved) {
-                                toast(ui, Key(11), TextRef::Static("Saved"), t)?;
-                            }
-                        } else {
-                            ui.output(
-                                Key(12),
-                                NodeProps {
-                                    height: Length::Px(16),
-                                    bg: Some(t.surface),
-                                    accent: t.accent,
-                                    width: Length::Fill(1),
-                                    ..NodeProps::new()
-                                },
-                                values,
-                                &METER_VALUE,
-                            )?;
-                        }
-                        Ok(())
-                    },
-                )?;
-                if root.optional(m.confirm) {
-                    dialog(
-                        root,
-                        DialogKeys::new([Key(20), Key(21), Key(22), Key(23)]),
-                        DialogSpec::confirm("Confirm", "Cancel"),
-                        t,
-                    )?;
-                }
-                Ok(())
-            })
-        }));
     fn custom_view_sources(_model: &Self::Model, _: Key) -> u32 {
         // The meter painter reads its retained value and static styles.
         0
     }
     fn paint_custom(_: Key, p: &StoredProps, c: &mut WidgetCanvas<'_>) -> Result<(), BuildError> {
         paint_meter(p, c)
-    }
-    fn on_action(_: &State, a: UiAction) -> Option<UiAction> {
-        Some(a)
     }
     fn update(m: &mut State, msg: UiAction, _: InstantMs) -> Change {
         match (msg.key.0, msg.kind) {

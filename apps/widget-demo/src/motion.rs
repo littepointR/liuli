@@ -60,52 +60,35 @@ impl Motion {
 
     pub(super) fn page(&self, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError> {
         let t = ui.theme();
-        ui.card(Key(400), SurfaceSpec::CARD, |card| {
-            for (key, label, curve, color) in [
-                (401, "Playhead", Easing::Linear, t.accent),
-                (403, "Fade envelope", Easing::EaseOutCubic, t.success),
-            ] {
-                card.caption(Key(key), TextRef::Static(label))?;
-                card.custom(
-                    Key(key + 1),
-                    NodeProps {
-                        width: Length::Fill(1),
-                        height: Length::Px(32),
-                        value: curve.apply(i64::from(self.tween.current())) as i16,
-                        fg: color,
-                        accent: t.border,
-                        ..NodeProps::new()
-                    },
-                )?;
+        let tracks = [
+            (401, "Playhead", Easing::Linear, t.accent),
+            (403, "Fade envelope", Easing::EaseOutCubic, t.success),
+        ];
+        let label = match (self.tween.running(), self.tween.current()) {
+            (true, _) => "Pause",
+            (_, 0) => "Play",
+            (_, END) => "Replay",
+            _ => "Resume",
+        };
+        ui.card(Key(400), SurfaceSpec::CARD, |card| page! { children(card.raw()) {
+            for i in 0..2 {
+                let (key, label, curve, color) = tracks[i];
+                Label(Key(key)) { props: t.caption(); text: TextRef::Static(label); }
+                Custom(Key(key + 1)) {
+                    width: Fill; height: Px(32); monochrome: t.is_monochrome();
+                    value: curve.apply(i64::from(self.tween.current())) as i16; fg: color; accent: t.border;
+                }
             }
-            Ok(())
-        })?;
-        ui.row(
-            Key(405),
-            NodeProps {
-                width: Length::Fill(1),
-                height: Length::Px(t.control_height().into()),
-                gap: t.spacing(),
-                ..NodeProps::new()
-            },
-            |row| {
-                let label = match (self.tween.running(), self.tween.current()) {
-                    (true, _) => "Pause",
-                    (_, 0) => "Play",
-                    (_, END) => "Replay",
-                    _ => "Resume",
-                };
-                row.button(Key(406), label, IconKind::None, ButtonVariant::Primary)?;
-                row.button(
-                    Key(407),
-                    "Rewind",
-                    IconKind::Reset,
-                    ButtonVariant::Secondary,
-                )
-            },
-        )?;
-        ui.caption(Key(408), TextRef::Static("Fade length"))?;
-        ui.tabs(Key(409), &DURATIONS_UI, DURATIONS_UI[self.duration].0)
+        }})?;
+        page! { children(ui.raw()) {
+            Row(Key(405)) {
+                width: Fill; height: Px(t.control_height().into()); gap: t.spacing(); monochrome: t.is_monochrome();
+                mount |ui| ThemedUi::new(ui, t).button(Key(406), label, IconKind::None, ButtonVariant::Primary);
+                mount |ui| ThemedUi::new(ui, t).button(Key(407), "Rewind", IconKind::Reset, ButtonVariant::Secondary);
+            }
+            Label(Key(408)) { props: t.caption(); text: "Fade length"; }
+            mount |ui| ThemedUi::new(ui, t).tabs(Key(409), &DURATIONS_UI, DURATIONS_UI[self.duration].0);
+        }}
     }
 }
 

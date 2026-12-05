@@ -152,131 +152,94 @@ pub(super) fn view(
         cancel: locale.text("Cancel"),
         confirm: locale.text("Apply"),
     };
-    layout(
-        Key(1),
-        Props::new()
-            .size(Length::Fill(1), Length::Fill(1))
-            .align_cross(Align::Stretch)
-            .bg(theme.background)
-            .dir(locale.direction()),
-        move |root| {
-            let page = root.variant(m.page, &[Page::Profile, Page::Analytics, Page::Shop]);
-            let mut ui = ThemedUi::new(root, theme);
-            ui.column(
-                Key(2),
-                Props::new()
-                    .size(Length::Fill(1), Length::Fill(1))
-                    .align_cross(Align::Stretch),
-                |ui| {
-                    let control = u32::from(theme.control_height());
-                    let keyboard_header = m.size.height >= 3 * control;
-                    if ui.raw().optional(m.editing.is_none() || keyboard_header) {
-                        ui.row(Key(3), full(Length::Content), |ui| {
-                            ui.column(
-                                Key(4),
-                                Props::new()
-                                    .size(Length::Fill(1), Length::Content)
-                                    .align_cross(Align::Stretch),
-                                |ui| {
-                                    ui.tab_strip(
-                                        Key(5),
-                                        &tabs,
-                                        tabs[page as usize].0,
-                                        if locale == Locale::English && !m.presentation.large_text {
-                                            TabLayout::Columns(3)
-                                        } else {
-                                            TabLayout::Scroll
-                                        },
-                                    )
-                                },
-                            )?;
-                            ui.raw().button(
-                                Key(13),
-                                theme
-                                    .button(ButtonVariant::Outline)
-                                    .width(Length::Content)
-                                    .text(locale.text("Color")),
-                            )
-                        })?;
-                        if ui.raw().optional(m.palette_open) {
-                            ui.row(Key(80), full(Length::Content), |ui| {
-                                for (i, text) in ["Ocean", "Leaf", "Plum"].into_iter().enumerate() {
-                                    ui.button(
-                                        Key(81 + i as u32),
-                                        locale.text(text),
-                                        IconKind::None,
-                                        ButtonVariant::Secondary,
-                                    )?;
-                                }
-                                Ok(())
-                            })?;
+    let control = u32::from(theme.control_height());
+    let keyboard_header = m.size.height >= 3 * control;
+    page! { scene(Key(1)) {
+        values: values;
+        bg: theme.background; dir: locale.direction(); align_cross: Align::Stretch;
+        let page = ui.variant(m.page, &[Page::Profile, Page::Analytics, Page::Shop]);
+        Column(Key(2)) {
+            width: Fill; height: Fill; align_cross: Align::Stretch; monochrome: theme.is_monochrome();
+            if m.editing.is_none() || keyboard_header {
+                Row(Key(3)) {
+                    props: full(Length::Content); monochrome: theme.is_monochrome();
+                    Column(Key(4)) {
+                        width: Fill; height: Content; align_cross: Align::Stretch; monochrome: theme.is_monochrome();
+                        mount |ui| ThemedUi::new(ui, theme).tab_strip(Key(5), &tabs, tabs[page as usize].0,
+                            if locale == Locale::English && !m.presentation.large_text { TabLayout::Columns(3) } else { TabLayout::Scroll });
+                    }
+                    Button(Key(13)) {
+                        props: theme.button(ButtonVariant::Outline).into(); width: Content;
+                        text: TextRef::Static(locale.text("Color"));
+                    }
+                }
+                if m.palette_open {
+                    Row(Key(80)) {
+                        props: full(Length::Content); monochrome: theme.is_monochrome();
+                        for i in 0..3 {
+                            mount |ui| ThemedUi::new(ui, theme).button(Key(81 + i as u32),
+                                locale.text(["Ocean", "Leaf", "Plum"][i]), IconKind::None, ButtonVariant::Secondary);
                         }
                     }
-                    let viewport = full(Length::Fill(1));
-                    let viewport = m
-                        .tour
-                        .as_ref()
-                        .map_or(viewport, |tour| viewport.scroll_offset(tour.offset));
-                    ui.scroll_y(Key(6 + page as u32), viewport, |ui| {
-                        ui.column(
-                            Key(20),
-                            Props::new()
-                                .size(Length::Fill(1), Length::Content)
-                                .align_cross(Align::Stretch)
-                                .gap(8)
-                                .padding(EdgeInsets::all(8)),
-                            |ui| match page {
-                                Page::Profile => profile(m, ui, values),
-                                Page::Analytics => analytics(m, ui, values),
-                                Page::Shop => shop(m, ui, values),
-                            },
-                        )
-                    })?;
-                    if ui
-                        .raw()
-                        .optional(m.editing.is_some() && page == Page::Profile)
-                    {
-                        let editor = if m.editing == Some(PROFILE_PASSWORD) {
-                            &m.password
-                        } else {
-                            &m.name
-                        };
-                        let header_rows = if keyboard_header {
-                            1 + u32::from(m.palette_open)
-                        } else {
-                            0
-                        };
-                        let available = m.size.height.saturating_sub(control * (1 + header_rows));
-                        liuli_widgets::soft_keyboard_measured(
-                            ui.raw(),
-                            KEYBOARD,
-                            &editor.ime,
-                            available.min(u32::from(u16::MAX)) as u16,
-                            m.measurer(),
-                            theme,
-                        )?;
-                        let output = if m.editing == Some(PROFILE_PASSWORD) {
-                            &PASSWORD_KEYS
-                        } else {
-                            &NAME_KEYS
-                        };
-                        ui.raw().bind_output(KEYBOARD, values, output)?;
-                    }
-                    Ok(())
-                },
-            )?;
-            m.birthday
-                .overlay_with_day_fields(ui.raw(), theme, &date_labels, |ui, key| {
-                    let program = if key == m.birthday.calendar_key() {
-                        &BIRTH_GRID
-                    } else {
-                        &BIRTH_MONTH
-                    };
-                    ui.bind_output(key, values, program)
+                }
+            }
+            mount |ui| {
+                let viewport = full(Length::Fill(1));
+                let viewport = m.tour.as_ref().map_or(viewport, |tour| viewport.scroll_offset(tour.offset));
+                ThemedUi::new(ui, theme).scroll_y(Key(6 + page as u32), viewport, |ui| {
+                    ui.column(Key(20), Props::new().size(Length::Fill(1), Length::Content)
+                        .align_cross(Align::Stretch).gap(8).padding(EdgeInsets::all(8)), |ui| match page {
+                            Page::Profile => profile(m, ui, values),
+                            Page::Analytics => analytics(m, ui, values),
+                            Page::Shop => shop(m, ui, values),
+                        })
                 })
-        },
-    )
+            };
+            if m.editing.is_some() && page == Page::Profile {
+                mount |ui| build_keyboard(ui, m, values, keyboard_header, control, theme);
+            }
+        }
+        mount |ui| m.birthday.overlay_with_day_fields(ui, theme, &date_labels, |ui, key| {
+            let program = if key == m.birthday.calendar_key() { &BIRTH_GRID } else { &BIRTH_MONTH };
+            ui.bind_output(key, values, program)
+        });
+    }}
     .build(out)
+}
+
+fn build_keyboard(
+    ui: &mut Children<'_, '_>,
+    m: &Model,
+    values: OutputValues<'_>,
+    keyboard_header: bool,
+    control: u32,
+    theme: Theme,
+) -> Result<(), BuildError> {
+    let editor = if m.editing == Some(PROFILE_PASSWORD) {
+        &m.password
+    } else {
+        &m.name
+    };
+    let header_rows = if keyboard_header {
+        1 + u32::from(m.palette_open)
+    } else {
+        0
+    };
+    let available = m.size.height.saturating_sub(control * (1 + header_rows));
+    liuli_widgets::soft_keyboard_measured(
+        ui,
+        KEYBOARD,
+        &editor.ime,
+        available.min(u32::from(u16::MAX)) as u16,
+        m.measurer(),
+        theme,
+    )?;
+    let output = if m.editing == Some(PROFILE_PASSWORD) {
+        &PASSWORD_KEYS
+    } else {
+        &NAME_KEYS
+    };
+    ui.bind_output(KEYBOARD, values, output)
 }
 
 fn profile(
@@ -287,90 +250,49 @@ fn profile(
     let t = ui.theme();
     let locale = m.presentation.locale;
     let wide = ui.raw().variant(m.size.width >= 720, &[false, true]);
-    ui.grid_tracks(
-        Key(24),
-        if wide { &WIDE_CARD } else { &NARROW_CARD },
-        card(t).into(),
-        |ui| {
-            ui.custom(Key(25), full(Length::Px(if wide { 96 } else { 64 })))?;
-            ui.title(Key(26), locale.text("Elena Smith").into())?;
-            ui.paragraph(Key(27), locale.text("Embedded systems designer").into())?;
-            ui.caption(Key(28), locale.text("elena@smith.com").into())?;
-            ui.caption(Key(29), locale.text("+79 246 123 4567").into())?;
-            ui.button(
-                Key(30),
-                locale.text("Log out"),
-                IconKind::None,
-                ButtonVariant::Secondary,
-            )?;
-            ui.button_enabled(
-                Key(31),
-                locale.text("Invite"),
-                IconKind::None,
-                ButtonVariant::Secondary,
-                false,
-            )
-        },
-    )?;
-    ui.column(Key(40), card(t), |ui| {
-        ui.title(Key(41), locale.text("Your profile").into())?;
-        ui.caption(Key(49), locale.text("User name").into())?;
-        let name_output = &NAME_TEXT;
-        #[cfg(feature = "international")]
-        let name_output = if m.international.is_some() {
-            &SHAPED_NAME_TEXT
-        } else {
-            name_output
-        };
-        ui.raw().output(
-            PROFILE_NAME,
-            liuli_widgets::ime::text_box_props(&t).checked(m.editing == Some(PROFILE_NAME)),
-            values,
-            name_output,
-        )?;
-        ui.caption(Key(51), locale.text("Password").into())?;
-        ui.raw().output(
-            PROFILE_PASSWORD,
-            liuli_widgets::ime::text_box_props(&t).checked(m.editing == Some(PROFILE_PASSWORD)),
-            values,
-            &PASSWORD_TEXT,
-        )?;
-        ui.caption(Key(53), locale.text("Gender").into())?;
-        ui.dropdown(
-            [Key(54), Key(55), Key(56)],
-            59,
-            &["Male", "Female", "Other"].map(|s| locale.text(s)),
-            m.gender,
-        )?;
-        ui.caption(Key(63), locale.text("Birthday").into())?;
-        m.birthday.field(ui)
-    })?;
-    ui.column(Key(64), card(t), |ui| {
-        ui.title(Key(65), locale.text("Your skills").into())?;
-        ui.caption(Key(66), locale.text("Experience").into())?;
-        liuli_widgets::slider_readout(
-            ui,
-            Key(67),
-            0..=100,
-            1,
-            liuli_widgets::bind!(values, ProfileInputs::Experience, "{}%"),
-            m.measurer(),
-        )?;
-        ui.toggle_row(
-            Key(71),
-            Key(72),
-            Key(68),
-            locale.text("Team player").into(),
-            liuli_widgets::bind!(values, ProfileInputs::TeamPlayer),
-        )?;
-        ui.toggle_row(
-            Key(73),
-            Key(74),
-            Key(69),
-            locale.text("Hard-working").into(),
-            liuli_widgets::bind!(values, ProfileInputs::HardWorking),
-        )
-    })
+    let name_output = &NAME_TEXT;
+    #[cfg(feature = "international")]
+    let name_output = if m.international.is_some() {
+        &SHAPED_NAME_TEXT
+    } else {
+        name_output
+    };
+    let panel: NodeProps = card(t).into();
+    page! { children(ui.raw()) {
+        values: values;
+        Grid(Key(24)) {
+            tracks: if wide { &WIDE_CARD } else { &NARROW_CARD };
+            props: panel; monochrome: t.is_monochrome();
+            Custom(Key(25)) { props: full(Length::Px(if wide { 96 } else { 64 })); monochrome: t.is_monochrome(); }
+            Label(Key(26)) { props: t.title(); text: locale.text("Elena Smith").into(); }
+            Label(Key(27)) { props: t.paragraph(); text: locale.text("Embedded systems designer").into(); }
+            Label(Key(28)) { props: t.caption(); text: locale.text("elena@smith.com").into(); }
+            Label(Key(29)) { props: t.caption(); text: locale.text("+79 246 123 4567").into(); }
+            mount |ui| ThemedUi::new(ui, t).button(Key(30), locale.text("Log out"), IconKind::None, ButtonVariant::Secondary);
+            mount |ui| ThemedUi::new(ui, t).button_enabled(Key(31), locale.text("Invite"), IconKind::None, ButtonVariant::Secondary, false);
+        }
+        Column(Key(40)) {
+            props: panel; monochrome: t.is_monochrome();
+            Label(Key(41)) { props: t.title(); text: locale.text("Your profile").into(); }
+            Label(Key(49)) { props: t.caption(); text: locale.text("User name").into(); }
+            Custom(PROFILE_NAME) { props: liuli_widgets::ime::text_box_props(&t); checked: m.editing == Some(PROFILE_NAME); output: name_output; }
+            Label(Key(51)) { props: t.caption(); text: locale.text("Password").into(); }
+            Custom(PROFILE_PASSWORD) { props: liuli_widgets::ime::text_box_props(&t); checked: m.editing == Some(PROFILE_PASSWORD); output: &PASSWORD_TEXT; }
+            Label(Key(53)) { props: t.caption(); text: locale.text("Gender").into(); }
+            mount |ui| ThemedUi::new(ui, t).dropdown([Key(54), Key(55), Key(56)], 59, &["Male", "Female", "Other"].map(|s| locale.text(s)), m.gender);
+            Label(Key(63)) { props: t.caption(); text: locale.text("Birthday").into(); }
+            mount |ui| m.birthday.field(&mut ThemedUi::new(ui, t));
+        }
+        Column(Key(64)) {
+            props: panel; monochrome: t.is_monochrome();
+            Label(Key(65)) { props: t.title(); text: locale.text("Your skills").into(); }
+            Label(Key(66)) { props: t.caption(); text: locale.text("Experience").into(); }
+            mount |ui| liuli_widgets::slider_readout(&mut ThemedUi::new(ui, t), Key(67), 0..=100, 1,
+                liuli_widgets::bind!(values, ProfileInputs::Experience, "{}%"), m.measurer());
+            mount |ui| ThemedUi::new(ui, t).toggle_row(Key(71), Key(72), Key(68), locale.text("Team player").into(), liuli_widgets::bind!(values, ProfileInputs::TeamPlayer));
+            mount |ui| ThemedUi::new(ui, t).toggle_row(Key(73), Key(74), Key(69), locale.text("Hard-working").into(), liuli_widgets::bind!(values, ProfileInputs::HardWorking));
+        }
+    }}
 }
 
 fn chart(
@@ -411,53 +333,34 @@ fn analytics(
     let t = ui.theme();
     let locale = m.presentation.locale;
     let columns = if m.size.width >= 720 { 2 } else { 1 };
-    ui.grid(Key(200), columns, full(Length::Content), |ui| {
-        chart(values, m, ui, REVENUE, "Revenue")?;
-        chart(values, m, ui, VISITORS, "Unique visitors")
-    })?;
-    ui.grid(
-        Key(210),
-        if columns == 2 { 3 } else { 1 },
-        full(Length::Content),
-        |ui| {
-            for (key, title) in [
-                (TARGET, "Monthly target"),
-                (SESSIONS, "Sessions"),
-                (SPEED, "Network speed"),
-            ] {
-                ui.column(key.sub(1000), card(t), |ui| {
-                    ui.title(key.sub(1200), locale.text(title).into())?;
-                    let props = NodeProps {
-                        bg: Some(t.surface),
-                        fg: t.text,
-                        accent: t.accent,
-                        border_color: Some(t.border),
-                        ..full(Length::Px(116))
-                    };
-                    ui.custom(key, props)?;
-                    ui.raw().bind_output(key, values, &DIAL_OUTPUT)?;
-                    let label = match key {
-                        TARGET => &TARGET_LABEL,
-                        SESSIONS => &SESSIONS_LABEL,
-                        _ => &SPEED_LABEL,
-                    };
-                    ui.raw().leaf(
-                        key.sub(1300),
-                        NodeKind::Label,
-                        t.caption()
-                            .text(TextRef::Static(""))
-                            .width(Length::Fill(1))
-                            .height(Length::Content)
-                            .wrap(WrapMode::Word)
-                            .max_lines(3)
-                            .ellipsis(EllipsisMode::None),
-                    )?;
-                    ui.raw().bind_output(key.sub(1300), values, label)
-                })?;
+    let dials = [
+        (TARGET, "Monthly target", &TARGET_LABEL),
+        (SESSIONS, "Sessions", &SESSIONS_LABEL),
+        (SPEED, "Network speed", &SPEED_LABEL),
+    ];
+    page! { children(ui.raw()) {
+        values: values;
+        Grid(Key(200)) {
+            grid_cols: columns; props: full(Length::Content); monochrome: t.is_monochrome();
+            mount |ui| chart(values, m, &mut ThemedUi::new(ui, t), REVENUE, "Revenue");
+            mount |ui| chart(values, m, &mut ThemedUi::new(ui, t), VISITORS, "Unique visitors");
+        }
+        Grid(Key(210)) {
+            grid_cols: if columns == 2 { 3 } else { 1 }; props: full(Length::Content); monochrome: t.is_monochrome();
+            for i in 0..3 {
+                let (key, title, label) = dials[i];
+                Column(key.sub(1000)) {
+                    props: card(t).into(); monochrome: t.is_monochrome();
+                    Label(key.sub(1200)) { props: t.title(); text: locale.text(title).into(); }
+                    Custom(key) {
+                        props: full(Length::Px(116)); monochrome: t.is_monochrome();
+                        bg: t.surface; fg: t.text; accent: t.accent; border_color: Some(t.border); output: &DIAL_OUTPUT;
+                    }
+                    Label(key.sub(1300)) { props: t.caption(); width: Fill; height: Content; wrap: WrapMode::Word; max_lines: 3; ellipsis: EllipsisMode::None; output: label; }
+                }
             }
-            Ok(())
-        },
-    )
+        }
+    }}
 }
 
 fn shop(
@@ -467,58 +370,49 @@ fn shop(
 ) -> Result<(), BuildError> {
     let t = ui.theme();
     let locale = m.presentation.locale;
-    ui.column(Key(280), card(t), |ui| {
-        ui.title(Key(281), locale.text("Monthly summary").into())?;
-        for (key, style, label) in [
-            (Key(282), t.caption(), "8-15 July, 2021"),
-            (Key(283), t.display(), "$27,123.25"),
-        ] {
-            let style = if locale != Locale::English || m.presentation.large_text {
-                style
-                    .height(Length::Content)
-                    .wrap(WrapMode::Word)
-                    .max_lines(0)
-                    .ellipsis(EllipsisMode::None)
-            } else {
-                style
-            };
-            ui.raw()
-                .leaf(key, NodeKind::Label, style.text(locale.text(label).into()))?;
+    let summary = [
+        (Key(282), t.caption(), "8-15 July, 2021"),
+        (Key(283), t.display(), "$27,123.25"),
+    ];
+    let notifications = [
+        "Item purchased",
+        "New connection",
+        "New subscriber",
+        "New message",
+        "Milestone reached",
+        "Out of stock",
+    ];
+    page! { children(ui.raw()) {
+        Column(Key(280)) {
+            props: card(t).into(); monochrome: t.is_monochrome();
+            Label(Key(281)) { props: t.title(); text: locale.text("Monthly summary").into(); }
+            for i in 0..2 {
+                let (key, base, label) = summary[i];
+                Label(key) {
+                    props: if locale != Locale::English || m.presentation.large_text {
+                        base.height(Length::Content).wrap(WrapMode::Word).max_lines(0).ellipsis(EllipsisMode::None)
+                    } else { base };
+                    text: locale.text(label).into();
+                }
+            }
+            Label(Key(284)) { props: t.caption(); text: locale.text("17% growth this week").into(); }
         }
-        ui.caption(Key(284), locale.text("17% growth this week").into())
-    })?;
-    chart(values, m, ui, SUMMARY, "Sales by category")?;
-    ui.column(Key(290), card(t), |ui| {
-        ui.title(Key(291), locale.text("Top products").into())?;
-        super::products::product_rows(ui, m.products, m.presentation)
-    })?;
-    ui.column(Key(390), card(t), |ui| {
-        ui.title(Key(391), locale.text("Notifications").into())?;
-        for (i, label) in [
-            "Item purchased",
-            "New connection",
-            "New subscriber",
-            "New message",
-            "Milestone reached",
-            "Out of stock",
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let key = Key(400 + i as u32);
-            let program = NOTICE_OUTPUTS[i];
-            liuli_widgets::inputs::checkbox_enabled(
-                ui.raw(),
-                key,
-                locale.text(label).into(),
-                program.is_none() && m.notices[i],
-                program.is_some(),
-                t,
-            )?;
-            if let Some(program) = program {
-                ui.raw().bind_output(key, values, program)?;
+        mount |ui| chart(values, m, &mut ThemedUi::new(ui, t), SUMMARY, "Sales by category");
+        Column(Key(290)) {
+            props: card(t).into(); monochrome: t.is_monochrome();
+            Label(Key(291)) { props: t.title(); text: locale.text("Top products").into(); }
+            mount |ui| super::products::product_rows(&mut ThemedUi::new(ui, t), m.products, m.presentation);
+        }
+        Column(Key(390)) {
+            props: card(t).into(); monochrome: t.is_monochrome();
+            Label(Key(391)) { props: t.title(); text: locale.text("Notifications").into(); }
+            for i in 0..NOTICE_OUTPUTS.len() {
+                let key = Key(400 + i as u32);
+                let program = NOTICE_OUTPUTS[i];
+                mount liuli_widgets::inputs::checkbox_enabled(key, locale.text(notifications[i]).into(),
+                    program.is_none() && m.notices[i], program.is_some(), t);
+                mount |ui| match program { Some(p) => ui.bind_output(key, values, p), None => Ok(()) };
             }
         }
-        Ok(())
-    })
+    }}
 }

@@ -31,158 +31,133 @@ pub(super) fn build(
     #[cfg(all(test, feature = "desktop"))]
     crate::output_tests::count_build();
     let t = m.theme();
-    let padding = EdgeInsets::all(10);
-    let gap = t.spacing();
-    layout(
-        Key(1),
-        Props::new()
-            .size(Length::Fill(1), Length::Fill(1))
-            .bg(t.background),
-        move |root| {
-            let page = root.variant_with(m.page, PAGES.len() + 1, |i| {
-                if i == 0 { Page::Home } else { PAGES[i - 1].0 }
-            });
-            let tabs_height = if !m.landscape && page.is_tab() {
-                t.control_height() + 8
-            } else {
-                0
-            };
-            let viewport = m.height.saturating_sub(68 + tabs_height);
-            let mut ui = ThemedUi::new(root, t);
-            ui.column(
-                Key(2),
-                Props::new()
-                    .size(Length::Fill(1), Length::Fill(1))
-                    .padding(padding)
-                    .gap(8)
-                    .align_cross(Align::Stretch),
-                |ui| {
-                    ui.row(
-                        Key(7),
-                        NodeProps {
-                            align_cross: Align::Center,
-                            gap: 6,
-                            ..wide(Length::Px(40))
-                        },
-                        |bar| {
-                            let title = PAGES.iter().find(|p| p.0 == page).map_or(
-                                if m.landscape {
-                                    "Spool    /    Field recorder"
-                                } else {
-                                    "Spool"
-                                },
-                                |p| p.1,
-                            );
-                            bar.title(Key(8), TextRef::Static(title))?;
-                            if m.landscape && page.is_tab() {
-                                bar.column(
-                                    Key(95),
-                                    Props::new().width(Length::Px(280)).height(Length::Content),
-                                    |nav| navigation(nav, page),
-                                )?;
-                            }
-                            let home = page == Page::Home;
-                            bar.button_props(
-                                if home { Key(5) } else { Key(3) },
-                                t.secondary_button()
-                                    .size(Length::Px(if home { 86 } else { 64 }), Length::Px(34))
-                                    .text(TextRef::Static(if home {
-                                        if m.dark { "Day" } else { "Night" }
-                                    } else {
-                                        "Back"
-                                    }))
-                                    .icon(if home { IconKind::Moon } else { IconKind::None })
-                                    .padding(EdgeInsets::symmetric(8, 3)),
-                            )
-                        },
-                    )?;
-                    if !m.landscape && page.is_tab() {
-                        navigation(ui, page)?;
+    page! { scene(Key(1)) {
+        values: values; bg: t.background;
+        let page = ui.variant_with(m.page, PAGES.len() + 1, |i| {
+            if i == 0 { Page::Home } else { PAGES[i - 1].0 }
+        });
+        Column(Key(2)) {
+            width: Fill; height: Fill; padding: 10; gap: 8;
+            align_cross: Align::Stretch; monochrome: t.is_monochrome();
+            Row(Key(7)) {
+                width: Fill; height: Px(40); gap: 6; align_cross: Align::Center; monochrome: t.is_monochrome();
+                let title = PAGES.iter().find(|p| p.0 == page).map_or(
+                    if m.landscape { "Spool    /    Field recorder" } else { "Spool" }, |p| p.1);
+                Label(Key(8)) { props: t.title(); text: TextRef::Static(title); }
+                mount |ui| {
+                    if m.landscape && page.is_tab() {
+                        ThemedUi::new(ui, t).column(Key(95), Props::new().width(Length::Px(280)).height(Length::Content),
+                            |nav| navigation(nav, page))?;
                     }
-                    if page == Page::List {
-                        return if m.landscape {
-                            ui.row(Key(470), studio::group(), |columns| {
-                                columns.container(
-                                    Key(471),
-                                    NodeKind::Column,
-                                    NodeProps {
-                                        width: Length::Fill(3),
-                                        gap: 8,
-                                        ..studio::group()
-                                    },
-                                    |left| tape_rows(left, m, viewport),
-                                )?;
-                                columns.container(
-                                    Key(472),
-                                    NodeKind::Column,
-                                    NodeProps {
-                                        width: Length::Fill(2),
-                                        ..t.card()
-                                    },
-                                    |right| studio::loaded(right, m, values),
-                                )
-                            })
-                        } else {
-                            tape_rows(ui, m, viewport)
-                        };
-                    }
-                    ui.scroll_y(
-                        Key(9),
-                        NodeProps {
-                            accent: t.accent,
-                            ..wide(Length::Px(viewport.into()))
-                        },
-                        |scroll| {
-                            scroll.column(
-                                Key(10),
-                                Props::new()
-                                    .size(Length::Fill(1), Length::Content)
-                                    .gap(gap)
-                                    .align_cross(Align::Stretch),
-                                |body| {
-                                    if m.landscape
-                                        && !matches!(page, Page::Home | Page::Inputs | Page::Depth)
-                                    {
-                                        body.row(Key(470), studio::group(), |columns| {
-                                            columns.container(
-                                                Key(471),
-                                                NodeKind::Column,
-                                                NodeProps {
-                                                    width: Length::Fill(3),
-                                                    ..t.card()
-                                                },
-                                                |left| contents(left, m, page, values),
-                                            )?;
-                                            columns.container(
-                                                Key(472),
-                                                NodeKind::Column,
-                                                NodeProps {
-                                                    width: Length::Fill(2),
-                                                    ..t.card()
-                                                },
-                                                |right| studio::loaded(right, m, values),
-                                            )
-                                        })
-                                    } else {
-                                        contents(body, m, page, values)
-                                    }
-                                },
-                            )
-                        },
-                    )
-                },
-            )?;
-            if ui.raw().optional(m.confirm.is_some()) {
-                ui.dialog(
-                    liuli_widgets::DialogKeys::new([Key(61), Key(62), Key(63), Key(64)]),
-                    liuli_widgets::DialogSpec::confirm("Save take", "Discard"),
-                )?;
+                    Ok(())
+                };
+                let home = page == Page::Home;
+                mount |ui| ThemedUi::new(ui, t).button_props(
+                    if home { Key(5) } else { Key(3) },
+                    t.secondary_button()
+                        .size(Length::Px(if home { 86 } else { 64 }), Length::Px(34))
+                        .text(if home { if m.dark { "Day" } else { "Night" } } else { "Back" })
+                        .icon(if home { IconKind::Moon } else { IconKind::None })
+                        .padding(EdgeInsets::symmetric(8, 3)),
+                );
             }
-            Ok(())
+            mount |ui| studio_body(&mut ThemedUi::new(ui, t), m, page, values);
+        }
+        if m.confirm.is_some() {
+            mount liuli_widgets::dialog(liuli_widgets::DialogKeys::new([Key(61), Key(62), Key(63), Key(64)]),
+                liuli_widgets::DialogSpec::confirm("Save take", "Discard"), t);
+        }
+    }}.build(out)
+}
+
+fn studio_body(
+    ui: &mut ThemedUi<'_, '_, '_>,
+    m: &Model,
+    page: Page,
+    values: OutputValues<'_>,
+) -> Result<(), BuildError> {
+    let t = ui.theme();
+    let tabs_height = if !m.landscape && page.is_tab() {
+        t.control_height() + 8
+    } else {
+        0
+    };
+    let viewport = m.height.saturating_sub(68 + tabs_height);
+    if !m.landscape && page.is_tab() {
+        navigation(ui, page)?;
+    }
+    if page == Page::List {
+        return if m.landscape {
+            page! { children(ui.raw()) {
+                Row(Key(470)) {
+                    props: studio::group(); monochrome: t.is_monochrome();
+                    Column(Key(471)) {
+                        props: NodeProps {
+                            width: Length::Fill(3),
+                            gap: 8,
+                            ..studio::group()
+                        };
+                        monochrome: t.is_monochrome();
+                        mount |ui| tape_rows(&mut ThemedUi::new(ui, t), m, viewport);
+                    }
+                    Column(Key(472)) {
+                        props: NodeProps {
+                            width: Length::Fill(2),
+                            ..t.card()
+                        };
+                        monochrome: t.is_monochrome();
+                        mount |ui| studio::loaded(&mut ThemedUi::new(ui, t), m, values);
+                    }
+                }
+            }}
+        } else {
+            tape_rows(ui, m, viewport)
+        };
+    }
+    ui.scroll_y(
+        Key(9),
+        NodeProps {
+            accent: t.accent,
+            ..wide(Length::Px(viewport.into()))
+        },
+        |scroll| {
+            scroll.column(
+                Key(10),
+                Props::new()
+                    .size(Length::Fill(1), Length::Content)
+                    .gap(t.spacing())
+                    .align_cross(Align::Stretch),
+                |body| {
+                    if m.landscape && !matches!(page, Page::Home | Page::Inputs | Page::Depth) {
+                        body.row(Key(470), studio::group(), |columns| {
+                            columns.container(
+                                Key(471),
+                                NodeKind::Column,
+                                NodeProps {
+                                    width: Length::Fill(3),
+                                    ..t.card()
+                                },
+                                |left| contents(left, m, page, values),
+                            )?;
+                            columns.container(
+                                Key(472),
+                                NodeKind::Column,
+                                NodeProps {
+                                    width: Length::Fill(2),
+                                    ..t.card()
+                                },
+                                |right| studio::loaded(right, m, values),
+                            )
+                        })
+                    } else {
+                        contents(body, m, page, values)
+                    }
+                },
+            )
         },
     )
-    .build(out)
 }
+
 fn navigation(ui: &mut ThemedUi<'_, '_, '_>, page: Page) -> Result<(), BuildError> {
     ui.tabs(
         Key(96),
@@ -283,97 +258,62 @@ fn contents(
         Page::Motion => return m.motion.page(ui),
         Page::Inputs => return studio::mixer(ui, m, values),
         Page::Data => {
-            let level = ui.text_fmt(format_args!("Input level   /   {}%", m.level))?;
-            ui.caption(Key(20), level)?;
-            ui.progress_bar(Key(41), m.level)?;
-            ui.caption(Key(21), TextRef::Static("Signal history"))?;
-            ui.sparkline_ring(Key(42), &m.samples)?;
-            ui.caption(Key(22), TextRef::Static("Peak level"))?;
-            ui.custom(
-                Key(43),
-                NodeProps {
-                    value: m.level,
-                    bg: Some(t.surface_alt),
-                    accent: t.accent,
-                    fg: t.text,
-                    ..wide(Length::Px(14))
-                },
-            )?;
-            ui.button(
-                Key(44),
-                "Send test tone",
-                IconKind::Waveform,
-                ButtonVariant::Primary,
-            )?;
+            page! { children(ui.raw()) {
+                let level = ui.text_fmt(format_args!("Input level   /   {}%", m.level))?;
+                Label(Key(20)) { props: t.caption(); text: level; }
+                mount |ui| ThemedUi::new(ui, t).progress_bar(Key(41), m.level);
+                Label(Key(21)) { props: t.caption(); text: "Signal history"; }
+                mount |ui| ThemedUi::new(ui, t).sparkline_ring(Key(42), &m.samples);
+                Label(Key(22)) { props: t.caption(); text: "Peak level"; }
+                Custom(Key(43)) { width: Fill; height: Px(14); value: m.level; bg: t.surface_alt; accent: t.accent; fg: t.text; monochrome: t.is_monochrome(); }
+                mount |ui| ThemedUi::new(ui, t).button(Key(44), "Send test tone", IconKind::Waveform, ButtonVariant::Primary);
+            }}?;
         }
         Page::Choices => {
-            ui.tabs(
-                Key(49),
-                &[
-                    (Key(50), TextRef::Static("Source")),
-                    (Key(51), TextRef::Static("Trim")),
-                ],
-                m.tab,
-            )?;
-            if ui.raw().variant(m.tab == Key(50), &[true, false]) {
-                ui.caption(Key(21), TextRef::Static("Select an input"))?;
-                ui.selector(
-                    Key(52),
-                    &[
-                        (Key(53), TextRef::Static("Mic")),
-                        (Key(54), TextRef::Static("Line")),
-                        (Key(55), TextRef::Static("Aux")),
-                    ],
-                    m.choice,
-                )?;
-            } else {
-                const GAIN: Output = text_output!(
-                    [gain = StudioField::Gain.source()],
-                    "Input gain   /   {}%",
-                    gain
-                );
-                ui.raw().output(Key(21), t.caption(), values, &GAIN)?;
-                ui.number_editor(
-                    Key(57),
-                    0..=100,
-                    liuli_widgets::bind!(values, StudioField::Gain),
-                    5,
-                )?;
-            }
+            const GAIN: Output = text_output!(
+                [gain = StudioField::Gain.source()],
+                "Input gain   /   {}%",
+                gain
+            );
+            let tabs = [(Key(50), "Source".into()), (Key(51), "Trim".into())];
+            let sources = [
+                (Key(53), "Mic".into()),
+                (Key(54), "Line".into()),
+                (Key(55), "Aux".into()),
+            ];
+            page! { children(ui.raw()) {
+                values: values;
+                mount |ui| ThemedUi::new(ui, t).tabs(Key(49), &tabs, m.tab);
+                if m.tab == Key(50) {
+                    Label(Key(21)) { props: t.caption(); text: "Select an input"; }
+                    mount |ui| ThemedUi::new(ui, t).selector(Key(52), &sources, m.choice);
+                } else {
+                    Label(Key(21)) { props: t.caption(); output: &GAIN; }
+                    mount |ui| ThemedUi::new(ui, t).number_editor(Key(57), 0..=100, liuli_widgets::bind!(values, StudioField::Gain), 5);
+                }
+            }}?;
         }
         Page::Feedback => return studio::capture(ui, m, values),
         Page::List => {}
         Page::Icons => {
-            let selected = ui.text_fmt(format_args!("Current stamp   /   {}", ICONS[m.icon].1))?;
-            ui.caption(Key(20), selected)?;
-            for (row, pair) in ICONS.chunks(2).enumerate() {
-                ui.row(
-                    Key(220 + row as u32),
-                    NodeProps {
-                        gap: t.spacing(),
-                        ..wide(Length::Px(t.control_height().into()))
-                    },
-                    |r| {
-                        for (col, &(icon, name)) in pair.iter().enumerate() {
-                            let i = 2 * row + col;
-                            let active = i == m.icon;
-                            let variant = if active {
-                                ButtonVariant::Primary
-                            } else {
-                                ButtonVariant::Surface
-                            };
-                            r.button_props(
-                                Key(200 + i as u32),
-                                t.button(variant)
-                                    .icon(icon)
-                                    .text(TextRef::Static(name))
-                                    .padding(EdgeInsets::symmetric(6, 4)),
-                            )?;
-                        }
-                        Ok(())
-                    },
-                )?;
-            }
+            page! { children(ui.raw()) {
+                let selected = ui.text_fmt(format_args!("Current stamp   /   {}", ICONS[m.icon].1))?;
+                Label(Key(20)) { props: t.caption(); text: selected; }
+                for row in 0..ICONS.len().div_ceil(2) {
+                    Row(Key(220 + row as u32)) {
+                        width: Fill; height: Px(t.control_height().into()); gap: t.spacing(); monochrome: t.is_monochrome();
+                        mount |ui| {
+                            let mut row_ui = ThemedUi::new(ui, t);
+                            for (col, &(icon, name)) in ICONS[2 * row..].iter().take(2).enumerate() {
+                                let i = 2 * row + col;
+                                let variant = if i == m.icon { ButtonVariant::Primary } else { ButtonVariant::Surface };
+                                row_ui.button_props(Key(200 + i as u32), t.button(variant).icon(icon).text(name).padding(EdgeInsets::symmetric(6, 4)))?;
+                            }
+                            Ok(())
+                        };
+                    }
+                }
+            }}?;
         }
         Page::Image => {
             ui.surface_stack(
@@ -404,24 +344,13 @@ fn contents(
                 "Opacity   /   {} of 15",
                 alpha
             );
-            ui.raw()
-                .output(Key(21), t.caption(), values, &SCALE_LABEL)?;
-            ui.slider_range(
-                Key(74),
-                20,
-                100,
-                1,
-                liuli_widgets::bind!(values, StudioField::Scale),
-            )?;
-            ui.raw()
-                .output(Key(20), t.caption(), values, &OPACITY_LABEL)?;
-            ui.slider_range(
-                Key(73),
-                0,
-                15,
-                1,
-                liuli_widgets::bind!(values, StudioField::Alpha),
-            )?;
+            page! { children(ui.raw()) {
+                values: values;
+                Label(Key(21)) { props: t.caption(); output: &SCALE_LABEL; }
+                mount |ui| ThemedUi::new(ui, t).slider_range(Key(74), 20, 100, 1, liuli_widgets::bind!(values, StudioField::Scale));
+                Label(Key(20)) { props: t.caption(); output: &OPACITY_LABEL; }
+                mount |ui| ThemedUi::new(ui, t).slider_range(Key(73), 0, 15, 1, liuli_widgets::bind!(values, StudioField::Alpha));
+            }}?;
         }
         #[cfg(feature = "enhanced")]
         Page::Text => {
@@ -448,19 +377,20 @@ fn contents(
                     box_ui.raw().bind_output(Key(80), values, &EDITOR)
                 },
             )?;
-            ui.row(Key(76), studio::row_props(t), |r| {
-                r.button(Key(81), "Draft tag", IconKind::None, ButtonVariant::Surface)?;
-                r.button(Key(82), "Add tag", IconKind::None, ButtonVariant::Secondary)
-            })?;
-            ui.row(Key(77), studio::row_props(t), |r| {
-                r.button(
-                    Key(83),
-                    "Clear draft",
-                    IconKind::None,
-                    ButtonVariant::Surface,
-                )?;
-                r.button(Key(84), "Backspace", IconKind::None, ButtonVariant::Surface)
-            })?;
+            page! { children(ui.raw()) {
+                Row(Key(76)) {
+                    props: studio::row_props(t); monochrome: t.is_monochrome();
+                    mount |ui| ThemedUi::new(ui, t).button(Key(81), "Draft tag", IconKind::None, ButtonVariant::Surface);
+                    mount |ui| ThemedUi::new(ui, t).button(Key(82), "Add tag", IconKind::None, ButtonVariant::Secondary);
+                }
+            }}?;
+            page! { children(ui.raw()) {
+                Row(Key(77)) {
+                    props: studio::row_props(t); monochrome: t.is_monochrome();
+                    mount |ui| ThemedUi::new(ui, t).button( Key(83), "Clear draft", IconKind::None, ButtonVariant::Surface, );
+                    mount |ui| ThemedUi::new(ui, t).button(Key(84), "Backspace", IconKind::None, ButtonVariant::Surface);
+                }
+            }}?;
             let gamma_label = if m.text_gamma == TextGamma::Perceptual {
                 "Ink / Soft"
             } else {

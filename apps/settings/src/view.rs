@@ -1,10 +1,9 @@
 use liuli::prelude::*;
-use liuli_widgets::bind;
 
 use crate::model::{SettingsModel, SettingsMsg};
 use crate::settings_helpers::{
-    RowDensity, add_row_label, add_toggle, build_reset_modal, reset_dialog_keys,
-    resolve_reset_modal, setting_row, toggle_props,
+    RowDensity, add_row_label, build_reset_modal, reset_dialog_keys, resolve_reset_modal,
+    setting_row_props, toggle_props,
 };
 use crate::theme::{DARK_THEME, LIGHT_THEME, Theme};
 
@@ -107,18 +106,14 @@ pub(crate) fn brightness_slider(
     values: OutputValues<'_>,
 ) -> Result<(), BuildError> {
     let control = t.control();
-    ui.slider(
-        key,
-        Props::new()
-            .size(Length::Px(width), Length::Px(24))
-            .range(0, 100, 5)
-            .bg(t.track_off)
-            .accent(t.accent)
-            .fg(t.knob)
-            .focusable(true)
-            .focus_ring(control.focus_color, control.focus_ring)
-            .value(bind!(values, SettingsInput::Brightness)),
-    )
+    page! { children(ui) {
+        values: values;
+        Slider(key) {
+            width: Px(width); height: Px(24); range: 0..=100; step: 5;
+            bg: t.track_off; accent: t.accent; fg: t.knob; focusable: true;
+            focus_ring: (control.focus_color, control.focus_ring); output: &SLIDER;
+        }
+    }}
 }
 
 pub const TEMPERATURE: Output = text_output!(
@@ -255,163 +250,67 @@ fn settings_layout(
         &LIGHT_THEME
     };
 
-    let root_p = Props::new()
-        .size(Length::Fill(1), Length::Fill(1))
-        .bg(t.bg)
-        .theme_id(t.id);
-
-    layout(keys::ROOT, root_p, move |ui| {
-        let mut stack_p = NodeProps::new();
-        stack_p.width = Length::Fill(1);
-        stack_p.height = Length::Fill(1);
-
-        ui.stack(keys::STACK, stack_p, |ui| {
-            let col_p = Props::new()
-                .size(Length::Fill(1), Length::Fill(1))
-                .align_cross(Align::Stretch);
-
-            ui.column(keys::MAIN_COL, col_p, |ui| {
-                // 1. Header (32 px)
-                let mut header_p = NodeProps::new();
-                header_p.width = Length::Fill(1);
-                header_p.height = Length::Px(32);
-                header_p.padding = EdgeInsets::symmetric(12, 6);
-                header_p.bg = Some(t.header_bg);
-                header_p.border_color = Some(t.border);
-                header_p.border_width = 1;
-                header_p.align_cross = Align::Center;
-                ui.row(keys::HEADER, header_p, |ui| {
-                    let h_lbl = Props::new()
-                        .size(Length::Fill(1), Length::Content)
-                        .fg(t.text)
-                        .text(TextRef::Static("设备设置"))
-                        .max_lines(1);
-                    ui.label(keys::HEADER_TITLE, h_lbl)
-                })?;
-
-                // 2. Scrollable list viewport (fills remaining height; 184 px on 320x240)
-                let mut scroll_p = NodeProps::new();
-                scroll_p.width = Length::Fill(1);
-                scroll_p.height = Length::Fill(1);
-                scroll_p.padding = EdgeInsets {
-                    top: 10,
-                    right: 8,
-                    bottom: 10,
-                    left: 6,
-                };
-                scroll_p.gap = 4;
-                scroll_p.accent = t.accent;
-                ui.scroll_y(keys::SCROLL, scroll_p, |ui| {
-                    let density = RowDensity::STANDALONE;
-                    let value_label = |width| {
-                        Props::<Label>::new()
-                            .size(Length::Px(width), Length::Content)
-                            .max_lines(1)
-                            .fg(t.text_muted)
-                    };
-
-                    // Row 0: 屏幕亮度
-                    setting_row(ui, keys::ROW_BRIGHTNESS, t, density, false, |ui| {
-                        add_row_label(ui, keys::LBL_BRIGHTNESS, "屏幕亮度", t)?;
-                        ui.label(
-                            keys::VAL_BRIGHTNESS,
-                            value_label(48).text(bind!(values => &PERCENT)),
-                        )?;
-                        brightness_slider(ui, keys::SLIDER_BRIGHTNESS, 96, t, values)
-                    })?;
-
-                    // Row 1: 提示音
-                    setting_row(ui, keys::ROW_SOUND, t, density, true, |ui| {
-                        add_row_label(ui, keys::LBL_SOUND, "提示音", t)?;
-                        ui.label(
-                            keys::STATE_SOUND,
-                            value_label(44).text(bind!(values => &SOUND_TEXT)),
-                        )?;
-                        ui.output(
-                            keys::TOGGLE_SOUND,
-                            toggle_props(t, density),
-                            values,
-                            &SOUND_SWITCH,
-                        )
-                    })?;
-
-                    // Row 2: 深色主题
-                    setting_row(ui, keys::ROW_THEME, t, density, true, |ui| {
-                        add_row_label(ui, keys::LBL_THEME, "深色主题", t)?;
-                        let theme_str = if model.dark_theme { "开启" } else { "关闭" };
-                        ui.label(keys::STATE_THEME, value_label(44).text(theme_str))?;
-                        add_toggle(ui, keys::TOGGLE_THEME, model.dark_theme, t, density)
-                    })?;
-
-                    // Row 3: 实时监测
-                    setting_row(ui, keys::ROW_MONITOR, t, density, true, |ui| {
-                        add_row_label(ui, keys::LBL_MONITOR, "实时监测", t)?;
-                        ui.label(
-                            keys::STATE_MONITOR,
-                            value_label(44).text(bind!(values => &MONITOR_TEXT)),
-                        )?;
-                        ui.output(
-                            keys::TOGGLE_MONITOR,
-                            toggle_props(t, density),
-                            values,
-                            &MONITOR_SWITCH,
-                        )
-                    })?;
-
-                    // Row 4: 设备温度 (只读，不可聚焦，固定宽度文本字段)
-                    setting_row(ui, keys::ROW_TEMP, t, density, false, |ui| {
-                        add_row_label(ui, keys::LBL_TEMP, "设备温度", t)?;
-                        ui.label(
-                            keys::VAL_TEMP,
-                            value_label(80).text(bind!(values => &TEMPERATURE)),
-                        )
-                    })?;
-
-                    // Row 5: 恢复默认
-                    setting_row(ui, keys::ROW_RESET, t, density, true, |ui| {
-                        add_row_label(ui, keys::LBL_RESET, "恢复默认", t)?;
-                        let reset_btn = t
-                            .button()
-                            .size(Length::Px(76), Length::Px(26))
-                            .padding(EdgeInsets::symmetric(8, 3))
-                            .bg(t.surface_alt)
-                            .radius(6)
-                            .fg(t.danger_text)
-                            .accent(t.surface_alt)
-                            .text(TextRef::Static("重设"))
-                            .max_lines(1)
-                            .focusable(true)
-                            .border(t.border, 1);
-                        ui.button(keys::BTN_RESET, reset_btn)
-                    })
-                })?;
-
-                // 3. Footer (24 px)
-                let mut footer_p = NodeProps::new();
-                footer_p.width = Length::Fill(1);
-                footer_p.height = Length::Px(24);
-                footer_p.padding = EdgeInsets::symmetric(10, 3);
-                footer_p.bg = Some(t.header_bg);
-                footer_p.border_color = Some(t.border);
-                footer_p.border_width = 1;
-                footer_p.align_cross = Align::Center;
-                ui.row(keys::FOOTER, footer_p, |ui| {
-                    let f_lbl = Props::new()
-                        .size(Length::Fill(1), Length::Content)
-                        .fg(t.text_muted)
-                        .text(TextRef::Static("旋钮切换 · 确认编辑 · 返回"))
-                        .max_lines(1);
-                    ui.label(keys::FOOTER_TEXT, f_lbl)
-                })
-            })?;
-
-            // 4. Optional Modal
-            if ui.optional(model.reset_modal_open) {
-                build_reset_modal(ui, MODAL_DIALOG_KEYS, t)?;
+    let density = RowDensity::STANDALONE;
+    page! { scene(keys::ROOT) {
+        values: values; bg: t.bg; theme_id: t.id;
+        Stack(keys::STACK) {
+            width: Fill; height: Fill;
+            Column(keys::MAIN_COL) {
+                width: Fill; height: Fill; align_cross: Align::Stretch;
+                Row(keys::HEADER) {
+                    width: Fill; height: Px(32); padding: EdgeInsets::symmetric(12, 6);
+                    bg: t.header_bg; border: (t.border, 1); align_cross: Align::Center;
+                    Label(keys::HEADER_TITLE) { width: Fill; height: Content; fg: t.text; text: "设备设置"; max_lines: 1; }
+                }
+                ScrollY(keys::SCROLL) {
+                    width: Fill; height: Fill; gap: 4; accent: t.accent;
+                    padding: EdgeInsets { top: 10, right: 8, bottom: 10, left: 6 };
+                    Row(keys::ROW_BRIGHTNESS) {
+                        props: setting_row_props(t, density, false);
+                        mount add_row_label(keys::LBL_BRIGHTNESS, "屏幕亮度", t);
+                        Label(keys::VAL_BRIGHTNESS) { width: Px(48); height: Content; max_lines: 1; fg: t.text_muted; output: &PERCENT; }
+                        mount brightness_slider(keys::SLIDER_BRIGHTNESS, 96, t, values);
+                    }
+                    Row(keys::ROW_SOUND) {
+                        props: setting_row_props(t, density, true);
+                        mount add_row_label(keys::LBL_SOUND, "提示音", t);
+                        Label(keys::STATE_SOUND) { width: Px(44); height: Content; max_lines: 1; fg: t.text_muted; output: &SOUND_TEXT; }
+                        Toggle(keys::TOGGLE_SOUND) { props: toggle_props(t, density); output: &SOUND_SWITCH; }
+                    }
+                    Row(keys::ROW_THEME) {
+                        props: setting_row_props(t, density, true);
+                        mount add_row_label(keys::LBL_THEME, "深色主题", t);
+                        Label(keys::STATE_THEME) { width: Px(44); height: Content; max_lines: 1; fg: t.text_muted; text: if model.dark_theme { "开启" } else { "关闭" }; }
+                        Toggle(keys::TOGGLE_THEME) { props: toggle_props(t, density); checked: model.dark_theme; }
+                    }
+                    Row(keys::ROW_MONITOR) {
+                        props: setting_row_props(t, density, true);
+                        mount add_row_label(keys::LBL_MONITOR, "实时监测", t);
+                        Label(keys::STATE_MONITOR) { width: Px(44); height: Content; max_lines: 1; fg: t.text_muted; output: &MONITOR_TEXT; }
+                        Toggle(keys::TOGGLE_MONITOR) { props: toggle_props(t, density); output: &MONITOR_SWITCH; }
+                    }
+                    Row(keys::ROW_TEMP) {
+                        props: setting_row_props(t, density, false);
+                        mount add_row_label(keys::LBL_TEMP, "设备温度", t);
+                        Label(keys::VAL_TEMP) { width: Px(80); height: Content; max_lines: 1; fg: t.text_muted; output: &TEMPERATURE; }
+                    }
+                    Row(keys::ROW_RESET) {
+                        props: setting_row_props(t, density, true);
+                        mount add_row_label(keys::LBL_RESET, "恢复默认", t);
+                        Button(keys::BTN_RESET) {
+                            props: t.button().into(); width: Px(76); height: Px(26); padding: EdgeInsets::symmetric(8, 3);
+                            bg: t.surface_alt; radius: 6; fg: t.danger_text; accent: t.surface_alt; text: "重设";
+                            max_lines: 1; focusable: true; border: (t.border, 1);
+                        }
+                    }
+                }
+                Row(keys::FOOTER) {
+                    width: Fill; height: Px(24); padding: EdgeInsets::symmetric(10, 3);
+                    bg: t.header_bg; border: (t.border, 1); align_cross: Align::Center;
+                    Label(keys::FOOTER_TEXT) { width: Fill; height: Content; fg: t.text_muted; text: "旋钮切换 · 确认编辑 · 返回"; max_lines: 1; }
+                }
             }
-
-            Ok(())
-        })
-    })
-    .build(out)
+            if model.reset_modal_open { mount build_reset_modal(MODAL_DIALOG_KEYS, t); }
+        }
+    }}.build(out)
 }

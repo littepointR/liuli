@@ -367,222 +367,82 @@ impl ThemeShowcaseApp {
             theme.background
         };
 
-        layout(
-            KEY_ROOT,
-            Props::new()
-                .size(Length::Fill(1), Length::Fill(1))
-                .bg(outer_bg),
-            move |root| {
-                root.stack(
-                    KEY_OUTER_STACK,
-                    NodeProps {
-                        width: Length::Fill(1),
-                        height: Length::Fill(1),
-                        ..NodeProps::new()
-                    },
-                    move |st| {
-                        // Layer 0: main application shell (scales to 920‰ when iOS modal sheet opens).
-                        st.column(
-                            KEY_MAIN_SHELL,
-                            Props::new()
-                                .width(Length::Fill(1))
-                                .height(Length::Fill(1))
-                                .bg(theme.background),
-                            move |shell| {
-                                build_header(shell, snapshot, theme, wide)?;
-                                build_sub_bar(shell, snapshot, theme, vw as u16)?;
-                                build_body(shell, snapshot, theme, wide, values)?;
-                                build_bottom_bar(shell, snapshot, theme)
-                            },
-                        )?;
-                        if snapshot.system == DesignSystem::Ios {
-                            apply_modal_backdrop_scale(
-                                st,
-                                KEY_MAIN_SHELL,
-                                if snapshot.ios_sheet_open { 1000 } else { 0 },
-                                920,
-                            )?;
+        let is_md2 = snapshot.system == DesignSystem::Md2;
+        page! { scene(KEY_ROOT) {
+            values: values;
+            bg: outer_bg;
+            Stack(KEY_OUTER_STACK) {
+                width: Fill; height: Fill;
+                Column(KEY_MAIN_SHELL) {
+                    width: Fill; height: Fill; bg: theme.background;
+                    mount build_header(snapshot, theme, wide);
+                    mount build_sub_bar(snapshot, theme, vw as u16);
+                    mount build_body(snapshot, theme, wide, values);
+                    mount build_bottom_bar(snapshot, theme);
+                }
+                mount |ui| {
+                    if snapshot.system == DesignSystem::Ios {
+                        apply_modal_backdrop_scale(ui, KEY_MAIN_SHELL, if snapshot.ios_sheet_open { 1000 } else { 0 }, 920)?;
+                    }
+                    Ok(())
+                };
+                if snapshot.snackbar_open {
+                    Modal(KEY_SNACKBAR_OVERLAY) {
+                        width: Fill; height: Fill; overlay_policy: OverlayPolicy::Modeless;
+                        stack_align: StackAlign::BottomCenter;
+                        padding: EdgeInsets { top: 0, right: 12, bottom: 50, left: 12 };
+                        Row(KEY_SNACKBAR_BOX) {
+                            width: Fill; height: Content; padding: EdgeInsets::symmetric(10, 4); gap: 6;
+                            radius: 4; bg: rgb8(50, 50, 52); fg: rgb8(255, 255, 255);
+                            font: snapshot.font; align_cross: Align::Center;
+                            Label(Key(87)) {
+                                width: Fill; height: Content; text: "Action saved";
+                                fg: rgb8(255, 255, 255); font: snapshot.font;
+                            }
+                            Button(KEY_SNACKBAR_CLOSE) {
+                                width: Px(48); height: Content; padding: EdgeInsets::symmetric(4, theme.density.pad_y);
+                                text: "OK"; fg: if theme.is_monochrome() { rgb8(255, 255, 255) } else { md1::PINK_A100 };
+                                font: snapshot.font; clickable: true; focusable: true;
+                            }
                         }
-
-                        // Layer 1 (Modeless): bottom Snackbar banner.
-                        if st.optional(snapshot.snackbar_open) {
-                            st.overlay(
-                                KEY_SNACKBAR_OVERLAY,
-                                OverlayPolicy::Modeless,
-                                NodeProps::new()
-                                    .width(Length::Fill(1))
-                                    .height(Length::Fill(1))
-                                    .stack_align(StackAlign::BottomCenter)
-                                    .padding(EdgeInsets {
-                                        top: 0,
-                                        right: 12,
-                                        bottom: 50,
-                                        left: 12,
-                                    }),
-                                |ov| {
-                                    ov.row(
-                                        KEY_SNACKBAR_BOX,
-                                        NodeProps {
-                                            width: Length::Fill(1),
-                                            height: Length::Content,
-                                            padding: EdgeInsets::symmetric(10, 4),
-                                            gap: 6,
-                                            radius: 4,
-                                            bg: Some(rgb8(50, 50, 52)),
-                                            fg: rgb8(255, 255, 255),
-                                            font: snapshot.font,
-                                            align_cross: Align::Center,
-                                            ..NodeProps::new()
-                                        },
-                                        |row| {
-                                            row.label(
-                                                Key(87),
-                                                Props::new()
-                                                    .width(Length::Fill(1))
-                                                    .height(Length::Content)
-                                                    .text(TextRef::Static("Action saved"))
-                                                    .fg(rgb8(255, 255, 255))
-                                                    .font(snapshot.font),
-                                            )?;
-                                            row.button(
-                                                KEY_SNACKBAR_CLOSE,
-                                                Props::new()
-                                                    .width(Length::Px(48))
-                                                    .height(Length::Content)
-                                                    .padding(EdgeInsets::symmetric(
-                                                        4,
-                                                        theme.density.pad_y,
-                                                    ))
-                                                    .text(TextRef::Static("OK"))
-                                                    .fg(if theme.is_monochrome() {
-                                                        rgb8(255, 255, 255)
-                                                    } else {
-                                                        md1::PINK_A100
-                                                    })
-                                                    .font(snapshot.font)
-                                                    .clickable(true)
-                                                    .focusable(true),
-                                            )
-                                        },
-                                    )
-                                },
-                            )?;
+                    }
+                }
+                if matches!(snapshot.system, DesignSystem::Md1 | DesignSystem::Md2) && snapshot.page == ShowcasePage::Overview {
+                    Modal(KEY_FAB_OVERLAY) {
+                        width: Fill; height: Fill; overlay_policy: OverlayPolicy::Modeless;
+                        stack_align: if is_md2 { StackAlign::BottomCenter } else { StackAlign::BottomEnd };
+                        padding: EdgeInsets { top: 0, right: if is_md2 { 0 } else { 16 },
+                            bottom: (if is_md2 { 10 } else { 48 }) + if snapshot.snackbar_open { 44 } else { 0 },
+                            left: if is_md2 { 0 } else { 16 } };
+                        Button(KEY_FAB) {
+                            props: { let p = md1::fab_props(snapshot.variant, snapshot.font);
+                                if is_md2 { p.bg(md2::TEAL_200).fg(rgb8(18, 18, 18)).accent(md2::TEAL_200) } else { p } };
+                            surface: md1::fab_surface(snapshot.variant);
                         }
-
-                        // Layer 2 (Modeless): MD1 / MD2 Floating Action Button with snackbar dodge.
-                        let show_fab =
-                            matches!(snapshot.system, DesignSystem::Md1 | DesignSystem::Md2)
-                                && snapshot.page == ShowcasePage::Overview;
-                        if st.optional(show_fab) {
-                            let is_md2 = snapshot.system == DesignSystem::Md2;
-                            let bottom = if is_md2 { 10 } else { 48 }
-                                + if snapshot.snackbar_open { 44 } else { 0 };
-                            st.overlay(
-                                KEY_FAB_OVERLAY,
-                                OverlayPolicy::Modeless,
-                                NodeProps {
-                                    width: Length::Fill(1),
-                                    height: Length::Fill(1),
-                                    stack_align: if is_md2 {
-                                        StackAlign::BottomCenter
-                                    } else {
-                                        StackAlign::BottomEnd
-                                    },
-                                    padding: EdgeInsets {
-                                        top: 0,
-                                        right: if is_md2 { 0 } else { 16 },
-                                        bottom,
-                                        left: if is_md2 { 0 } else { 16 },
-                                    },
-                                    ..NodeProps::new()
-                                },
-                                |ov| {
-                                    let mut props = md1::fab_props(snapshot.variant, snapshot.font);
-                                    if is_md2 {
-                                        props.bg = Some(md2::TEAL_200);
-                                        props.fg = rgb8(18, 18, 18);
-                                        props.accent = md2::TEAL_200;
-                                    }
-                                    ov.leaf(KEY_FAB, NodeKind::Button, props)?;
-                                    ov.decorate(KEY_FAB, md1::fab_surface(snapshot.variant))?;
-                                    ov.style_parts(KEY_FAB, md1::raised_button_parts())
-                                },
-                            )?;
+                        mount |ui| ui.style_parts(KEY_FAB, md1::raised_button_parts());
+                    }
+                }
+                if snapshot.ios_sheet_open {
+                    let w = vw.saturating_sub(if wide { 220 } else { 16 }).max(180);
+                    let h = vh.saturating_sub(if wide { 140 } else { 220 }).max(150);
+                    Modal(KEY_SHEET_MODAL) {
+                        width: Fill; height: Fill; overlay_policy: OverlayPolicy::LightDismiss; padding: 0;
+                        Column(KEY_SHEET_CARD) {
+                            width: Px(w); height: Px(h); padding: 14; gap: 10; radius: 18; smooth_corners: true;
+                            parts: WidgetPartStyle::new().with_corner_radii(CornerRadii::top(18));
+                            bg: theme.colors.surface_floating; border: (theme.border, 1);
+                            offset: (((vw as i32 - w as i32) / 2).max(0) as i16, (vh as i32 - h as i32).max(40) as i16);
+                            Label(Key(93)) { text: "Detent Sheet"; fg: theme.text; font: snapshot.font; }
+                            Label(Key(94)) {
+                                text: if snapshot.system == DesignSystem::Ios { "Background scaled 920‰" } else { "LightDismiss modal sheet" };
+                                fg: theme.text_muted; font: snapshot.font;
+                            }
+                            Button(KEY_SHEET_DONE) { props: theme.primary_button().into(); width: Px(112); height: Px(36); text: "Done"; }
                         }
-
-                        // Layer 3 (Modal LightDismiss): bottom/center sheet card.
-                        if st.optional(snapshot.ios_sheet_open) {
-                            let modal_w = vw.saturating_sub(if wide { 220 } else { 16 }).max(180);
-                            let modal_h = vh.saturating_sub(if wide { 140 } else { 220 }).max(150);
-                            let mx = ((vw as i32 - modal_w as i32) / 2).max(0) as i16;
-                            let my = (vh as i32 - modal_h as i32).max(40) as i16;
-
-                            st.overlay(
-                                KEY_SHEET_MODAL,
-                                OverlayPolicy::LightDismiss,
-                                NodeProps {
-                                    width: Length::Fill(1),
-                                    height: Length::Fill(1),
-                                    padding: EdgeInsets::all(0),
-                                    ..NodeProps::new()
-                                },
-                                |ov| {
-                                    let sheet_parts = WidgetPartStyle::new()
-                                        .with_corner_radii(CornerRadii::top(18));
-                                    ov.container(
-                                        KEY_SHEET_CARD,
-                                        NodeKind::Column,
-                                        NodeProps {
-                                            width: Length::Px(modal_w),
-                                            height: Length::Px(modal_h),
-                                            padding: EdgeInsets::all(14),
-                                            gap: 10,
-                                            radius: 18,
-                                            smooth_corners: true,
-                                            parts: sheet_parts,
-                                            bg: Some(theme.colors.surface_floating),
-                                            border_color: Some(theme.border),
-                                            border_width: 1,
-                                            ..NodeProps::new()
-                                        },
-                                        |card| {
-                                            card.label(
-                                                Key(93),
-                                                Props::new()
-                                                    .text(TextRef::Static("Detent Sheet"))
-                                                    .fg(theme.text)
-                                                    .font(snapshot.font),
-                                            )?;
-                                            card.label(
-                                                Key(94),
-                                                Props::new()
-                                                    .text(if snapshot.system == DesignSystem::Ios {
-                                                        TextRef::Static("Background scaled 920‰")
-                                                    } else {
-                                                        TextRef::Static("LightDismiss modal sheet")
-                                                    })
-                                                    .fg(theme.text_muted)
-                                                    .font(snapshot.font),
-                                            )?;
-                                            card.button(
-                                                KEY_SHEET_DONE,
-                                                theme
-                                                    .primary_button()
-                                                    .width(Length::Px(112))
-                                                    .height(Length::Px(36))
-                                                    .text(TextRef::Static("Done")),
-                                            )
-                                        },
-                                    )?;
-                                    ov.set_offset(KEY_SHEET_CARD, mx, my)
-                                },
-                            )?;
-                        }
-                        Ok(())
-                    },
-                )
-            },
-        )
+                    }
+                }
+            }
+        }}
         .build(out)
     }
 }
@@ -845,36 +705,25 @@ fn build_sub_bar(
     theme: Theme,
     _vw: u16,
 ) -> Result<(), BuildError> {
-    shell.row(
-        KEY_SUB_BAR,
-        NodeProps {
-            width: Length::Fill(1),
-            height: Length::Content,
-            padding: EdgeInsets::symmetric(6, 2),
-            gap: 6,
-            bg: Some(theme.surface),
-            align_cross: Align::Center,
-            ..NodeProps::new()
-        },
-        |row| {
-            row.row(
-                Key(19),
-                NodeProps {
+    page! { children(shell) {
+        Row(KEY_SUB_BAR) {
+            props: NodeProps {
+                width: Length::Fill(1),
+                height: Length::Content,
+                padding: EdgeInsets::symmetric(6, 2),
+                gap: 6,
+                bg: Some(theme.surface),
+                align_cross: Align::Center,
+                ..NodeProps::new()
+            };
+            Row(Key(19)) {
+                props: NodeProps {
                     width: Length::Fill(1),
                     height: Length::Content,
                     ..NodeProps::new()
-                },
-                |wrap| {
-                    tab_strip(
-                        wrap,
-                        KEY_PAGE_TABS,
-                        PAGE_TABS,
-                        model.page.key(),
-                        TabLayout::Columns(3),
-                        theme,
-                    )
-                },
-            )?;
+                };
+                mount tab_strip(KEY_PAGE_TABS, PAGE_TABS, model.page.key(), TabLayout::Columns(3), theme);
+            }
             if model.system == DesignSystem::Md3 {
                 let (seed_name, seed_col) = SEED_PRESETS[model.md3_seed_idx % SEED_PRESETS.len()];
                 let seed_fg = if liuli_widgets::contrast_ratio_x10(seed_col, rgb8(255, 255, 255))
@@ -884,23 +733,14 @@ fn build_sub_bar(
                 } else {
                     rgb8(16, 16, 20)
                 };
-                row.button(
-                    KEY_SEED_BTN,
-                    Props::new()
-                        .width(Length::Px(56))
-                        .height(theme.control().height)
-                        .radius(12)
-                        .fg(seed_fg)
-                        .font(model.font)
-                        .text(TextRef::Static(seed_name))
-                        .focusable(true)
-                        .clickable(true)
-                        .bg(seed_col),
-                )?;
+                Button(KEY_SEED_BTN) {
+                    width: Px(56); height: theme.control().height; radius: 12; fg: seed_fg;
+                    font: model.font; text: TextRef::Static(seed_name); focusable: true;
+                    clickable: true; bg: seed_col;
+                }
             }
-            Ok(())
-        },
-    )
+        }
+    }}
 }
 
 fn build_body(
@@ -910,61 +750,29 @@ fn build_body(
     wide: bool,
     values: OutputValues<'_>,
 ) -> Result<(), BuildError> {
-    shell.row(
-        KEY_BODY_ROW,
-        NodeProps {
-            width: Length::Fill(1),
-            height: Length::Fill(1),
-            ..NodeProps::new()
-        },
-        |row| {
-            if wide {
-                build_side_rail(row, model, theme)?;
+    let exiting = model.page != ShowcasePage::Detail
+        && model.swipe_back.is_settling()
+        && model.swipe_back.spring.active_detent() == 1;
+    page! { children(shell) {
+        Row(KEY_BODY_ROW) {
+            width: Fill; height: Fill;
+            if wide { mount build_side_rail(model, theme); }
+            Stack(KEY_CONTENT_WRAP) {
+                width: Fill; height: Fill;
+                match model.page {
+                    ShowcasePage::Overview | ShowcasePage::Forms => {
+                        ScrollY(KEY_SCROLL_BODY) {
+                            width: Fill; height: Fill; padding: 8; gap: 8;
+                            if model.page == ShowcasePage::Forms { mount build_forms_page(model, theme, values); }
+                            else { mount build_overview_page(model, theme, values); }
+                        }
+                    }
+                    ShowcasePage::Detail => { mount build_detail_page(model, theme, true); }
+                }
+                if exiting { mount build_detail_page(model, theme, false); }
             }
-            row.stack(
-                KEY_CONTENT_WRAP,
-                NodeProps {
-                    width: Length::Fill(1),
-                    height: Length::Fill(1),
-                    ..NodeProps::new()
-                },
-                |wrap| {
-                    match model.page {
-                        ShowcasePage::Overview => wrap.scroll_y(
-                            KEY_SCROLL_BODY,
-                            NodeProps {
-                                width: Length::Fill(1),
-                                height: Length::Fill(1),
-                                padding: EdgeInsets::all(8),
-                                gap: 8,
-                                ..NodeProps::new()
-                            },
-                            |sc| build_overview_page(sc, model, theme, values),
-                        )?,
-                        ShowcasePage::Forms => wrap.scroll_y(
-                            KEY_SCROLL_BODY,
-                            NodeProps {
-                                width: Length::Fill(1),
-                                height: Length::Fill(1),
-                                padding: EdgeInsets::all(8),
-                                gap: 8,
-                                ..NodeProps::new()
-                            },
-                            |sc| build_forms_page(sc, model, theme, values),
-                        )?,
-                        ShowcasePage::Detail => build_detail_page(wrap, model, theme, true)?,
-                    }
-                    let detail_exiting = model.page != ShowcasePage::Detail
-                        && model.swipe_back.is_settling()
-                        && model.swipe_back.spring.active_detent() == 1;
-                    if wrap.optional(detail_exiting) {
-                        build_detail_page(wrap, model, theme, false)?;
-                    }
-                    Ok(())
-                },
-            )
-        },
-    )
+        }
+    }}
 }
 
 fn build_side_rail(
@@ -1068,163 +876,89 @@ fn build_overview_page(
         _ => theme.colors.surface_raised,
     };
     let is_mono = model.system == DesignSystem::Mono;
-    sc.column(
-        KEY_OVERVIEW_CARD,
-        Props::new()
-            .width(Length::Fill(1))
-            .padding(EdgeInsets::all(if is_mono { 8 } else { 12 }))
-            .gap(if is_mono { 6 } else { 8 })
-            .radius(theme.shape.radius_lg)
-            .smooth_corners(theme.shape.smooth_corners)
-            .border(
-                theme.border,
-                if matches!(model.system, DesignSystem::Fluent | DesignSystem::Mono) {
-                    1
-                } else {
-                    0
-                },
-            )
-            .bg(card_bg),
-        |card| {
-            card.label(
-                Key(58),
-                Props::new()
-                    .text(TextRef::Static(crate::design_system_name(model.system)))
-                    .fg(theme.text)
-                    .font(model.font),
-            )?;
-            card.row(
-                KEY_BTN_ROW,
-                NodeProps {
-                    width: Length::Fill(1),
-                    gap: if is_mono { 6 } else { 12 },
-                    ..NodeProps::new()
-                },
-                |brow| {
-                    let btn_parts = if is_mono {
-                        theme.parts.resolve(liuli_widgets::WidgetClass::BUTTON)
-                    } else {
-                        WidgetPartStyle::ZERO
-                    };
-                    let btn_h = theme.control().height;
-                    let mut p_props = NodeProps {
-                        width: Length::Fill(1),
-                        height: btn_h,
-                        radius: theme.shape.radius_md,
-                        smooth_corners: theme.shape.smooth_corners,
-                        bg: Some(theme.accent),
-                        fg: theme.on_accent,
-                        accent: theme.accent,
-                        border_color: Some(theme.colors.border_strong),
-                        border_width: if matches!(
-                            model.system,
-                            DesignSystem::Fluent | DesignSystem::Mono
-                        ) {
-                            1
-                        } else {
-                            0
-                        },
-                        parts: btn_parts,
-                        overlay_color: theme.on_accent,
-                        font: model.font,
-                        text: TextRef::Static("Primary"),
-                        focusable: true,
-                        clickable: true,
-                        ..NodeProps::new()
-                    };
-                    if model.system == DesignSystem::Md3 {
-                        p_props.radius = 20;
-                    }
-                    let p_props = p_props.state_motion_channels(
-                        StateMotionMask::PRESSED,
-                        160,
-                        Easing::EaseOutCubic,
-                    );
-                    brow.leaf(KEY_PRIMARY_BTN, NodeKind::Button, p_props)?;
-
-                    let mut s_props = NodeProps {
-                        width: Length::Fill(1),
-                        height: btn_h,
-                        radius: if model.system == DesignSystem::Md3 {
-                            12
-                        } else {
-                            theme.shape.radius_md
-                        },
-                        smooth_corners: theme.shape.smooth_corners,
-                        bg: Some(theme.surface_alt),
-                        fg: theme.text,
-                        accent: theme.accent,
-                        border_color: Some(theme.colors.border_strong),
-                        border_width: if matches!(
-                            model.system,
-                            DesignSystem::Fluent | DesignSystem::Mono
-                        ) {
-                            1
-                        } else {
-                            0
-                        },
-                        parts: btn_parts,
-                        overlay_color: theme.interaction.ink_color.unwrap_or(theme.text),
-                        font: model.font,
-                        text: TextRef::Static(if model.system == DesignSystem::Ios {
-                            "Sheet"
-                        } else if model.system == DesignSystem::Md3 {
-                            "Morph Chip"
-                        } else {
-                            "Action"
-                        }),
-                        checked: model.chip_checked,
-                        focusable: true,
-                        clickable: true,
-                        ..NodeProps::new()
-                    };
-                    s_props = s_props.state_motion_channels(
-                        StateMotionMask::PRESSED.union(StateMotionMask::CHECKED),
-                        160,
-                        Easing::EaseOutCubic,
-                    );
-                    brow.leaf(KEY_SECONDARY_BTN, NodeKind::Button, s_props)?;
-                    brow.bind_output(KEY_SECONDARY_BTN, values, &CHIP)?;
-
+    let border = u8::from(matches!(
+        model.system,
+        DesignSystem::Fluent | DesignSystem::Mono
+    ));
+    let button = NodeProps {
+        width: Length::Fill(1),
+        height: theme.control().height,
+        radius: theme.shape.radius_md,
+        smooth_corners: theme.shape.smooth_corners,
+        accent: theme.accent,
+        border_color: Some(theme.colors.border_strong),
+        border_width: border,
+        parts: if is_mono {
+            theme.parts.resolve(liuli_widgets::WidgetClass::BUTTON)
+        } else {
+            WidgetPartStyle::ZERO
+        },
+        font: model.font,
+        focusable: true,
+        clickable: true,
+        ..NodeProps::new()
+    };
+    page! { children(sc) {
+        values: values;
+        Column(KEY_OVERVIEW_CARD) {
+            width: Fill; padding: EdgeInsets::all(if is_mono { 8 } else { 12 }); gap: if is_mono { 6 } else { 8 };
+            radius: theme.shape.radius_lg; smooth_corners: theme.shape.smooth_corners; border: (theme.border, border); bg: card_bg;
+            Label(Key(58)) { text: TextRef::Static(crate::design_system_name(model.system)); fg: theme.text; font: model.font; }
+            Row(KEY_BTN_ROW) {
+                width: Fill; gap: if is_mono { 6 } else { 12 };
+                Button(KEY_PRIMARY_BTN) {
+                    props: NodeProps { overlay_color: theme.on_accent, ..button };
+                    bg: theme.accent; fg: theme.on_accent; text: "Primary";
+                    radius: if model.system == DesignSystem::Md3 { 20 } else { theme.shape.radius_md };
+                    state_motion_channels: (StateMotionMask::PRESSED, 160, Easing::EaseOutCubic);
+                }
+                Button(KEY_SECONDARY_BTN) {
+                    props: NodeProps { overlay_color: theme.interaction.ink_color.unwrap_or(theme.text), ..button };
+                    bg: theme.surface_alt; fg: theme.text; checked: model.chip_checked;
+                    text: TextRef::Static(match model.system { DesignSystem::Ios => "Sheet", DesignSystem::Md3 => "Morph Chip", _ => "Action" });
+                    radius: if model.system == DesignSystem::Md3 { 12 } else { theme.shape.radius_md };
+                    state_motion_channels: (StateMotionMask::PRESSED.union(StateMotionMask::CHECKED), 160, Easing::EaseOutCubic);
+                    output: &CHIP;
+                }
+                mount |ui| {
                     match model.system {
                         DesignSystem::Md1 => {
-                            brow.decorate(KEY_PRIMARY_BTN, md1::raised_surface(model.variant))?;
-                            brow.style_parts(KEY_PRIMARY_BTN, md1::raised_button_parts())?;
-                            brow.style_parts(KEY_SECONDARY_BTN, md1::raised_button_parts())?;
+                            ui.decorate(KEY_PRIMARY_BTN, md1::raised_surface(model.variant))?;
+                            ui.style_parts(KEY_PRIMARY_BTN, md1::raised_button_parts())?;
+                            ui.style_parts(KEY_SECONDARY_BTN, md1::raised_button_parts())?;
                         }
                         DesignSystem::Md2 => {
-                            brow.decorate(KEY_PRIMARY_BTN, md2::cut_button_surface(model.variant))?;
-                            brow.decorate(
+                            ui.decorate(KEY_PRIMARY_BTN, md2::cut_button_surface(model.variant))?;
+                            ui.decorate(
                                 KEY_SECONDARY_BTN,
                                 md2::cut_button_surface(model.variant),
                             )?;
-                            brow.style_parts(KEY_PRIMARY_BTN, md2::ripple_button_parts())?;
-                            brow.style_parts(KEY_SECONDARY_BTN, md2::ripple_button_parts())?;
+                            ui.style_parts(KEY_PRIMARY_BTN, md2::ripple_button_parts())?;
+                            ui.style_parts(KEY_SECONDARY_BTN, md2::ripple_button_parts())?;
                         }
                         DesignSystem::Md3 => {
-                            brow.style_parts(KEY_PRIMARY_BTN, md3::pill_button_parts())?;
-                            brow.style_parts(KEY_SECONDARY_BTN, md3::morph_chip_parts())?;
+                            ui.style_parts(KEY_PRIMARY_BTN, md3::pill_button_parts())?;
+                            ui.style_parts(KEY_SECONDARY_BTN, md3::morph_chip_parts())?;
                         }
                         DesignSystem::Fluent => {
-                            brow.style_parts(
+                            ui.style_parts(
                                 KEY_PRIMARY_BTN,
                                 fluent::reveal_button_parts_for(model.variant),
                             )?;
-                            brow.style_parts(
+                            ui.style_parts(
                                 KEY_SECONDARY_BTN,
                                 fluent::reveal_button_parts_for(model.variant),
                             )?;
-                            brow.set_proximity_hover(KEY_PRIMARY_BTN, 72)?;
-                            brow.set_proximity_hover(KEY_SECONDARY_BTN, 72)?;
+                            ui.set_proximity_hover(KEY_PRIMARY_BTN, 72)?;
+                            ui.set_proximity_hover(KEY_SECONDARY_BTN, 72)?;
                         }
                         DesignSystem::Ios | DesignSystem::Mono => {}
                     }
                     Ok(())
-                },
-            )
-        },
-    )?;
-
+                };
+            }
+        }
+    }}?;
     match model.system {
         DesignSystem::Md1 => sc.decorate(KEY_OVERVIEW_CARD, md1::card_surface(model.variant))?,
         DesignSystem::Md2 => {
@@ -1241,37 +975,14 @@ fn build_overview_page(
         DesignSystem::Md3 => {}
     }
 
-    sc.row(
-        KEY_CTRL_ROW,
-        NodeProps {
-            width: Length::Fill(1),
-            gap: 8,
-            ..NodeProps::new()
-        },
-        |row| {
-            row.button(
-                KEY_OPEN_SHEET_BTN,
-                theme
-                    .secondary_button()
-                    .width(Length::Fill(1))
-                    .text(TextRef::Static("Open Sheet")),
-            )?;
-            row.button(
-                KEY_OPEN_DETAIL_BTN,
-                theme
-                    .secondary_button()
-                    .width(Length::Fill(1))
-                    .text(TextRef::Static("Swipe Detail")),
-            )?;
-            row.button(
-                KEY_SNACKBAR_BTN,
-                theme
-                    .secondary_button()
-                    .width(Length::Fill(1))
-                    .text(TextRef::Static("Snack")),
-            )
-        },
-    )
+    page! { children(sc) {
+        Row(KEY_CTRL_ROW) {
+            width: Fill; gap: 8;
+            Button(KEY_OPEN_SHEET_BTN) { props: theme.secondary_button().into(); width: Fill; text: "Open Sheet"; }
+            Button(KEY_OPEN_DETAIL_BTN) { props: theme.secondary_button().into(); width: Fill; text: "Swipe Detail"; }
+            Button(KEY_SNACKBAR_BTN) { props: theme.secondary_button().into(); width: Fill; text: "Snack"; }
+        }
+    }}
 }
 
 fn build_forms_page(
@@ -1280,84 +991,41 @@ fn build_forms_page(
     theme: Theme,
     values: OutputValues<'_>,
 ) -> Result<(), BuildError> {
-    sc.output(
-        KEY_TEXT_FIELD,
-        liuli_widgets::ime::text_box_props(&theme),
-        values,
-        &EDITOR,
-    )?;
-
+    let mono = model.system == DesignSystem::Mono;
     let mut slider = theme.slider(0).range(0, 100, 5);
-    if model.system != DesignSystem::Mono {
+    let mut toggle = theme.toggle(false);
+    if !mono {
         slider.height = Length::Px(32);
+        toggle.width = Length::Px(u32::from(theme.density.toggle_width));
     }
-    let output = if slider.parts.has_painter() {
+    let slider_output = if slider.parts.has_painter() {
         &PAINTED_SLIDER
     } else {
         &SLIDER
     };
-    sc.output(KEY_SLIDER, slider, values, output)?;
-
-    sc.row(
-        Key(64),
-        NodeProps {
-            width: Length::Fill(1),
-            gap: if model.system == DesignSystem::Mono {
-                6
-            } else {
-                10
-            },
-            ..NodeProps::new()
-        },
-        |row| {
-            let mut toggle = theme.toggle(false);
-            if model.system != DesignSystem::Mono {
-                toggle = toggle.width(Length::Px(u32::from(theme.density.toggle_width)));
+    let toggle_output = if toggle.parts.has_painter() {
+        &PAINTED_TOGGLE
+    } else {
+        &TOGGLE
+    };
+    page! { children(sc) {
+        values: values;
+        Custom(KEY_TEXT_FIELD) { props: liuli_widgets::ime::text_box_props(&theme); output: &EDITOR; }
+        Slider(KEY_SLIDER) { props: slider; output: slider_output; }
+        Row(Key(64)) {
+            width: Fill; gap: if mono { 6 } else { 10 };
+            Toggle(KEY_TOGGLE) { props: toggle; output: toggle_output; }
+            Button(KEY_CHIP_CHECK) {
+                props: NodeProps::new(); width: Fill; height: theme.control().height;
+                radius: if model.system == DesignSystem::Md3 { 10 } else { theme.shape.radius_md };
+                border: (theme.border, u8::from(mono)); font: model.font; text: "Morph Check";
+                parts: if mono { theme.parts.resolve(liuli_widgets::WidgetClass::BUTTON) } else { WidgetPartStyle::ZERO };
+                clickable: true; focusable: true; output: &FORM_CHIP;
+                state_motion_channels: (StateMotionMask::PRESSED.union(StateMotionMask::CHECKED), 160, Easing::EaseOutCubic);
             }
-            let output = if toggle.parts.has_painter() {
-                &PAINTED_TOGGLE
-            } else {
-                &TOGGLE
-            };
-            row.output(KEY_TOGGLE, toggle, values, output)?;
-            let chip_props = NodeProps {
-                width: Length::Fill(1),
-                height: theme.control().height,
-                radius: if model.system == DesignSystem::Md3 {
-                    10
-                } else {
-                    theme.shape.radius_md
-                },
-                border_color: Some(theme.border),
-                border_width: if model.system == DesignSystem::Mono {
-                    1
-                } else {
-                    0
-                },
-                parts: if model.system == DesignSystem::Mono {
-                    theme.parts.resolve(liuli_widgets::WidgetClass::BUTTON)
-                } else {
-                    WidgetPartStyle::ZERO
-                },
-                font: model.font,
-                text: TextRef::Static("Morph Check"),
-                focusable: true,
-                clickable: true,
-                ..NodeProps::new()
-            }
-            .state_motion_channels(
-                StateMotionMask::PRESSED.union(StateMotionMask::CHECKED),
-                160,
-                Easing::EaseOutCubic,
-            );
-            row.leaf(KEY_CHIP_CHECK, NodeKind::Button, chip_props)?;
-            row.bind_output(KEY_CHIP_CHECK, values, &FORM_CHIP)?;
-            if model.system == DesignSystem::Md3 {
-                row.style_parts(KEY_CHIP_CHECK, md3::morph_chip_parts())?;
-            }
-            Ok(())
-        },
-    )
+            if model.system == DesignSystem::Md3 { mount |ui| ui.style_parts(KEY_CHIP_CHECK, md3::morph_chip_parts()); }
+        }
+    }}
 }
 
 fn build_detail_page(
@@ -1394,34 +1062,22 @@ fn build_detail_page(
     } else {
         container_props
     };
-    wrap.container(container_key, NodeKind::Column, container_props, |detail| {
-        detail.button(
-            inner_key,
-            Props::new()
-                .width(Length::Px(148))
-                .height(theme.control().height)
-                .radius(theme.shape.radius_md)
-                .smooth_corners(theme.shape.smooth_corners)
-                .fg(theme.on_accent)
-                .font(model.font)
-                .text(TextRef::Static("Edge Zone Tap"))
-                .enabled(interactive)
-                .focusable(interactive)
-                .clickable(interactive)
-                .bg(theme.accent),
-        )?;
-        detail.button(
-            back_key,
-            theme
-                .secondary_button()
-                .width(Length::Px(120))
-                .text(TextRef::Static("Back Overview"))
-                .enabled(interactive)
-                .focusable(interactive)
-                .clickable(interactive),
-        )
-    })?;
-    model.swipe_back.attach(wrap, container_key, interactive)
+    page! { children(wrap) {
+        Column(container_key) {
+            props: container_props;
+            apply: model.swipe_back.attach(interactive);
+            Button(inner_key) {
+                width: Px(148); height: theme.control().height; radius: theme.shape.radius_md;
+                smooth_corners: theme.shape.smooth_corners; fg: theme.on_accent; font: model.font;
+                text: "Edge Zone Tap"; enabled: interactive;
+                focusable: interactive; clickable: interactive; bg: theme.accent;
+            }
+            Button(back_key) {
+                props: theme.secondary_button().into(); width: Px(120); text: "Back Overview"; enabled: interactive;
+                focusable: interactive; clickable: interactive;
+            }
+        }
+    }}
 }
 
 fn build_bottom_bar(
@@ -1447,26 +1103,22 @@ fn build_bottom_bar(
     } else {
         theme.text_muted
     };
-    shell.row(
-        KEY_BOTTOM_BAR,
-        NodeProps {
-            width: Length::Fill(1),
-            height: Length::Px(u32::from(theme.density.control_height.max(40))),
-            padding: EdgeInsets::symmetric(10, 4),
-            bg: Some(bar_bg),
-            align_cross: Align::Center,
-            ..NodeProps::new()
-        },
-        |row| {
-            row.label(
-                KEY_BOTTOM_STATUS,
-                Props::new()
-                    .text(TextRef::Static(crate::design_system_name(model.system)))
-                    .fg(label_col)
-                    .font(model.font),
-            )
-        },
-    )?;
+    page! { children(shell) {
+        Row(KEY_BOTTOM_BAR) {
+            props: NodeProps {
+                width: Length::Fill(1),
+                height: Length::Px(u32::from(theme.density.control_height.max(40))),
+                padding: EdgeInsets::symmetric(10, 4),
+                bg: Some(bar_bg),
+                align_cross: Align::Center,
+                ..NodeProps::new()
+            };
+            Label(KEY_BOTTOM_STATUS) {
+                text: TextRef::Static(crate::design_system_name(model.system)); fg: label_col;
+                font: model.font;
+            }
+        }
+    }}?;
     match model.system {
         DesignSystem::Md2 => {
             shell.decorate(KEY_BOTTOM_BAR, md2::notched_bar_surface(model.variant))?

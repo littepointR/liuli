@@ -1,6 +1,6 @@
 #![no_std]
 #![forbid(unsafe_code)]
-use liuli::component::{Component, Either, bind, container, leaf, text_leaf};
+use liuli::component::{Component, text_leaf};
 use liuli::prelude::*;
 use liuli_widgets::{DialogKeys, DialogOutcome, Navigator, Theme, VirtualRows};
 pub const LIST: Key = Key(10);
@@ -74,106 +74,95 @@ const METER_VALUE: Output = output!(
 );
 const EDIT_VALUE: Output = Output::slider(Fields::Draft.source());
 
-fn controls<'v, const MAX_VIEWPORT: u16>(
-    m: &Model,
-    t: &'static Theme,
-    values: OutputValues<'v>,
-) -> impl Component + use<'v, MAX_VIEWPORT> {
-    let button = move |key, text| {
-        leaf(key, NodeKind::Button, move || NodeProps {
-            text: TextRef::Static(text),
-            ..t.control()
-        })
-    };
-    let page = match m.routes.current() {
-        Page::List => Either::First((
-            button(Key(3), "告警 / 主题"),
-            VirtualRows::<COUNT, ROW, MAX_VIEWPORT>::rows(
-                [LIST, Key(11), Key(12)],
-                COUNT,
-                m.offset,
-                m.viewport.min(MAX_VIEWPORT),
-                t.scroll_policy(ScrollPolicy::FREE),
-                move |id| {
-                    #[cfg(test)]
-                    tests::ROWS.set(tests::ROWS.get() + 1);
-                    text_leaf(Key(FIRST + id), NodeKind::Button, move |buf| {
-                        Ok(t.control()
-                            .text(buf.format(format_args!("告警 {:04}", id + 1))?)
-                            .input(InputSpec {
-                                long_press: true,
-                                swipeable: true,
-                                ..InputSpec::TRIGGER
-                            }))
-                    })
-                },
-            ),
-        )),
-        Page::Detail(id) | Page::Edit(id) => {
-            let edit = matches!(m.routes.current(), Page::Edit(_));
-            let value = if edit { m.draft } else { m.threshold };
-            let meter = liuli_widgets::meter_component(METER, 0..=100, value, t);
-            Either::Second((
-                text_leaf(Key(4), NodeKind::Label, move |buf| {
-                    Ok(NodeProps {
-                        text: buf.format(format_args!("告警 {:04}", id + 1))?,
-                        fg: t.text,
-                        height: Length::Px(32),
-                        ..NodeProps::new()
-                    })
-                }),
-                if edit {
-                    Either::First(bind!(meter, METER, values, &METER_VALUE))
-                } else {
-                    Either::Second(meter)
-                },
-                if edit {
-                    Either::First((
-                        bind!(
-                            liuli_widgets::numeric_control(Key(5), 0..=100, value, 1, t),
-                            Key(5),
-                            values,
-                            &EDIT_VALUE,
-                        ),
-                        button(Key(6), "保存"),
-                    ))
-                } else {
-                    Either::Second(button(Key(7), "编辑阈值"))
-                },
-                button(Key(8), "Back"),
-            ))
-        }
-    };
-    (
-        container(
-            Key(2),
-            NodeKind::Column,
-            move || NodeProps {
-                align_cross: Align::Stretch,
-                ..fill(t)
-            },
-            page,
-        ),
-        m.confirm.then(|| {
-            liuli_widgets::dialog_component(
-                CONFIRM_KEYS,
-                liuli_widgets::DialogSpec::confirm("确认", "取消"),
-                t,
-            )
-        }),
+fn alarm_theme(m: &Model) -> &'static Theme {
+    #[cfg(test)]
+    tests::BUILDS.set(tests::BUILDS.get() + 1);
+    if m.light { &Theme::LIGHT } else { &Theme::DARK }
+}
+
+fn alarm_rows<const MAX_VIEWPORT: u16>(m: &Model, t: &Theme) -> impl Component {
+    VirtualRows::<COUNT, ROW, MAX_VIEWPORT>::rows(
+        [LIST, Key(11), Key(12)],
+        COUNT,
+        m.offset,
+        m.viewport.min(MAX_VIEWPORT),
+        t.scroll_policy(ScrollPolicy::FREE),
+        move |id| {
+            #[cfg(test)]
+            tests::ROWS.set(tests::ROWS.get() + 1);
+            text_leaf(Key(FIRST + id), NodeKind::Button, move |buf| {
+                Ok(t.control()
+                    .text(buf.format(format_args!("告警 {:04}", id + 1))?)
+                    .input(InputSpec {
+                        long_press: true,
+                        swipeable: true,
+                        ..InputSpec::TRIGGER
+                    }))
+            })
+        },
     )
 }
-fn fill(t: &Theme) -> NodeProps {
-    NodeProps {
-        width: Length::Fill(1),
-        height: Length::Fill(1),
-        bg: Some(t.background),
-        ..NodeProps::new()
-    }
+
+fn row_action(event: UiAction) -> Option<Msg> {
+    let id = event.key.0.checked_sub(FIRST)?;
+    (id < COUNT
+        && matches!(
+            event.kind,
+            ActionKind::Activate
+                | ActionKind::LongPress
+                | ActionKind::SwipeLeft
+                | ActionKind::SwipeRight
+        ))
+    .then_some(Msg::Open(id))
 }
+
+fn alarm_detail(model: &Model, id: u32) -> impl Fragment<Msg, Theme> + '_ {
+    page! { fragment::<Theme>(Key(2)) {
+        Label(Key(4)) {
+            props: NodeProps::new(); fg: theme.text; height: Px(32);
+            text: ui.text_fmt(format_args!("告警 {:04}", id + 1))?;
+        }
+        if matches!(model.routes.current(), Page::Edit(_)) {
+            widget liuli_widgets::meter { key: METER; range: 0..=100; value: model.draft; };
+            bind METER => &METER_VALUE;
+            Slider(Key(5)) {
+                props: theme.slider(0); range: 0..=100; output: &EDIT_VALUE;
+                changed(v) => Msg::Adjust(v);
+            }
+            Button(Key(6)) { props: theme.control(); text: "保存"; activated => Msg::Ask; }
+        } else {
+            widget liuli_widgets::meter { key: METER; range: 0..=100; value: model.threshold; };
+            Button(Key(7)) { props: theme.control(); text: "编辑阈值"; activated => Msg::Edit; }
+        }
+        Button(Key(8)) { props: theme.control(); text: "Back"; activated => Msg::Back; }
+    }}
+}
+
+page! { page ALARMS(Key(1)) {
+    theme: *alarm_theme(model);
+    on_action: |_, event: UiAction| (event.kind == ActionKind::Dismiss).then_some(Msg::Back);
+    Column(Key(2)) {
+        width: Fill; height: Fill; bg: theme.background; align_cross: Align::Stretch;
+        match model.routes.current() variants([Page::List, Page::Detail(COUNT - 1), Page::Edit(COUNT - 1)]) {
+            Page::List => {
+                Button(Key(3)) { props: theme.control(); text: "告警 / 主题"; activated => Msg::Theme; }
+                show alarm_rows::<MAX_VIEWPORT>(model, theme) => row_action;
+            }
+            Page::Detail(id) | Page::Edit(id) => {
+                include alarm_detail(model, id);
+            }
+        }
+    }
+    if model.confirm {
+        show liuli_widgets::dialog_component(CONFIRM_KEYS, liuli_widgets::DialogSpec::confirm("确认", "取消"), theme)
+            => |event| CONFIRM_KEYS.resolve(event).map(|outcome| match outcome {
+                DialogOutcome::Confirm => Msg::Save, DialogOutcome::Cancel => Msg::Back,
+            });
+    }
+}}
 impl<const MAX_VIEWPORT: u16> App for AlarmApp<MAX_VIEWPORT> {
     type Model = Model;
-    type ViewState = ();
+    ALARMS!(model(Fields::read));
     type Msg = Msg;
     fn update(m: &mut Model, msg: Msg, _: InstantMs) -> Change {
         match msg {
@@ -231,46 +220,9 @@ impl<const MAX_VIEWPORT: u16> App for AlarmApp<MAX_VIEWPORT> {
         changed
     }
 
-    const OUTPUT_VIEW: Option<OutputView<Model, ()>> =
-        Some(OutputView::model(Fields::read, |m, values, out| {
-            #[cfg(test)]
-            tests::BUILDS.set(tests::BUILDS.get() + 1);
-            let theme = if m.light { &Theme::LIGHT } else { &Theme::DARK };
-            scene(
-                Key(1),
-                Props::new()
-                    .size(Length::Fill(1), Length::Fill(1))
-                    .bg(theme.background),
-                controls::<MAX_VIEWPORT>(m, theme, values),
-            )
-            .build(out)
-        }));
-    fn on_action(_: &Model, a: UiAction) -> Option<Msg> {
-        if let Some(out) = CONFIRM_KEYS.resolve(a) {
-            return Some(match out {
-                DialogOutcome::Confirm => Msg::Save,
-                DialogOutcome::Cancel => Msg::Back,
-            });
-        }
-        Some(match (a.key.0, a.kind) {
-            (_, ActionKind::Dismiss) | (8, ActionKind::Activate) => Msg::Back,
-            (5, ActionKind::SetValue(v)) => Msg::Adjust(v),
-            (3, ActionKind::Activate) => Msg::Theme,
-            (6, ActionKind::Activate) => Msg::Ask,
-            (7, ActionKind::Activate) => Msg::Edit,
-            (
-                k,
-                ActionKind::Activate
-                | ActionKind::LongPress
-                | ActionKind::SwipeLeft
-                | ActionKind::SwipeRight,
-            ) if (FIRST..FIRST + COUNT).contains(&k) => Msg::Open(k - FIRST),
-            _ => return None,
-        })
-    }
-    fn on_scroll(_: &Model, key: Key, y: i32) -> Option<Msg> {
-        (key == LIST).then_some(Msg::Scroll(y))
-    }
+    page! { interactions(model) {
+        scroll(LIST, y) => Some(Msg::Scroll(y));
+    }}
     fn page_id(m: &Model) -> u8 {
         match m.routes.current() {
             Page::List => 0,

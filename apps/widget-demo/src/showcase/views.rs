@@ -95,16 +95,13 @@ fn build_list_snap(
     ui: &mut Children<'_, '_>,
 ) -> Result<(), BuildError> {
     if model.viewport.height < 380 {
-        return ui.scroll_y(
-            Key(408),
-            NodeProps::new()
-                .width(Length::Fill(1))
-                .height(Length::Fill(1))
-                .gap(6)
-                .accent(theme.accent)
-                .scroll_policy(theme.scroll_policy(ScrollPolicy::FREE)),
-            |inner| build_list_snap_inner(model, theme, inner),
-        );
+        return page! { children(ui) {
+            ScrollY(Key(408)) {
+                width: Fill; height: Fill; gap: 6; accent: theme.accent;
+                scroll_policy: theme.scroll_policy(ScrollPolicy::FREE);
+                mount |ui| build_list_snap_inner(model, theme, ui);
+            }
+        }};
     }
     build_list_snap_inner(model, theme, ui)
 }
@@ -493,16 +490,13 @@ fn build_table_flex(
     ui: &mut Children<'_, '_>,
 ) -> Result<(), BuildError> {
     if model.scrollable() || model.viewport.height < 420 {
-        return ui.scroll_y(
-            Key(559),
-            NodeProps::new()
-                .width(Length::Fill(1))
-                .height(Length::Fill(1))
-                .gap(6)
-                .accent(theme.accent)
-                .scroll_policy(theme.scroll_policy(ScrollPolicy::FREE)),
-            |inner| build_table_flex_inner(model, theme, inner),
-        );
+        return page! { children(ui) {
+            ScrollY(Key(559)) {
+                width: Fill; height: Fill; gap: 6; accent: theme.accent;
+                scroll_policy: theme.scroll_policy(ScrollPolicy::FREE);
+                mount |ui| build_table_flex_inner(model, theme, ui);
+            }
+        }};
     }
     build_table_flex_inner(model, theme, ui)
 }
@@ -534,30 +528,16 @@ fn build_table_flex_inner(
             theme,
         )?;
         let qr_side = if model.viewport.height < 320 { 68 } else { 84 };
-        ui.row(
-            Key(577),
-            NodeProps::new()
-                .width(Length::Fill(1))
-                .height(Length::Content)
-                .gap(8)
-                .align_cross(Align::Center),
-            |r| {
-                let node_lbl = if zh {
-                    "主节点 · 采样"
-                } else {
-                    "Node · Telemetry"
-                };
-                tree_row(
-                    r,
-                    Key(578),
-                    TreeNodeSpec::new(TextRef::Static(node_lbl), 0)
-                        .with_children(true, model.tree_expanded)
-                        .with_selected(true),
-                    theme,
-                )?;
-                qr_code(r, Key(579), &model.qr, qr_side, theme)
-            },
-        )?;
+        page! { children(ui) {
+            Row(Key(577)) {
+                width: Fill; height: Content; gap: 8; align_cross: Align::Center;
+                let node_lbl = if zh { "主节点 · 采样" } else { "Node · Telemetry" };
+                mount tree_row(Key(578), TreeNodeSpec::new(TextRef::Static(node_lbl), 0)
+                .with_children(true, model.tree_expanded)
+                .with_selected(true), theme);
+                mount qr_code(Key(579), &model.qr, qr_side, theme);
+            }
+        }}?;
         let softkeys: [&'static str; 3] = if zh {
             ["左选", "启用", "切换表格"]
         } else {
