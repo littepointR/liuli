@@ -3,256 +3,256 @@ use liuli::prelude::*;
 use crate::Theme;
 use crate::canvas_ext::{FillPattern, contrast_text_on, fill_pattern_rect};
 
-/// Declarative descriptor for a responsive settings or parameter [`form_row`].
+/// Responsive labeled form/property row (`icon + title/subtitle/error + trailing control`).
 #[derive(Clone, Copy, Debug)]
-pub struct FormRowSpec<'a> {
+pub struct FormRow<'a> {
     pub icon: IconKind,
     pub title: TextRef,
     pub subtitle: Option<TextRef>,
     pub error: Option<TextRef>,
     pub value_text: Option<&'a str>,
     pub compact: bool,
-    pub compact_below_px: Option<u16>,
+    pub compact_below: Option<u16>,
 }
 
-impl<'a> FormRowSpec<'a> {
+impl<'a> FormRow<'a> {
     #[inline]
-    pub const fn new(title: TextRef) -> Self {
+    pub fn new(title: impl Into<TextRef>) -> Self {
         Self {
             icon: IconKind::None,
-            title,
+            title: title.into(),
             subtitle: None,
             error: None,
             value_text: None,
             compact: false,
-            compact_below_px: None,
+            compact_below: None,
         }
     }
 
     #[inline]
-    pub const fn with_icon(mut self, icon: IconKind) -> Self {
+    pub const fn icon(mut self, icon: IconKind) -> Self {
         self.icon = icon;
         self
     }
 
     #[inline]
-    pub const fn with_subtitle(mut self, subtitle: TextRef) -> Self {
-        self.subtitle = Some(subtitle);
+    pub fn subtitle(mut self, subtitle: impl Into<TextRef>) -> Self {
+        self.subtitle = Some(subtitle.into());
         self
     }
 
     #[inline]
-    pub const fn with_error(mut self, error: TextRef) -> Self {
-        self.error = Some(error);
+    pub fn error(mut self, error: impl Into<TextRef>) -> Self {
+        self.error = Some(error.into());
         self
     }
 
     #[inline]
-    pub const fn with_value_text(mut self, value_text: &'a str) -> Self {
+    pub const fn value_text(mut self, value_text: &'a str) -> Self {
         self.value_text = Some(value_text);
         self
     }
 
     #[inline]
-    pub const fn with_compact(mut self, compact: bool) -> Self {
+    pub const fn compact(mut self, compact: bool) -> Self {
         self.compact = compact;
         self
     }
 
     /// Automatically switch to compact stacked layout when `ui.viewport_size().width` is below `width_px`.
     #[inline]
-    pub const fn with_compact_below(mut self, width_px: u16) -> Self {
-        self.compact_below_px = Some(width_px);
+    pub const fn compact_below(mut self, width_px: u16) -> Self {
+        self.compact_below = Some(width_px);
         self
     }
 
     /// Automatically switch to compact stacked layout on narrow viewports (`< 260 px`).
     #[inline]
     pub const fn auto_compact(mut self) -> Self {
-        self.compact_below_px = Some(260);
+        self.compact_below = Some(260);
         self
     }
-}
 
-/// Declare a responsive labeled form/property row (`icon + title/subtitle/error + trailing control`).
-#[track_caller]
-#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
-pub fn form_row(
-    ui: &mut Children<'_, '_>,
-    base_key: u32,
-    spec: FormRowSpec<'_>,
-    theme: impl core::borrow::Borrow<Theme>,
-    trailing: impl FnOnce(&mut Children<'_, '_>) -> Result<(), BuildError>,
-) -> Result<(), BuildError> {
-    let theme = theme.borrow();
-    let has_err = spec.error.is_some();
-    let border_col = if has_err { theme.danger } else { theme.border };
-    let border_w = if has_err && theme.is_monochrome() {
-        2
-    } else {
-        theme.shape.border_width.max(1)
-    };
-    let root_props = NodeProps::new()
-        .width(Length::Fill(1))
-        .height(Length::Content)
-        .padding(EdgeInsets::symmetric(
-            theme.density.pad_x,
-            theme.density.pad_y,
-        ))
-        .gap(theme.density.spacing.min(4))
-        .bg(theme.surface)
-        .border(border_col, border_w)
-        .radius(theme.shape.radius_md)
-        .align_cross(Align::Stretch);
+    /// Mount this responsive form row (`icon + title/subtitle/error + trailing control`).
+    #[track_caller]
+    pub fn show(
+        self,
+        ui: &mut Children<'_, '_>,
+        base_key: u32,
+        theme: impl core::borrow::Borrow<Theme>,
+        trailing: impl FnOnce(&mut Children<'_, '_>) -> Result<(), BuildError>,
+    ) -> Result<(), BuildError> {
+        let spec = self;
+        let theme = theme.borrow();
+        let has_err = spec.error.is_some();
+        let border_col = if has_err { theme.danger } else { theme.border };
+        let border_w = if has_err && theme.is_monochrome() {
+            2
+        } else {
+            theme.shape.border_width.max(1)
+        };
+        let root_props = NodeProps::new()
+            .width(Length::Fill(1))
+            .height(Length::Content)
+            .padding(EdgeInsets::symmetric(
+                theme.density.pad_x,
+                theme.density.pad_y,
+            ))
+            .gap(theme.density.spacing.min(4))
+            .bg(theme.surface)
+            .border(border_col, border_w)
+            .radius(theme.shape.radius_md)
+            .align_cross(Align::Stretch);
 
-    let vp_w = ui.viewport_size().width;
-    let compact = spec.compact
-        || spec
-            .compact_below_px
-            .is_some_and(|bp| vp_w > 0 && vp_w < u32::from(bp));
-    ui.container(Key(base_key), NodeKind::Column, root_props, |col| {
-        if compact {
-            col.row(
-                Key(base_key + 1),
-                NodeProps::new()
-                    .width(Length::Fill(1))
-                    .height(Length::Content)
-                    .gap(4)
-                    .align_cross(Align::Center),
-                |hdr| {
-                    if spec.icon != IconKind::None {
+        let vp_w = ui.viewport_size().width;
+        let compact = spec.compact
+            || spec
+                .compact_below
+                .is_some_and(|bp| vp_w > 0 && vp_w < u32::from(bp));
+        ui.container(Key(base_key), NodeKind::Column, root_props, |col| {
+            if compact {
+                col.row(
+                    Key(base_key + 1),
+                    NodeProps::new()
+                        .width(Length::Fill(1))
+                        .height(Length::Content)
+                        .gap(4)
+                        .align_cross(Align::Center),
+                    |hdr| {
+                        if spec.icon != IconKind::None {
+                            hdr.label(
+                                Key(base_key + 2),
+                                Props::new()
+                                    .width(Length::Px(14))
+                                    .height(Length::Px(14))
+                                    .icon(spec.icon)
+                                    .fg(if has_err { theme.danger } else { theme.accent }),
+                            )?;
+                        }
                         hdr.label(
-                            Key(base_key + 2),
+                            Key(base_key + 3),
                             Props::new()
-                                .width(Length::Px(14))
-                                .height(Length::Px(14))
-                                .icon(spec.icon)
-                                .fg(if has_err { theme.danger } else { theme.accent }),
-                        )?;
-                    }
-                    hdr.label(
-                        Key(base_key + 3),
-                        Props::new()
-                            .width(Length::Fill(1))
-                            .height(Length::Content)
-                            .fg(theme.text)
-                            .font(theme.font())
-                            .max_lines(1)
-                            .ellipsis(EllipsisMode::End)
-                            .text(spec.title),
-                    )?;
-                    if let Some(val) = spec.value_text {
-                        let val_ref = hdr.text_dyn(val)?;
-                        hdr.label(
-                            Key(base_key + 7),
-                            Props::new()
-                                .width(Length::Content)
+                                .width(Length::Fill(1))
                                 .height(Length::Content)
-                                .fg(theme.text_muted)
-                                .font(theme.typography.caption)
+                                .fg(theme.text)
+                                .font(theme.font())
                                 .max_lines(1)
                                 .ellipsis(EllipsisMode::End)
-                                .text(val_ref),
+                                .text(spec.title),
                         )?;
-                    }
-                    Ok(())
-                },
-            )?;
-            col.row(
-                Key(base_key + 4),
-                NodeProps::new()
-                    .width(Length::Fill(1))
-                    .height(Length::Content)
-                    .align_cross(Align::Center),
-                trailing,
-            )?;
-        } else {
-            col.row(
-                Key(base_key + 1),
-                NodeProps::new()
-                    .width(Length::Fill(1))
-                    .height(Length::Content)
-                    .gap(theme.density.spacing)
-                    .align_cross(Align::Center),
-                |r| {
-                    if spec.icon != IconKind::None {
-                        r.label(
-                            Key(base_key + 2),
-                            Props::new()
-                                .width(Length::Px(16))
-                                .height(Length::Px(16))
-                                .icon(spec.icon)
-                                .fg(if has_err { theme.danger } else { theme.accent }),
-                        )?;
-                    }
-                    r.column(
-                        Key(base_key + 3),
-                        Props::new()
-                            .width(Length::Fill(1))
-                            .height(Length::Content)
-                            .gap(1),
-                        |meta| {
-                            meta.label(
-                                Key(base_key + 4),
+                        if let Some(val) = spec.value_text {
+                            let val_ref = hdr.text_dyn(val)?;
+                            hdr.label(
+                                Key(base_key + 7),
                                 Props::new()
-                                    .width(Length::Fill(1))
+                                    .width(Length::Content)
                                     .height(Length::Content)
-                                    .fg(theme.text)
-                                    .font(theme.font())
+                                    .fg(theme.text_muted)
+                                    .font(theme.typography.caption)
                                     .max_lines(1)
                                     .ellipsis(EllipsisMode::End)
-                                    .text(spec.title),
+                                    .text(val_ref),
                             )?;
-                            if let Some(sub) = spec.subtitle {
+                        }
+                        Ok(())
+                    },
+                )?;
+                col.row(
+                    Key(base_key + 4),
+                    NodeProps::new()
+                        .width(Length::Fill(1))
+                        .height(Length::Content)
+                        .align_cross(Align::Center),
+                    trailing,
+                )?;
+            } else {
+                col.row(
+                    Key(base_key + 1),
+                    NodeProps::new()
+                        .width(Length::Fill(1))
+                        .height(Length::Content)
+                        .gap(theme.density.spacing)
+                        .align_cross(Align::Center),
+                    |r| {
+                        if spec.icon != IconKind::None {
+                            r.label(
+                                Key(base_key + 2),
+                                Props::new()
+                                    .width(Length::Px(16))
+                                    .height(Length::Px(16))
+                                    .icon(spec.icon)
+                                    .fg(if has_err { theme.danger } else { theme.accent }),
+                            )?;
+                        }
+                        r.column(
+                            Key(base_key + 3),
+                            Props::new()
+                                .width(Length::Fill(1))
+                                .height(Length::Content)
+                                .gap(1),
+                            |meta| {
                                 meta.label(
-                                    Key(base_key + 5),
+                                    Key(base_key + 4),
                                     Props::new()
                                         .width(Length::Fill(1))
                                         .height(Length::Content)
-                                        .fg(theme.text_muted)
-                                        .font(theme.typography.caption)
+                                        .fg(theme.text)
+                                        .font(theme.font())
                                         .max_lines(1)
                                         .ellipsis(EllipsisMode::End)
-                                        .text(sub),
+                                        .text(spec.title),
                                 )?;
-                            }
-                            Ok(())
-                        },
-                    )?;
-                    if let Some(val) = spec.value_text {
-                        let val_ref = r.text_dyn(val)?;
-                        r.label(
-                            Key(base_key + 7),
-                            Props::new()
-                                .width(Length::Content)
-                                .height(Length::Content)
-                                .fg(theme.text_muted)
-                                .font(theme.typography.caption)
-                                .max_lines(1)
-                                .ellipsis(EllipsisMode::End)
-                                .text(val_ref),
+                                if let Some(sub) = spec.subtitle {
+                                    meta.label(
+                                        Key(base_key + 5),
+                                        Props::new()
+                                            .width(Length::Fill(1))
+                                            .height(Length::Content)
+                                            .fg(theme.text_muted)
+                                            .font(theme.typography.caption)
+                                            .max_lines(1)
+                                            .ellipsis(EllipsisMode::End)
+                                            .text(sub),
+                                    )?;
+                                }
+                                Ok(())
+                            },
                         )?;
-                    }
-                    trailing(r)
-                },
-            )?;
-        }
+                        if let Some(val) = spec.value_text {
+                            let val_ref = r.text_dyn(val)?;
+                            r.label(
+                                Key(base_key + 7),
+                                Props::new()
+                                    .width(Length::Content)
+                                    .height(Length::Content)
+                                    .fg(theme.text_muted)
+                                    .font(theme.typography.caption)
+                                    .max_lines(1)
+                                    .ellipsis(EllipsisMode::End)
+                                    .text(val_ref),
+                            )?;
+                        }
+                        trailing(r)
+                    },
+                )?;
+            }
 
-        if let Some(err) = spec.error {
-            col.label(
-                Key(base_key + 6),
-                Props::new()
-                    .width(Length::Fill(1))
-                    .height(Length::Content)
-                    .fg(theme.danger)
-                    .font(theme.typography.caption)
-                    .max_lines(1)
-                    .ellipsis(EllipsisMode::End)
-                    .text(err),
-            )?;
-        }
-        Ok(())
-    })
+            if let Some(err) = spec.error {
+                col.label(
+                    Key(base_key + 6),
+                    Props::new()
+                        .width(Length::Fill(1))
+                        .height(Length::Content)
+                        .fg(theme.danger)
+                        .font(theme.typography.caption)
+                        .max_lines(1)
+                        .ellipsis(EllipsisMode::End)
+                        .text(err),
+                )?;
+            }
+            Ok(())
+        })
+    }
 }
 
 /// Declare a collapsible [`accordion_header`] trigger row (`ChevronDown` vs `ChevronRight`).
@@ -349,9 +349,9 @@ pub fn accordion_header(
     )
 }
 
-/// Metadata for one row in a flat-array `no_std` hierarchy [`tree_row`].
+/// Clickable/focusable row in a flat-array `no_std` hierarchy, rendered with [`paint_tree_row`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TreeNodeSpec {
+pub struct TreeRow {
     pub label: TextRef,
     pub depth: u8,
     pub has_children: bool,
@@ -361,21 +361,21 @@ pub struct TreeNodeSpec {
     pub icon: IconKind,
 }
 
-impl TreeNodeSpec {
+impl TreeRow {
     /// Packed disclosure state consumed by the tree row's retained painter.
-    pub fn series(self) -> u8 {
+    pub const fn series(self) -> u8 {
         (self.depth & 0x0F)
-            | (u8::from(self.has_children) << 4)
-            | (u8::from(self.expanded) << 5)
-            | (u8::from(self.selected) << 6)
-            | (u8::from(self.is_last_sibling) << 7)
+            | ((self.has_children as u8) << 4)
+            | ((self.expanded as u8) << 5)
+            | ((self.selected as u8) << 6)
+            | ((self.is_last_sibling as u8) << 7)
     }
 
     #[inline]
-    pub const fn new(label: TextRef, depth: u8) -> Self {
+    pub fn new(label: impl Into<TextRef>) -> Self {
         Self {
-            label,
-            depth,
+            label: label.into(),
+            depth: 0,
             has_children: false,
             expanded: false,
             selected: false,
@@ -385,22 +385,91 @@ impl TreeNodeSpec {
     }
 
     #[inline]
-    pub const fn with_children(mut self, has: bool, expanded: bool) -> Self {
-        self.has_children = has;
+    pub const fn depth(mut self, depth: u8) -> Self {
+        self.depth = depth;
+        self
+    }
+
+    #[inline]
+    pub const fn has_children(mut self, has_children: bool) -> Self {
+        self.has_children = has_children;
+        self
+    }
+
+    #[inline]
+    pub const fn expanded(mut self, expanded: bool) -> Self {
         self.expanded = expanded;
         self
     }
 
     #[inline]
-    pub const fn with_selected(mut self, selected: bool) -> Self {
+    pub const fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
         self
     }
 
     #[inline]
-    pub const fn with_icon(mut self, icon: IconKind) -> Self {
+    pub const fn is_last_sibling(mut self, is_last_sibling: bool) -> Self {
+        self.is_last_sibling = is_last_sibling;
+        self
+    }
+
+    #[inline]
+    pub const fn icon(mut self, icon: IconKind) -> Self {
         self.icon = icon;
         self
+    }
+
+    /// Mount this clickable/focusable tree node row rendered with [`paint_tree_row`].
+    #[track_caller]
+    pub fn show(
+        self,
+        ui: &mut Children<'_, '_>,
+        key: Key,
+        theme: impl core::borrow::Borrow<Theme>,
+    ) -> Result<(), BuildError> {
+        let theme = theme.borrow();
+        let h = theme.control_height().clamp(
+            18,
+            if theme.font() == FontId::Display28 {
+                36
+            } else {
+                34
+            },
+        );
+        let packed = self.series();
+        ui.custom(
+            key,
+            NodeProps {
+                focus_color: theme.focus,
+                focus_ring: theme.interaction.focus,
+                #[cfg(feature = "widget-behaviors")]
+                geometry: Some(&TREE_ROW_GEOMETRY),
+                #[cfg(not(feature = "widget-behaviors"))]
+                geometry: None,
+                monochrome: Some(theme.is_monochrome()),
+                icon: self.icon,
+                series: packed,
+                ..NodeProps::new()
+                    .width(Length::Fill(1))
+                    .height(Length::Px(u32::from(h)))
+                    .bg(if self.selected {
+                        theme.accent
+                    } else {
+                        theme.surface
+                    })
+                    .fg(theme.text)
+                    .accent(theme.accent)
+                    .border(theme.border, 1)
+                    .radius(theme.shape.radius_sm)
+                    .font(theme.font())
+                    .max_lines(1)
+                    .text(self.label)
+                    .checked(self.selected)
+                    .focusable(true)
+                    .clickable(true)
+            },
+        )
     }
 }
 
@@ -411,7 +480,7 @@ fn paint_tree_row_behavior(
     canvas: &mut WidgetCanvas<'_>,
 ) -> Result<PaintOverride, BuildError> {
     let bits = props.series;
-    let spec = TreeNodeSpec {
+    let row = TreeRow {
         label: props.text(),
         depth: bits & 0x0F,
         has_children: (bits & (1 << 4)) != 0,
@@ -420,7 +489,7 @@ fn paint_tree_row_behavior(
         is_last_sibling: (bits & (1 << 7)) != 0,
         icon: props.icon,
     };
-    paint_tree_row(spec, props, paint_state, canvas)?;
+    paint_tree_row(row, props, paint_state, canvas)?;
     Ok(PaintOverride::Handled)
 }
 
@@ -436,62 +505,9 @@ static TREE_ROW_BEHAVIOR: WidgetBehavior = WidgetBehavior {
 static TREE_ROW_GEOMETRY: WidgetGeometry =
     WidgetGeometry::SURFACE.with_behavior(&TREE_ROW_BEHAVIOR);
 
-/// Declare a clickable/focusable tree node row rendered with [`paint_tree_row`].
-#[track_caller]
-#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
-pub fn tree_row(
-    ui: &mut Children<'_, '_>,
-    key: Key,
-    spec: TreeNodeSpec,
-    theme: impl core::borrow::Borrow<Theme>,
-) -> Result<(), BuildError> {
-    let theme = theme.borrow();
-    let h = theme.control_height().clamp(
-        18,
-        if theme.font() == FontId::Display28 {
-            36
-        } else {
-            34
-        },
-    );
-    let packed = spec.series();
-    ui.custom(
-        key,
-        NodeProps {
-            focus_color: theme.focus,
-            focus_ring: theme.interaction.focus,
-            #[cfg(feature = "widget-behaviors")]
-            geometry: Some(&TREE_ROW_GEOMETRY),
-            #[cfg(not(feature = "widget-behaviors"))]
-            geometry: None,
-            monochrome: Some(theme.is_monochrome()),
-            icon: spec.icon,
-            series: packed,
-            ..NodeProps::new()
-                .width(Length::Fill(1))
-                .height(Length::Px(u32::from(h)))
-                .bg(if spec.selected {
-                    theme.accent
-                } else {
-                    theme.surface
-                })
-                .fg(theme.text)
-                .accent(theme.accent)
-                .border(theme.border, 1)
-                .radius(theme.shape.radius_sm)
-                .font(theme.font())
-                .max_lines(1)
-                .text(spec.label)
-                .checked(spec.selected)
-                .focusable(true)
-                .clickable(true)
-        },
-    )
-}
-
-/// Paint indentation guide lines, caret icon, optional node icon, and label for [`tree_row`].
+/// Paint indentation guide lines, caret icon, optional node icon, and label for [`TreeRow`].
 pub fn paint_tree_row(
-    spec: TreeNodeSpec,
+    spec: TreeRow,
     props: &StoredProps,
     paint_state: PaintState,
     canvas: &mut WidgetCanvas<'_>,

@@ -1,9 +1,9 @@
 use super::{DemoTheme, ShowcaseModel, i18n, sections};
 use liuli::prelude::*;
 use liuli_widgets::{
-    ButtonVariant, ChartAxisSpec, ChartCursor, ChartSeries, DonutSlice, RichTextOptions, TextSpan,
-    Theme, ThresholdBand, format_fixed_decimal, paint_bar_chart, paint_donut_chart,
-    paint_status_grid, paint_waveform, rgb8, rich_text_with_input, spinner,
+    ButtonVariant, ChartAxisSpec, ChartCursor, ChartSeries, DonutSlice, RichText, RichTextOptions,
+    TextSpan, Theme, ThresholdBand, format_fixed_decimal, paint_bar_chart, paint_donut_chart,
+    paint_status_grid, paint_waveform, rgb8, spinner,
 };
 
 fn build_overview_spans<'a>(
@@ -112,14 +112,10 @@ pub fn build(
                 );
                 top.bind_output(Key(102), values, &SPINNER)?;
             }
-            rich_text_with_input(
-                top,
-                Key(103),
-                Length::Fill(1),
-                36,
-                InputSpec::TAP,
-                theme.with_font(model.body_font()),
-            )?;
+            RichText::new(Length::Fill(1))
+                .height(36)
+                .input(InputSpec::TAP)
+                .show(top, Key(103), theme.with_font(model.body_font()))?;
             let rev103 = model
                 .sample_rev
                 .wrapping_mul(31)

@@ -108,10 +108,10 @@ pub mod prelude {
     pub use liuli_core::paint::{IconPainter, PaintPart, PartPainter};
     pub use liuli_core::part_style::WidgetBehavior;
     pub use liuli_core::part_style::{
-        AnchorPlacement, AnchorSpec, AspectRatio, Gauge, IconPosition, IndicatorLayout,
-        IndicatorMotion, IndicatorShape, IndicatorSpan, LayoutExtra, LayoutMotion, PartMetrics,
-        PartStyle, Parts, ProgressBar, ResolvedParts, Row, ScaleParts, Scrollbar, Sparkline, Tab,
-        TextField, Toggle, VisualState, WidgetPart,
+        AnchorPlacement, AnchorSpec, AspectRatio, IconPosition, IndicatorLayout, IndicatorMotion,
+        IndicatorShape, IndicatorSpan, LayoutExtra, LayoutMotion, PartMetrics, PartStyle, Parts,
+        ProgressBar, ResolvedParts, Row, ScaleParts, Scrollbar, Sparkline, Tab, TextField, Toggle,
+        VisualState, WidgetPart,
     };
     pub use liuli_core::parts::{PartId, PartMap, PartRect, PartSlots, WidgetParts};
     pub use liuli_core::path::{FillRule, Path, PathPaint, PathVerb, PreparedPath};

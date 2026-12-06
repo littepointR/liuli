@@ -2,7 +2,7 @@ use liuli::{
     component::{Bounded, Component, Either, container, leaf},
     prelude::*,
 };
-use liuli_widgets::{DialogKeys, DialogSpec, Theme, VirtualRows, dialog_component};
+use liuli_widgets::{Dialog, DialogKeys, Theme, VirtualRows};
 pub struct Product;
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub struct Model {
@@ -35,13 +35,13 @@ fn screen(m: &Model) -> impl Component + use<> {
                 Bounded::<3>::rows(Key(2), m.first..m.first + m.count, product_controls::record),
             ),
             m.confirm.then(|| {
-                dialog_component(
-                    DialogKeys::from_base(Key(30)).with_actions_row(Key(36)),
-                    DialogSpec::confirm("OK", "Back")
-                        .with_title("Confirm")
-                        .with_body("Apply these changes?"),
-                    &Theme::DARK,
-                )
+                Dialog::confirm("OK", "Back")
+                    .title("Confirm")
+                    .body("Apply these changes?")
+                    .component(
+                        DialogKeys::from_base(Key(30)).with_actions_row(Key(36)),
+                        &Theme::DARK,
+                    )
             }),
         ))
     }

@@ -3,9 +3,8 @@ use core::num::NonZeroU16;
 use liuli::prelude::*;
 use liuli_menu_demo::{PAGE, Values, with_menu};
 use liuli_widgets::{
-    BannerKind, ButtonVariant, TabLayout, TabPage, Tabs, Theme, TreeNodeSpec, banner,
-    paint_overscroll_glow, paint_qr_code, rgb8, softkey_bar, virtual_list_with_policy,
-    wizard_steps,
+    BannerKind, ButtonVariant, TabController, TabLayout, TabPage, Theme, VirtualList, banner,
+    paint_overscroll_glow, paint_qr_code, rgb8, softkey_bar, wizard_steps,
 };
 
 #[derive(Clone, Copy, Eq, PartialEq, Debug, Default)]
@@ -65,7 +64,7 @@ pub fn build(
     ui: &mut Children<'_, '_>,
 ) -> Result<(), BuildError> {
     let pages = sub_pages(model);
-    let tabs = Tabs::new(&pages, model.view_sub)?;
+    let tabs = TabController::new(&pages, model.view_sub)?;
     tabs.header(
         ui,
         Key(400),
@@ -164,41 +163,39 @@ fn build_list_snap_inner(
         },
     )?;
 
-    virtual_list_with_policy(
-        ui,
-        [Key(720), Key(721), Key(722)],
+    VirtualList::new(
         1000,
         NonZeroU16::new(28).unwrap(),
         model.vlist_offset,
         vlist_h,
-        theme.scroll_policy(ScrollPolicy::FREE),
-        |rows, id| {
-            let sel = id == model.vlist_selected;
-            let lbl = rows.text_fmt(format_args!(
-                "{:04}  {}",
-                id + 1,
-                names[id as usize % names.len()]
-            ))?;
-            rows.button(
-                Key(2000 + id),
-                model
-                    .styled_button(
-                        if sel {
-                            ButtonVariant::Primary
-                        } else {
-                            ButtonVariant::Surface
-                        },
-                        theme,
-                    )
-                    .height(Length::Px(26))
-                    .padding(EdgeInsets::symmetric(8, 0))
-                    .font(FontId::Small12)
-                    .text_align(TextAlign::Start)
-                    .text(lbl)
-                    .checked(sel),
-            )
-        },
-    )?;
+    )
+    .policy(theme.scroll_policy(ScrollPolicy::FREE))
+    .show(ui, [Key(720), Key(721), Key(722)], |rows, id| {
+        let sel = id == model.vlist_selected;
+        let lbl = rows.text_fmt(format_args!(
+            "{:04}  {}",
+            id + 1,
+            names[id as usize % names.len()]
+        ))?;
+        rows.button(
+            Key(2000 + id),
+            model
+                .styled_button(
+                    if sel {
+                        ButtonVariant::Primary
+                    } else {
+                        ButtonVariant::Surface
+                    },
+                    theme,
+                )
+                .height(Length::Px(26))
+                .padding(EdgeInsets::symmetric(8, 0))
+                .font(FontId::Small12)
+                .text_align(TextAlign::Start)
+                .text(lbl)
+                .checked(sel),
+        )
+    })?;
     model.vlist_jump.frame().apply(ui, Key(720))?;
 
     let w = model.viewport.width;
@@ -535,9 +532,11 @@ fn build_table_flex_inner(
                 width: Fill; height: Content; gap: 8; align_cross: Align::Center;
                 let node_lbl = if zh { "主节点 · 采样" } else { "Node · Telemetry" };
                 liuli_widgets::dsl::TreeRow(Key(578)) {
-                    spec: TreeNodeSpec::new(TextRef::Static(node_lbl), 0)
-                .with_children(true, model.tree_expanded)
-                .with_selected(true);
+                    label: node_lbl;
+                    depth: 0;
+                    has_children: true;
+                    expanded: model.tree_expanded;
+                    selected: true;
                     theme: theme;
                 }
                 liuli_widgets::dsl::QrCode(Key(579)) { qr: &model.qr; side_px: qr_side; theme: theme; }

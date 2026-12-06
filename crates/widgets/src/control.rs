@@ -6,17 +6,17 @@ use liuli::prelude::*;
 
 use crate::Theme;
 use crate::datetime::{
-    CalendarState, DatePickerState, DurationPickerState, TimePickerState, WeekdayRepeatState,
-    calendar, date_picker, duration_picker_sized, paint_calendar, paint_date_picker,
+    CalendarState, DatePickerState, DurationPicker, DurationPickerState, TimePickerState,
+    WeekdayRepeatState, calendar, date_picker, paint_calendar, paint_date_picker,
     paint_duration_picker, paint_time_picker, paint_weekday_repeat, time_picker, weekday_repeat,
 };
 use crate::inputs::{
     MultiLineState, RollerState, multi_line_editor, paint_multi_line_editor, paint_roller, roller,
 };
 use crate::numeric::{
-    HexInputState, Ipv4InputState, PinInputState, RangeSliderState, SpinBoxState, hex_input,
-    ipv4_input, paint_hex_input, paint_ipv4_input, paint_pin_input, paint_range_slider,
-    paint_spin_box, pin_input, range_slider, spin_box,
+    HexInputState, Ipv4InputState, PinInput, PinInputState, RangeSliderState, SpinBoxState,
+    hex_input, ipv4_input, paint_hex_input, paint_ipv4_input, paint_pin_input, paint_range_slider,
+    paint_spin_box, range_slider, spin_box,
 };
 
 /// Monomorphic contract for stateful widget controllers embedded inside an `App::Model`.
@@ -400,7 +400,7 @@ impl<const N: usize> WidgetControl for PinInputState<N> {
         width: Length,
         theme: &Theme,
     ) -> Result<(), BuildError> {
-        pin_input(ui, key, self, width, theme)
+        PinInput::new(self, width).show(ui, key, theme)
     }
 
     fn paint(
@@ -720,14 +720,9 @@ impl WidgetControl for DurationPickerState {
         } else {
             (theme.density.control_height.saturating_mul(5) / 2).clamp(56, 96)
         };
-        duration_picker_sized(
-            ui,
-            key,
-            *self,
-            width,
-            resolve_height_px(height, fallback),
-            theme,
-        )
+        DurationPicker::new(*self, width)
+            .height(resolve_height_px(height, fallback))
+            .show(ui, key, theme)
     }
 
     fn paint(

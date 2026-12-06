@@ -134,7 +134,10 @@ impl App for OverflowWidgetsApp {
         }
         if key == K_TREE {
             return paint_tree_row(
-                TreeNodeSpec::new(props.text(), 4).with_children(true, m.tree_expanded),
+                TreeRow::new(props.text())
+                    .depth(4)
+                    .has_children(true)
+                    .expanded(m.tree_expanded),
                 props,
                 state,
                 canvas,
@@ -228,16 +231,11 @@ impl App for OverflowWidgetsApp {
                             t,
                         )?;
                         data_table(c, K_TABLE, TABLE_COLS, TABLE_ROWS, None, 18, t)?;
-                        tree_row(
-                            c,
-                            K_TREE,
-                            TreeNodeSpec::new(
-                                TextRef::Static("设备设置屏幕亮度提示音实时监测树节点"),
-                                4,
-                            )
-                            .with_children(true, m.tree_expanded),
-                            t,
-                        )?;
+                        TreeRow::new("设备设置屏幕亮度提示音实时监测树节点")
+                            .depth(4)
+                            .has_children(true)
+                            .expanded(m.tree_expanded)
+                            .show(c, K_TREE, t)?;
                         roller(
                             c,
                             K_ROLLER,
@@ -254,7 +252,7 @@ impl App for OverflowWidgetsApp {
                                 .bg(t.surface)
                                 .fg(t.text),
                         )?;
-                        rich_text(c, K_RICH, Length::Px(90), 20, t)
+                        RichText::new(Length::Px(90)).height(20).show(c, K_RICH, t)
                     },
                 )
             },

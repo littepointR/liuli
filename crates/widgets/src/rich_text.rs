@@ -347,16 +347,62 @@ impl<const LINKS: usize> WidgetParts for RichTextInteraction<LINKS> {
 }
 
 /// Declare a rich-text custom container rendered with [`paint_rich_text`].
-#[track_caller]
-#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
-pub fn rich_text(
-    ui: &mut Children<'_, '_>,
-    key: Key,
-    width: Length,
-    height: u16,
-    theme: impl core::borrow::Borrow<Theme>,
-) -> Result<(), BuildError> {
-    rich_text_with_input(ui, key, width, height, InputSpec::READ_ONLY, theme)
+/// Rich text control with optional fixed height (`0` = measure from content) and input role
+/// (default [`InputSpec::READ_ONLY`]; use [`InputSpec::TAP`] with [`RichTextLinkPress`] for links).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RichText {
+    pub width: Length,
+    pub height: u16,
+    pub input: InputSpec,
+}
+
+impl RichText {
+    #[inline]
+    pub const fn new(width: Length) -> Self {
+        Self {
+            width,
+            height: 0,
+            input: InputSpec::READ_ONLY,
+        }
+    }
+
+    #[inline]
+    pub const fn height(mut self, height: u16) -> Self {
+        self.height = height;
+        self
+    }
+
+    #[inline]
+    pub const fn input(mut self, input: InputSpec) -> Self {
+        self.input = input;
+        self
+    }
+
+    #[track_caller]
+    pub fn show(
+        self,
+        ui: &mut Children<'_, '_>,
+        key: Key,
+        theme: impl core::borrow::Borrow<Theme>,
+    ) -> Result<(), BuildError> {
+        let theme = theme.borrow();
+        let h = if self.height == 0 {
+            Length::Content
+        } else {
+            Length::Px(u32::from(self.height))
+        };
+        let props = NodeProps::new()
+            .width(self.width)
+            .height(h)
+            .input(self.input)
+            .fg(theme.text)
+            .accent(theme.accent)
+            .font(theme.font())
+            .monochrome(theme.is_monochrome());
+        #[cfg(feature = "widget-behaviors")]
+        let props = props.geometry(&RICH_TEXT_GEOMETRY);
+        ui.custom(key, props)
+    }
 }
 
 #[cfg(feature = "widget-behaviors")]
@@ -399,38 +445,6 @@ static RICH_TEXT_BEHAVIOR: WidgetBehavior = WidgetBehavior {
 #[cfg(feature = "widget-behaviors")]
 static RICH_TEXT_GEOMETRY: WidgetGeometry =
     WidgetGeometry::SURFACE.with_behavior(&RICH_TEXT_BEHAVIOR);
-
-/// Declare rich text with an explicit input role. Use [`InputSpec::TAP`] with
-/// [`RichTextLinkPress`] for links inside a scroll view. A focusable role also lets the application
-/// handle activation from keys or a rotary button.
-#[track_caller]
-#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
-pub fn rich_text_with_input(
-    ui: &mut Children<'_, '_>,
-    key: Key,
-    width: Length,
-    height: u16,
-    input: InputSpec,
-    theme: impl core::borrow::Borrow<Theme>,
-) -> Result<(), BuildError> {
-    let theme = theme.borrow();
-    let h = if height == 0 {
-        Length::Content
-    } else {
-        Length::Px(u32::from(height))
-    };
-    let props = NodeProps::new()
-        .width(width)
-        .height(h)
-        .input(input)
-        .fg(theme.text)
-        .accent(theme.accent)
-        .font(theme.font())
-        .monochrome(theme.is_monochrome());
-    #[cfg(feature = "widget-behaviors")]
-    let props = props.geometry(&RICH_TEXT_GEOMETRY);
-    ui.custom(key, props)
-}
 
 trait RichMetrics {
     fn width(&self, text: &str, spec: TextMeasureSpec) -> u32;

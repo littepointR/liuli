@@ -1,11 +1,11 @@
 use super::{ShowcaseModel, i18n};
 use liuli::prelude::*;
 use liuli_widgets::{
-    ButtonVariant, InputMode, TabLayout, TabPage, Tabs, Theme, color_temp_slider, date_picker,
-    ipv4_input, multi_line_editor, paint_date_picker, paint_ipv4_input, paint_multi_line_editor,
-    paint_range_slider, paint_roller, paint_soft_keyboard, paint_spin_box, paint_text_box,
-    paint_time_picker, paint_weekday_repeat, range_slider, soft_keyboard, spin_box,
-    text_box_with_focus, time_picker, weekday_repeat,
+    ButtonVariant, InputMode, SoftKeyboard, TabController, TabLayout, TabPage, TextBox, Theme,
+    color_temp_slider, date_picker, ipv4_input, multi_line_editor, paint_date_picker,
+    paint_ipv4_input, paint_multi_line_editor, paint_range_slider, paint_roller,
+    paint_soft_keyboard, paint_spin_box, paint_text_box, paint_time_picker, paint_weekday_repeat,
+    range_slider, spin_box, time_picker, weekday_repeat,
 };
 
 #[derive(Clone, Copy, Eq, PartialEq, Debug, Default)]
@@ -53,7 +53,7 @@ pub fn build(
     ui: &mut Children<'_, '_>,
 ) -> Result<(), BuildError> {
     let pages = sub_pages(model);
-    let tabs = Tabs::new(&pages, model.input_sub)?;
+    let tabs = TabController::new(&pages, model.input_sub)?;
     tabs.header(ui, Key(700), TabLayout::Scroll, super::subtab_theme(theme))?;
     tabs.panel(
         ui,
@@ -93,14 +93,9 @@ fn build_keyboard_inner(
 ) -> Result<(), BuildError> {
     let c = i18n::copy(model.locale);
     let btn_px = if model.is_narrow() { 8 } else { 12 };
-    text_box_with_focus(
-        ui,
-        Key(740),
-        &model.ime_ctrl.editor,
-        c.ime_placeholder,
-        true,
-        theme,
-    )?;
+    TextBox::new(&model.ime_ctrl.editor, c.ime_placeholder)
+        .active(true)
+        .show(ui, Key(740), theme)?;
 
     #[cfg(feature = "enhanced")]
     let script_available = model.shaped.is_some();
@@ -156,7 +151,7 @@ fn build_keyboard_inner(
 
     let kb_pct = if cfg!(feature = "enhanced") { 35 } else { 44 };
     let kb_h = (model.viewport.height * kb_pct / 100).clamp(124, 240) as u16;
-    soft_keyboard(ui, Key(741), &model.ime_ctrl.ime, kb_h, theme)
+    SoftKeyboard::new(&model.ime_ctrl.ime, kb_h).show(ui, Key(741), theme)
 }
 
 fn build_pickers(
@@ -203,7 +198,7 @@ fn build_pickers_inner(
             page! { children(r) {
                 Column(Key(753)) {
                     width: Fill; height: Content; gap: 6;
-                    liuli_widgets::dsl::DropdownWithPresence {
+                    liuli_widgets::dsl::Dropdown {
                         keys: [Key(750), Key(751), Key(752)];
                         item_base_key: 755;
                         options: &baud_refs;

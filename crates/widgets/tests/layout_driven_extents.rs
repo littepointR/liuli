@@ -13,12 +13,11 @@ fn app_fonts() -> FontSet<'static> {
     )
 }
 use liuli_widgets::{
-    BottomSheet, ButtonVariant, CalendarState, Control, DatePickerState, DialogKeys, DialogSpec,
-    DurationPickerState, HeightCache, MultiLineState, NavigationDrawer, OverlayPresence,
-    PaintDispatch, RangeSliderState, RollerState, SpringCursor, SwipeDismiss, Theme,
-    TimePickerState, VirtualListState, calendar, color_temp_slider, date_picker, dialog,
-    dialog_with_presence, duration_picker, duration_picker_sized, range_slider, roller,
-    time_picker, toast, variable_virtual_list_fill,
+    BottomSheet, ButtonVariant, CalendarState, Control, DatePickerState, Dialog, DialogKeys,
+    DurationPicker, DurationPickerState, HeightCache, MultiLineState, NavigationDrawer,
+    OverlayPresence, PaintDispatch, RangeSliderState, RollerState, SpringCursor, SwipeDismiss,
+    Theme, TimePickerState, VirtualListState, calendar, color_temp_slider, date_picker,
+    range_slider, roller, time_picker, toast, variable_virtual_list_fill,
 };
 use std::num::NonZeroU16;
 
@@ -312,24 +311,23 @@ impl App for ConsumerApp {
                             },
                         )?;
                         if body.optional(snap.dlg_presence.is_mounted()) {
-                            dialog_with_presence(
-                                body,
-                                DialogKeys::new([
-                                    KEY_DLG_MODAL,
-                                    KEY_DLG_PANEL,
-                                    KEY_DLG_OK,
-                                    KEY_DLG_CANCEL,
-                                ]),
-                                DialogSpec::confirm("OK", "Cancel"),
-                                &snap.dlg_presence,
-                                t,
-                            )?;
+                            Dialog::confirm("OK", "Cancel")
+                                .presence(&snap.dlg_presence)
+                                .show(
+                                    body,
+                                    DialogKeys::new([
+                                        KEY_DLG_MODAL,
+                                        KEY_DLG_PANEL,
+                                        KEY_DLG_OK,
+                                        KEY_DLG_CANCEL,
+                                    ]),
+                                    t,
+                                )?;
                         }
                         if body.optional(snap.show_confirm) {
-                            dialog(
+                            Dialog::confirm("Yes", "No").show(
                                 body,
                                 DialogKeys::new([Key(64), Key(65), Key(66), Key(67)]),
-                                DialogSpec::confirm("Yes", "No"),
                                 t,
                             )?;
                         }
@@ -716,14 +714,9 @@ impl App for TabPeekConsumerApp {
                 .size(Length::Fill(1), Length::Fill(1))
                 .bg(t.background),
             move |root| {
-                liuli_widgets::tabs::tab_strip(
-                    root,
-                    Key(10),
-                    ITEMS,
-                    Key(100 + u32::from(m.selected)),
-                    liuli_widgets::TabLayout::Scroll,
-                    t,
-                )
+                liuli_widgets::Tabs::new(ITEMS, Key(100 + u32::from(m.selected)))
+                    .layout(liuli_widgets::TabLayout::Scroll)
+                    .show(root, Key(10), t)
             },
         )
     }
@@ -1232,21 +1225,14 @@ impl App for SelfMeasureApp {
                             0,
                             theme,
                         )?;
-                        duration_picker(
+                        DurationPicker::new(DurationPickerState::default(), Length::Fill(1)).show(
                             col,
                             Key(504),
-                            DurationPickerState::default(),
-                            Length::Fill(1),
                             theme,
                         )?;
-                        duration_picker_sized(
-                            col,
-                            Key(505),
-                            DurationPickerState::default(),
-                            Length::Fill(1),
-                            0,
-                            theme,
-                        )?;
+                        DurationPicker::new(DurationPickerState::default(), Length::Fill(1))
+                            .height(0)
+                            .show(col, Key(505), theme)?;
                         roller(
                             col,
                             Key(506),
@@ -1480,8 +1466,8 @@ fn w5_localisation_responsive_overlays_and_auto_compact_form_rows() {
     use liuli::core::paint::PaintCmd;
     use liuli_widgets::{
         CalendarDate, CalendarLabels, CalendarState, CalendarTitleOrder, DateOrder,
-        DatePickerState, FormRowSpec, ImeState, InputMode, SoftKeyLabels, Theme, form_row,
-        paint_calendar, paint_date_picker,
+        DatePickerState, FormRow, ImeState, InputMode, SoftKeyLabels, Theme, paint_calendar,
+        paint_date_picker,
     };
 
     // 1. CalendarLabels + CalendarTitleOrder
@@ -1653,15 +1639,12 @@ fn w5_localisation_responsive_overlays_and_auto_compact_form_rows() {
         type Msg = ();
         fn view(m: &Self) -> impl Scene {
             layout(Key(1), Props::new(), |ui| {
-                form_row(
-                    ui,
-                    10,
-                    FormRowSpec::new(TextRef::Static("Baud"))
-                        .with_subtitle(TextRef::Static("Serial"))
-                        .auto_compact(),
-                    Theme::LIGHT,
-                    |r| r.label(Key(19), Props::new().text("115200")),
-                )?;
+                FormRow::new("Baud")
+                    .subtitle("Serial")
+                    .auto_compact()
+                    .show(ui, 10, Theme::LIGHT, |r| {
+                        r.label(Key(19), Props::new().text("115200"))
+                    })?;
                 m.0.view_responsive(ui, [Key(20), Key(21), Key(22)], Theme::LIGHT, |s| {
                     s.label(Key(23), Props::new().text("Sheet"))
                 })

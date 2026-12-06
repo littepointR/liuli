@@ -1,6 +1,6 @@
 use super::*;
 use core::num::NonZeroU16;
-use liuli_widgets::{ButtonVariant, SurfaceSpec, ThemedUi, virtual_list_with_policy};
+use liuli_widgets::{ButtonVariant, SurfaceSpec, Tabs, ThemedUi, VirtualList};
 
 pub(super) const LIST: Key = Key(12);
 pub(super) const ICONS: &[(IconKind, &str)] = &[
@@ -60,7 +60,8 @@ pub(super) fn build(
         if m.confirm.is_some() {
             liuli_widgets::dsl::Dialog {
                 keys: liuli_widgets::DialogKeys::new([Key(61), Key(62), Key(63), Key(64)]);
-                spec: liuli_widgets::DialogSpec::confirm("Save take", "Discard");
+                confirm: "Save take";
+                cancel: "Discard";
                 theme: t;
             }
         }
@@ -177,12 +178,14 @@ fn header_navigation(
 fn navigation(ui: &mut ThemedUi<'_, '_, '_>, page: Page) -> Result<(), BuildError> {
     ui.tabs(
         Key(96),
-        &[
-            (Page::Home.route_key(), TextRef::Static("Deck")),
-            (Page::List.route_key(), TextRef::Static("Tapes")),
-            (Page::Inputs.route_key(), TextRef::Static("Mixer")),
-        ],
-        page.route_key(),
+        Tabs::new(
+            &[
+                (Page::Home.route_key(), TextRef::Static("Deck")),
+                (Page::List.route_key(), TextRef::Static("Tapes")),
+                (Page::Inputs.route_key(), TextRef::Static("Mixer")),
+            ],
+            page.route_key(),
+        ),
     )
 }
 #[liuli::page_widget(::liuli_widgets::ThemedUi, name = TapeRows)]
@@ -194,73 +197,71 @@ fn tape_rows(ui: &mut ThemedUi<'_, '_, '_>, m: &Model, viewport: u16) -> Result<
         studio::page_link(r, Page::Text, "Notebook", ButtonVariant::Secondary)?;
         Ok(())
     })?;
-    virtual_list_with_policy(
-        ui.raw(),
-        [LIST, Key(13), Key(14)],
+    VirtualList::new(
         m.deck.count(),
         NonZeroU16::new(t.control_height()).unwrap(),
         m.offset,
         viewport.saturating_sub(t.control_height() + 8),
-        t.scroll_policy(ScrollPolicy::FREE),
-        |rows, id| {
-            let take = m.deck.row(id);
-            let key = take.key;
-            let selected = m.selected == Some(key);
-            let text = rows.text_fmt(format_args!("{:02}   {}", take.number, take))?;
-            let base = if selected {
-                t.secondary_button().into()
-            } else {
-                t.control()
-            };
-            rows.row(
-                key,
-                NodeProps {
-                    clickable: true,
-                    focusable: true,
-                    checked: selected,
-                    padding: EdgeInsets::symmetric(8, 0),
-                    align_cross: Align::Center,
-                    bg: Some(if selected {
-                        t.surface_alt
-                    } else if id % 2 == 0 {
-                        t.surface
-                    } else {
-                        t.background
-                    }),
-                    border_width: 0,
-                    border_color: None,
-                    ..base
-                },
-                |line| {
-                    line.leaf(
-                        Key(3000 + 2 * key.0),
-                        NodeKind::Label,
-                        NodeProps {
-                            text,
-                            fg: if selected { t.accent } else { t.text },
-                            ellipsis: EllipsisMode::End,
-                            ..t.caption()
-                        },
-                    )?;
-                    let duration = line.text_fmt(format_args!(
-                        "{}:{:02}",
-                        take.seconds / 60,
-                        take.seconds % 60
-                    ))?;
-                    line.leaf(
-                        Key(3001 + 2 * key.0),
-                        NodeKind::Label,
-                        NodeProps {
-                            text: duration,
-                            text_align: TextAlign::End,
-                            width: Length::Px(43),
-                            ..t.caption()
-                        },
-                    )
-                },
-            )
-        },
     )
+    .policy(t.scroll_policy(ScrollPolicy::FREE))
+    .show(ui.raw(), [LIST, Key(13), Key(14)], |rows, id| {
+        let take = m.deck.row(id);
+        let key = take.key;
+        let selected = m.selected == Some(key);
+        let text = rows.text_fmt(format_args!("{:02}   {}", take.number, take))?;
+        let base = if selected {
+            t.secondary_button().into()
+        } else {
+            t.control()
+        };
+        rows.row(
+            key,
+            NodeProps {
+                clickable: true,
+                focusable: true,
+                checked: selected,
+                padding: EdgeInsets::symmetric(8, 0),
+                align_cross: Align::Center,
+                bg: Some(if selected {
+                    t.surface_alt
+                } else if id % 2 == 0 {
+                    t.surface
+                } else {
+                    t.background
+                }),
+                border_width: 0,
+                border_color: None,
+                ..base
+            },
+            |line| {
+                line.leaf(
+                    Key(3000 + 2 * key.0),
+                    NodeKind::Label,
+                    NodeProps {
+                        text,
+                        fg: if selected { t.accent } else { t.text },
+                        ellipsis: EllipsisMode::End,
+                        ..t.caption()
+                    },
+                )?;
+                let duration = line.text_fmt(format_args!(
+                    "{}:{:02}",
+                    take.seconds / 60,
+                    take.seconds % 60
+                ))?;
+                line.leaf(
+                    Key(3001 + 2 * key.0),
+                    NodeKind::Label,
+                    NodeProps {
+                        text: duration,
+                        text_align: TextAlign::End,
+                        width: Length::Px(43),
+                        ..t.caption()
+                    },
+                )
+            },
+        )
+    })
 }
 fn contents(
     ui: &mut ThemedUi<'_, '_, '_>,

@@ -174,7 +174,7 @@ impl App for InputConsumerApp {
                         Props::new().size(Length::Fill(1), Length::Fill(1)).gap(4),
                         |col| {
                             spin_box(col, Key(10), m.spin, Length::Fill(1), t)?;
-                            pin_input(col, Key(11), &m.pin, Length::Fill(1), t)?;
+                            PinInput::new(&m.pin, Length::Fill(1)).show(col, Key(11), t)?;
                             ipv4_input(col, Key(12), m.ipv4, Length::Fill(1), t)?;
                             hex_input(col, Key(13), m.hex, Length::Fill(1), t)?;
                             range_slider(col, Key(14), m.range, Length::Fill(1), t)?;
@@ -183,7 +183,7 @@ impl App for InputConsumerApp {
                             calendar(col, Key(17), m.cal, Length::Fill(1), 130, t)?;
                             time_picker(col, Key(18), m.time, Length::Fill(1), 76, t)?;
                             weekday_repeat(col, Key(19), m.repeat, Length::Fill(1), t)?;
-                            duration_picker(col, Key(20), m.dur, Length::Fill(1), t)
+                            DurationPicker::new(m.dur, Length::Fill(1)).show(col, Key(20), t)
                         },
                     )
                 }
@@ -616,7 +616,9 @@ impl App for DataConsumerApp {
                             .size(Length::Fill(1), Length::Fill(1))
                             .gap(4),
                         |g| {
-                            rich_text(g, Key(100), Length::Fill(1), 64, t)?;
+                            RichText::new(Length::Fill(1))
+                                .height(64)
+                                .show(g, Key(100), t)?;
                             for k in 101..=102u32 {
                                 g.custom(
                                     Key(k),
@@ -680,17 +682,12 @@ impl App for DataConsumerApp {
                         Key(2),
                         Props::new().size(Length::Fill(1), Length::Fill(1)).gap(4),
                         |col| {
-                            form_row(
-                                col,
-                                200,
-                                FormRowSpec::new(TextRef::Static("Sample Rate"))
-                                    .with_icon(IconKind::Sliders)
-                                    .with_subtitle(TextRef::Static("ADC channel 1"))
-                                    .with_error(TextRef::Static("Over threshold"))
-                                    .with_compact(m.compact_hmi),
-                                t,
-                                |tr| tr.toggle(Key(210), t.toggle(true)),
-                            )?;
+                            FormRow::new("Sample Rate")
+                                .icon(IconKind::Sliders)
+                                .subtitle("ADC channel 1")
+                                .error("Over threshold")
+                                .compact(m.compact_hmi)
+                                .show(col, 200, t, |tr| tr.toggle(Key(210), t.toggle(true)))?;
                             accordion_header(
                                 col,
                                 Key(220),
@@ -699,14 +696,12 @@ impl App for DataConsumerApp {
                                 true,
                                 t,
                             )?;
-                            tree_row(
-                                col,
-                                Key(230),
-                                TreeNodeSpec::new(TextRef::Static("Sensor Bus"), 1)
-                                    .with_children(true, true)
-                                    .with_selected(true),
-                                t,
-                            )?;
+                            TreeRow::new("Sensor Bus")
+                                .depth(1)
+                                .has_children(true)
+                                .expanded(true)
+                                .selected(true)
+                                .show(col, Key(230), t)?;
                             wizard_steps(col, Key(240), &["Init", "Cal", "Run"], 1, 28, t)?;
                             banner(
                                 col,
@@ -1481,18 +1476,16 @@ impl App for MonoConsumerApp {
                         .padding(EdgeInsets::all(4))
                         .gap(3),
                     move |col| {
-                        tab_strip(
-                            col,
-                            Key(10),
+                        Tabs::new(
                             &[
                                 (Key(11), TextRef::Static("Alpha")),
                                 (Key(12), TextRef::Static("Beta")),
                                 (Key(13), TextRef::Static("Gamma")),
                             ],
                             Key(11 + m.tab as u32),
-                            TabLayout::Columns(3),
-                            t,
-                        )?;
+                        )
+                        .layout(TabLayout::Columns(3))
+                        .show(col, Key(10), t)?;
                         col.button(Key(20), t.primary_button().text(TextRef::Static("Trigger")))?;
                         badge_button(
                             col,
@@ -1855,12 +1848,12 @@ fn mono_compact_theme_xor_tabs_button_squeeze_toggle_stretch_and_ssd1306() {
 #[test]
 fn roller_and_datetime_wheels_support_drag_inertia_wrap_and_reduced_motion() {
     use liuli_widgets::{
-        CalendarDate, CalendarState, DatePickerState, DurationPickerState, HexInputState,
-        RangeSliderState, RollerState, SwipeDismiss, TimeOfDay, TimePickerState, WeekdayRepeat,
-        WeekdayRepeatState, calendar, date_picker, duration_picker, duration_picker_sized,
-        hex_input, paint_calendar, paint_date_picker, paint_duration_picker, paint_hex_input,
-        paint_range_slider, paint_roller, paint_time_picker, paint_weekday_repeat, range_slider,
-        roller, time_picker, weekday_repeat,
+        CalendarDate, CalendarState, DatePickerState, DurationPicker, DurationPickerState,
+        HexInputState, RangeSliderState, RollerState, SwipeDismiss, TimeOfDay, TimePickerState,
+        WeekdayRepeat, WeekdayRepeatState, calendar, date_picker, hex_input, paint_calendar,
+        paint_date_picker, paint_duration_picker, paint_hex_input, paint_range_slider,
+        paint_roller, paint_time_picker, paint_weekday_repeat, range_slider, roller, time_picker,
+        weekday_repeat,
     };
 
     const OPTS: &[&str] = &["Slow", "Normal", "Turbo"];
@@ -1951,15 +1944,14 @@ fn roller_and_datetime_wheels_support_drag_inertia_wrap_and_reduced_motion() {
                             roller(col, Key(10), Length::Fill(1), 72, m.roller, t)?;
                             date_picker(col, Key(11), m.date, Length::Fill(1), 72, t)?;
                             time_picker(col, Key(12), m.time, Length::Fill(1), 72, t)?;
-                            duration_picker_sized(
+                            DurationPicker::new(m.dur_wheel, Length::Fill(1))
+                                .height(72)
+                                .show(col, Key(13), t)?;
+                            DurationPicker::new(m.dur_compact, Length::Fill(1)).show(
                                 col,
-                                Key(13),
-                                m.dur_wheel,
-                                Length::Fill(1),
-                                72,
+                                Key(14),
                                 t,
                             )?;
-                            duration_picker(col, Key(14), m.dur_compact, Length::Fill(1), t)?;
                             hex_input(col, Key(15), m.hex, Length::Fill(1), t)?;
                             range_slider(col, Key(16), m.range, Length::Fill(1), t)?;
                             weekday_repeat(col, Key(17), m.repeat, Length::Fill(1), t)?;
@@ -2725,7 +2717,7 @@ impl App for MultiDeviceFormApp {
                         ipv4_input(col, Key(11), m.ipv4, Length::Fill(1), t)?;
                         range_slider(col, Key(12), m.range, Length::Fill(1), t)?;
                         spin_box(col, Key(13), m.spin, Length::Fill(1), t)?;
-                        pin_input(col, Key(14), &m.pin, Length::Fill(1), t)?;
+                        PinInput::new(&m.pin, Length::Fill(1)).show(col, Key(14), t)?;
                         col.button(Key(15), t.primary_button().text(TextRef::Static("Save")))
                     },
                 )
@@ -3068,11 +3060,15 @@ fn r1_widgets_nav2d_ime_aux_demand_display28_narrow_40x20_and_rtl_contracts() {
                         Key(2),
                         Props::new().size(Length::Fill(1), Length::Fill(1)).gap(2),
                         |col| {
-                            soft_keyboard(col, Key(10), &m.ime, 96, t)?;
+                            SoftKeyboard::new(&m.ime, 96).show(col, Key(10), t)?;
                             wizard_steps(col, Key(20), &["A", "B", "C", "D"], m.wiz, 28, t)?;
                             calendar(col, Key(30), m.cal, Length::Fill(1), 64, t)?;
                             spin_box(col, Key(40), m.spin, Length::Fill(1), t)?;
-                            pin_input_sized(col, Key(50), &m.pin, Length::Fill(1), 64, t)?;
+                            PinInput::new(&m.pin, Length::Fill(1)).height(64).show(
+                                col,
+                                Key(50),
+                                t,
+                            )?;
                             date_picker(
                                 col,
                                 Key(60),
@@ -3089,7 +3085,11 @@ fn r1_widgets_nav2d_ime_aux_demand_display28_narrow_40x20_and_rtl_contracts() {
                                 20,
                                 t,
                             )?;
-                            duration_picker_sized(col, Key(62), m.dur, Length::Px(40), 20, t)?;
+                            DurationPicker::new(m.dur, Length::Px(40)).height(20).show(
+                                col,
+                                Key(62),
+                                t,
+                            )?;
                             weekday_repeat(col, Key(63), m.repeat, Length::Px(40), t)?;
                             ipv4_input(col, Key(64), m.ipv4, Length::Px(40), t)?;
                             color_temp_slider(col, Key(65), m.kelvin, 2700, 6500, t)?;
@@ -3359,7 +3359,7 @@ fn r2_widgets_regressions_slider_ime_rtl_wizard_and_aux_demand() {
                     ui.row(
                         Key(2),
                         NodeProps::new().size(Length::Px(kw), Length::Px(kh)),
-                        move |r| soft_keyboard(r, Key(10), &ime, kh as u16, Theme::DARK),
+                        move |r| SoftKeyboard::new(&ime, kh as u16).show(r, Key(10), Theme::DARK),
                     )
                 },
             )
@@ -3568,9 +3568,8 @@ fn r2_widgets_regressions_slider_ime_rtl_wizard_and_aux_demand() {
     let menu = Menu::<u8, 2, 240, 36>::new(Key(100), &ITEMS, "Back");
     let dlg_aux = demand_of(&liuli::component::presence(
         false,
-        dialog_component(
+        Dialog::confirm("Confirm", "Cancel").component(
             DialogKeys::new([Key(30), Key(31), Key(32), Key(33)]),
-            DialogSpec::confirm("Confirm", "Cancel"),
             &Theme::DARK,
         ),
     ));

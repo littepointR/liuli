@@ -1,6 +1,6 @@
 #![cfg(feature = "scene-planner")]
 use liuli::prelude::*;
-use liuli_widgets::{DropdownState, Theme, dropdown};
+use liuli_widgets::{Dropdown, DropdownState, Theme};
 
 #[test]
 fn planner_uses_the_supplied_viewport_for_responsive_nodes() {
@@ -71,15 +71,17 @@ impl App for Popup {
                 Key(9),
                 Props::new().width(Length::Px(64)).height(Length::Fill(1)),
                 |col| {
-                    dropdown(
-                        col,
-                        [Key(2), Key(3), Key(4)],
-                        20,
+                    Dropdown::new(
                         &["One", "Two", "Three", "Four"],
                         DropdownState {
                             selected: 0,
                             open: true,
                         },
+                    )
+                    .show(
+                        col,
+                        [Key(2), Key(3), Key(4)],
+                        20,
                         Theme::MONO_LIGHT.with_font(FontId::Small12),
                     )
                 },

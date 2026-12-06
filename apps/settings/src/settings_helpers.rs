@@ -1,5 +1,5 @@
 use liuli::prelude::*;
-use liuli_widgets::{DialogKeys, DialogOutcome, DialogSpec, dialog};
+use liuli_widgets::{Dialog, DialogKeys, DialogOutcome};
 
 use crate::theme::Theme;
 
@@ -95,15 +95,11 @@ pub(crate) fn build_reset_modal(
     t: &Theme,
 ) -> Result<(), BuildError> {
     let wt = t.widget_theme();
-    dialog(
-        ui,
-        dialog_keys,
-        DialogSpec::confirm("恢复", "取消")
-            .with_title("恢复默认设置？")
-            .with_body("将恢复出厂默认值。")
-            .destructive(true),
-        &wt,
-    )
+    Dialog::confirm("恢复", "取消")
+        .title("恢复默认设置？")
+        .body("将恢复出厂默认值。")
+        .destructive(true)
+        .show(ui, dialog_keys, &wt)
 }
 
 pub(crate) fn resolve_reset_modal<M>(

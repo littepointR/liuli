@@ -1,5 +1,5 @@
 use liuli::prelude::*;
-use liuli_widgets::Theme;
+use liuli_widgets::{Gauge, Theme};
 
 #[derive(Default)]
 struct Model {
@@ -1305,4 +1305,169 @@ fn match_plans_unmounted_variants_and_layout_expressions_read_the_model() {
         ),
         Some(Msg::Select(31))
     );
+}
+
+#[test]
+fn unified_widgets_share_flat_properties_defaults_and_plain_strings_across_rust_and_dsl() {
+    use liuli_widgets::{DialogKeys, SurfaceSpec, TabLayout, dsl::*};
+
+    const DLG: DialogKeys = DialogKeys::new([Key(90), Key(91), Key(92), Key(93)])
+        .with_text_keys(Key(94), Key(95))
+        .with_actions_row(Key(96));
+    const TABS: &[(Key, TextRef)] = &[
+        (Key(21), TextRef::Static("A")),
+        (Key(22), TextRef::Static("B")),
+    ];
+
+    page! {
+        page UNIFIED(ROOT) {
+            inputs: Fields;
+            theme: Theme::DARK;
+            Column(Key(10)) {
+                width: Fill; height: Fill; gap: 4;
+                Tabs(Key(20)) { items: TABS; selected: Key(21); layout: TabLayout::Columns(2); }
+                Card(Key(30)) {
+                    content: {
+                        Checkbox(Key(31)) { label: "Enabled"; checked: open; activated => Msg::Open; }
+                        Checkbox(Key(32)) { label: "Disabled"; checked: false; enabled: false; }
+                        FormRow {
+                            base_key: 40;
+                            title: "Baud";
+                            subtitle: "Serial";
+                            compact: true;
+                            trailing: { Label(Key(49)) { text: "115200"; } };
+                        }
+                        TreeRow(Key(50)) {
+                            label: "Sensor";
+                            depth: 1;
+                            has_children: true;
+                            expanded: open;
+                        }
+                        Gauge(Key(55)) { value: level; range: 0..=100; diameter: 48; label: "RPM"; }
+                    };
+                }
+                Card(Key(60)) {
+                    surface: SurfaceSpec::RAISED;
+                    content: { Label(Key(61)) { text: "Raised"; } };
+                }
+            }
+            if open {
+                Dialog {
+                    keys: DLG;
+                    title: "Confirm";
+                    body: "Apply changes?";
+                    confirm: "Apply";
+                    cancel: "Cancel";
+                    destructive: true;
+                } => |ev| DLG.resolve(ev).map(|_| Msg::Open);
+            }
+        }
+    }
+
+    struct Screen;
+    impl App for Screen {
+        type Model = Model;
+        type Msg = Msg;
+        UNIFIED!();
+        fn update(m: &mut Model, msg: Msg, _: InstantMs) -> Change {
+            match msg {
+                Msg::Open => Fields::Open.set(m, !m.open),
+                Msg::Level(v) => Fields::Level.set(m, v),
+                _ => Change::Unchanged,
+            }
+        }
+    }
+
+    // Direct Rust builder API uses the exact same names and optional defaults,
+    // and Gauge::parts() resolves cleanly even under `use liuli_widgets::dsl::*`.
+    let _ = Gauge::parts().track(PartStyle::new().thickness(4));
+    let _ = liuli_widgets::Dialog::confirm("Apply", "Cancel")
+        .title("Confirm")
+        .body("Apply changes?")
+        .destructive(true);
+
+    let plan =
+        liuli::scene::capacity_full_for::<Screen>(&Model::default(), Size::new(240, 220)).unwrap();
+    assert!(plan.tree.nodes > 10);
+
+    let mut storage = Box::new(Storage::new());
+    let mut engine = Engine::<Screen>::new_in_place(
+        &mut storage,
+        Model {
+            level: 40,
+            ..Model::default()
+        },
+        liuli::text::misc_fixed::MEDIUM_6X10,
+        Rect::new(0, 0, 240, 220),
+        InstantMs(0),
+    )
+    .unwrap();
+    let tree = engine.active_tree();
+    assert!(tree.node_by_key(Key(31)).unwrap().props.enabled());
+    assert!(!tree.node_by_key(Key(32)).unwrap().props.enabled());
+    assert!(tree.node_by_key(Key(40)).is_some());
+    assert!(tree.node_by_key(Key(50)).is_some());
+    assert!(tree.node_by_key(Key(55)).is_some());
+    assert!(tree.node_by_key(DLG.modal).is_none());
+
+    // Tap enabled Checkbox(Key(31)) via raw pointer input to toggle `open` -> opens Dialog.
+    let cb = tree.node_by_key(Key(31)).unwrap().layout_rect;
+    let tap = Point::new(cb.x + (cb.w / 2) as i32, cb.y + (cb.h / 2) as i32);
+    engine
+        .handle_input(
+            RawInput::PointerDown {
+                id: PointerId(0),
+                pos: tap,
+            },
+            InstantMs(10),
+        )
+        .unwrap();
+    engine
+        .handle_input(
+            RawInput::PointerUp {
+                id: PointerId(0),
+                pos: tap,
+            },
+            InstantMs(20),
+        )
+        .unwrap();
+    assert!(engine.model().open);
+    let tree = engine.active_tree();
+    assert!(tree.node_by_key(DLG.modal).is_some());
+    assert_eq!(
+        tree.node_by_key(DLG.title).unwrap().props.text(),
+        TextRef::Static("Confirm")
+    );
+    assert_eq!(
+        tree.node_by_key(DLG.confirm).unwrap().props.text(),
+        TextRef::Static("Apply")
+    );
+    assert_eq!(
+        tree.node_by_key(DLG.cancel).unwrap().props.text(),
+        TextRef::Static("Cancel")
+    );
+
+    // Tap Dialog confirm button via raw pointer input to dismiss Dialog.
+    let ok = tree.node_by_key(DLG.confirm).unwrap().layout_rect;
+    let ok_tap = Point::new(ok.x + (ok.w / 2) as i32, ok.y + (ok.h / 2) as i32);
+    engine
+        .handle_input(
+            RawInput::PointerDown {
+                id: PointerId(0),
+                pos: ok_tap,
+            },
+            InstantMs(30),
+        )
+        .unwrap();
+    engine
+        .handle_input(
+            RawInput::PointerUp {
+                id: PointerId(0),
+                pos: ok_tap,
+            },
+            InstantMs(40),
+        )
+        .unwrap();
+    assert!(!engine.model().open);
+    assert!(engine.active_tree().node_by_key(DLG.modal).is_none());
 }

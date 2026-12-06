@@ -2,7 +2,7 @@
 use liuli::prelude::*;
 use liuli_sim::session::AppSession;
 use liuli_widget_demo::showcase::showcase_fonts;
-use liuli_widgets::{PartRule, TabLayout, TabPage, Tabs, Theme, WidgetClass, rgb8};
+use liuli_widgets::{PartRule, TabController, TabLayout, TabPage, Theme, WidgetClass, rgb8};
 
 const MARK: Rgb565 = rgb8(248, 0, 176);
 const DOT: WidgetClass = WidgetClass("reader.dot");
@@ -69,7 +69,7 @@ impl App for Reader {
         Size::new(u32::from(metrics.icon_size.unwrap_or(80)), 20)
     }
     fn on_action(m: &Model, action: UiAction) -> Option<u8> {
-        Tabs::new(&declarations(m), m.active)
+        TabController::new(&declarations(m), m.active)
             .unwrap()
             .selection(action)
     }
@@ -86,7 +86,7 @@ impl App for Reader {
             t.typography.body = FontId::Small12;
         }
         layout(Key(1), Props::new().bg(t.background), move |root| {
-            let tabs = Tabs::new(&pages, m.active)?;
+            let tabs = TabController::new(&pages, m.active)?;
             root.column(Key(2), Props::new().width(Length::Fill(1)), |col| {
                 tabs.header_with(
                     col,

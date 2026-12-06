@@ -79,6 +79,7 @@ pub fn declaration(attr: TokenStream, function: ItemFn) -> Result<TokenStream> {
     };
     let mut fields = Vec::new();
     let mut optional = Vec::new();
+    let mut text = Vec::new();
     let mut slots = Vec::new();
     for (i, arg) in function.sig.inputs.iter().enumerate() {
         let FnArg::Typed(arg) = arg else {
@@ -91,10 +92,13 @@ pub fn declaration(attr: TokenStream, function: ItemFn) -> Result<TokenStream> {
             return Err(Error::new_spanned(arg, "widget arguments need names"));
         };
         fields.push(&pat.ident);
-        if let syn::Type::Path(ty) = &*arg.ty
-            && ty.path.segments.last().is_some_and(|s| s.ident == "Option")
-        {
+        if let Some(inner) = option_inner(&arg.ty) {
             optional.push(&pat.ident);
+            if is_text_ref(inner) {
+                text.push(&pat.ident);
+            }
+        } else if is_text_ref(&arg.ty) {
+            text.push(&pat.ident);
         }
         if let syn::Type::ImplTrait(t) = &*arg.ty
             && t.bounds.iter().any(|b| matches!(b, syn::TypeParamBound::Trait(t)
@@ -111,12 +115,43 @@ pub fn declaration(attr: TokenStream, function: ItemFn) -> Result<TokenStream> {
         macro_rules! #schema {
             #((@block #slots [$slot:expr] [$expr:expr]) => { $slot };)*
             (@block $field:ident [$slot:expr] [$expr:expr]) => { $expr };
-            ([$($emit:tt)*] $($args:tt)*) => { $($emit)*!([#adapter] [#parent] #explicit_key [#(#fields),*] [#(#optional),*] $($args)*) };
+            ([$($emit:tt)*] $($args:tt)*) => { $($emit)*!([#adapter] [#parent] #explicit_key [#(#fields),*] [#(#optional),*] [#(#text),*] $($args)*) };
         }
         #[doc(hidden)]
         #visibility use #schema as #name;
         #alias
     })
+}
+
+fn is_text_ref(ty: &syn::Type) -> bool {
+    let syn::Type::Path(ty) = ty else {
+        return false;
+    };
+    ty.path
+        .segments
+        .last()
+        .is_some_and(|s| s.ident == "TextRef")
+}
+
+fn option_inner(ty: &syn::Type) -> Option<&syn::Type> {
+    let syn::Type::Path(ty) = ty else {
+        return None;
+    };
+    let seg = ty.path.segments.last()?;
+    if seg.ident != "Option" {
+        return None;
+    }
+    let syn::PathArguments::AngleBracketed(args) = &seg.arguments else {
+        return None;
+    };
+    match args.args.first()? {
+        syn::GenericArgument::Type(inner) => Some(inner),
+        _ => None,
+    }
+}
+
+fn is_into_call(expr: &Expr) -> bool {
+    matches!(expr, Expr::MethodCall(m) if m.method == "into" && m.args.is_empty())
 }
 
 fn is_parent(arg: &FnArg) -> bool {
@@ -162,6 +197,20 @@ impl Parse for Call {
             group.parse_terminated(Ident::parse, Token![,])?
         } else {
             Default::default()
+        };
+        let text = if input.peek(syn::token::Bracket) {
+            let group;
+            bracketed!(group in input);
+            group.parse_terminated(Ident::parse, Token![,])?
+        } else {
+            Default::default()
+        };
+        let core: Path = if input.peek(syn::token::Bracket) {
+            let group;
+            bracketed!(group in input);
+            group.parse()?
+        } else {
+            syn::parse_quote!(::liuli::core)
         };
         let path: Path = input.parse()?;
         input.parse::<Token![,]>()?;
@@ -212,11 +261,23 @@ impl Parse for Call {
             if id == "t" {
                 id = Ident::new("theme", id.span());
             }
+            let is_opt = optional.iter().any(|field| *field == id);
+            let is_text = text.iter().any(|field| *field == id);
             let value = fields
                 .remove(&id)
                 .map(|value| {
-                    if optional.iter().any(|field| *field == id) {
-                        syn::parse_quote!(::core::option::Option::from(#value))
+                    if is_opt {
+                        if is_text {
+                            if matches!(&value, Expr::Path(p) if p.path.is_ident("None")) {
+                                syn::parse_quote!(None)
+                            } else {
+                                syn::parse_quote!(#core::output::IntoOptionalText::into_optional_text(#value))
+                            }
+                        } else {
+                            syn::parse_quote!(::core::option::Option::from(#value))
+                        }
+                    } else if is_text && !is_into_call(&value) {
+                        syn::parse_quote!(::core::convert::Into::into(#value))
                     } else {
                         value
                     }
@@ -225,7 +286,7 @@ impl Parse for Call {
                     "theme" => Some(theme.clone()),
                     "parts" => Some(syn::parse_quote!(Default::default())),
                     "key" => default_key.take(),
-                    _ if optional.iter().any(|field| *field == id) => Some(syn::parse_quote!(None)),
+                    _ if is_opt => Some(syn::parse_quote!(None)),
                     _ => None,
                 })
                 .ok_or_else(|| {
@@ -286,5 +347,21 @@ mod tests {
             let error = syn::parse_str::<Call>(&call).err().unwrap();
             assert!(error.to_string().starts_with(diagnostic));
         }
+    }
+
+    #[test]
+    fn text_and_optional_text_properties_accept_plain_literals() {
+        let call = "[] [0] false [title, subtitle] [subtitle] [title, subtitle] [core_crate] Dialog, ui, theme, [], { title: \"Save\"; subtitle: \"Now\"; }";
+        let tokens = syn::parse_str::<Call>(call).unwrap().0.to_string();
+        assert!(tokens.contains("Into :: into (\"Save\")"), "{tokens}");
+        assert!(
+            tokens.contains(
+                "core_crate :: output :: IntoOptionalText :: into_optional_text (\"Now\")"
+            ),
+            "{tokens}"
+        );
+        let bare_none = "[] [0] false [title, subtitle] [subtitle] [title, subtitle] [core_crate] Dialog, ui, theme, [], { title: \"Save\"; subtitle: None; }";
+        let tokens = syn::parse_str::<Call>(bare_none).unwrap().0.to_string();
+        assert!(tokens.ends_with(", None)"), "{tokens}");
     }
 }

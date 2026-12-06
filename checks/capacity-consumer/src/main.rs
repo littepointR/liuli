@@ -56,7 +56,7 @@ fn verify_stock_components() {
     ];
     check(
         (
-            components::tab_strip::<2>(
+            components::tabs::<2>(
                 Key(2),
                 &tabs,
                 Key(11),
@@ -68,7 +68,7 @@ fn verify_stock_components() {
                 Key(11),
                 NodeProps::new(),
                 liuli::component::single(Key(12), |ui| {
-                    liuli_widgets::checkbox(ui, Key(12), TextRef::Static("On"), true, theme)
+                    liuli_widgets::Checkbox::new("On", true).show(ui, Key(12), theme)
                 }),
             ),
         ),

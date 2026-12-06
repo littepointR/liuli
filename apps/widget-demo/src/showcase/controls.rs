@@ -1,7 +1,7 @@
 use super::{ControlField, i18n, sections};
 use liuli::prelude::*;
 use liuli_widgets::{
-    ButtonVariant, SliderTrack, Theme, badge_button, checkbox, number_editor, radio, rgb8,
+    ButtonVariant, Checkbox, SliderTrack, Theme, badge_button, number_editor, radio, rgb8,
     selector, ticked_slider,
 };
 
@@ -190,11 +190,9 @@ pub fn build(
                         .align_cross(Align::Center),
                     |choices| {
                         choices.toggle(Key(330), compact_t.toggle(model.high_contrast))?;
-                        checkbox(
+                        Checkbox::new(c.high_contrast, model.high_contrast).show(
                             choices,
                             Key(331),
-                            TextRef::Static(c.high_contrast),
-                            model.high_contrast,
                             compact_t,
                         )?;
                         const FIRST: Output = output!(

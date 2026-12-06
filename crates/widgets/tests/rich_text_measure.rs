@@ -7,7 +7,7 @@ use liuli::text::{
 };
 use liuli_sim::session::AppSession;
 use liuli_widgets::{
-    RichTextOptions, TextSpan, Theme, measure_rich_text, paint_rich_text_with, rich_text,
+    RichText, RichTextOptions, TextSpan, Theme, measure_rich_text, paint_rich_text_with,
 };
 
 fn build_lf4(ascent: i16, descent: u16, chars: &[(char, u16)]) -> Vec<u8> {
@@ -112,7 +112,11 @@ impl App for RichPaintApp {
             Props::new()
                 .size(Length::Fill(1), Length::Fill(1))
                 .bg(theme.background),
-            move |ui| rich_text(ui, Key(2), Length::Fill(1), h, theme),
+            move |ui| {
+                RichText::new(Length::Fill(1))
+                    .height(h)
+                    .show(ui, Key(2), theme)
+            },
         )
     }
 

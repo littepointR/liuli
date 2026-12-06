@@ -1,8 +1,8 @@
 use liuli::prelude::*;
 use liuli_sim::session::AppSession;
 use liuli_widgets::{
-    RichTextLinkPress, RichTextOptions, TextSpan, Theme, measure_rich_text, paint_rich_text,
-    rich_text, rich_text_with_input,
+    RichText, RichTextLinkPress, RichTextOptions, TextSpan, Theme, measure_rich_text,
+    paint_rich_text,
 };
 
 const FONT: &[u8] = include_bytes!("assets/settings.lf4");
@@ -50,11 +50,11 @@ impl App for Consumer {
             Props::new().bg(Theme::LIGHT.background),
             move |ui| {
                 let content = |ui: &mut Children<'_, '_>| {
+                    let mut rt = RichText::new(Length::Fill(1)).height(64);
                     if let Some(role) = model.input {
-                        rich_text_with_input(ui, WIDGET, Length::Fill(1), 64, role, Theme::LIGHT)?;
-                    } else {
-                        rich_text(ui, WIDGET, Length::Fill(1), 64, Theme::LIGHT)?;
+                        rt = rt.input(role);
                     }
+                    rt.show(ui, WIDGET, Theme::LIGHT)?;
                     ui.set_custom_rev(WIDGET, model.revision)
                 };
                 let fill = NodeProps::new().size(Length::Fill(1), Length::Fill(1));
@@ -518,14 +518,10 @@ fn rich_text_interaction_hits_cached_painted_links_without_rebuilding_spans() {
         type Msg = CachedMsg;
         fn view(_: &CachedModel) -> impl Scene {
             layout(Key(1), Props::new().bg(Theme::LIGHT.background), |ui| {
-                rich_text_with_input(
-                    ui,
-                    WIDGET,
-                    Length::Fill(1),
-                    64,
-                    InputSpec::TAP,
-                    Theme::LIGHT,
-                )
+                RichText::new(Length::Fill(1))
+                    .height(64)
+                    .input(InputSpec::TAP)
+                    .show(ui, WIDGET, Theme::LIGHT)
             })
         }
         fn paint_model(

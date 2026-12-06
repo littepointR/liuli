@@ -13,13 +13,13 @@ pub use views::ViewSub;
 use liuli::prelude::*;
 use liuli_widgets::{
     AnimatedSeries, BottomSheet, ButtonVariant, CalendarDate, ChartCursor, CollapsingHeader,
-    ColorMode, DatePickerState, DialogKeys, DialogSpec, DropdownState, EffectsConfig,
-    ImeController, InputMode, Ipv4InputState, MenuController, MenuOutcome, MultiLineState,
-    NavigationDrawer, OverlayPresence, OverscrollGlow, PageTransition, PullToRefresh, QrCode,
-    QrEcc, RangeSliderState, RichTextInteraction, RollerState, SpinBoxState, SwipeDismiss,
-    TabLayout, TabPage, Tabs, TelemetryInteraction, Theme, TimeOfDay, TimePickerState,
-    TransitionFrame, TransitionKind, WaveformBuffer, WeekdayRepeat, WeekdayRepeatState,
-    banner_action_triggered, softkey_bar_action,
+    ColorMode, DatePickerState, DialogKeys, DropdownState, EffectsConfig, ImeController, InputMode,
+    Ipv4InputState, MenuController, MenuOutcome, MultiLineState, NavigationDrawer, OverlayPresence,
+    OverscrollGlow, PageTransition, PullToRefresh, QrCode, QrEcc, RangeSliderState,
+    RichTextInteraction, RollerState, SpinBoxState, SwipeDismiss, TabController, TabLayout,
+    TabPage, TelemetryInteraction, Theme, TimeOfDay, TimePickerState, TransitionFrame,
+    TransitionKind, WaveformBuffer, WeekdayRepeat, WeekdayRepeatState, banner_action_triggered,
+    softkey_bar_action,
 };
 
 pub const SHOWCASE_BODY_LF4: &[u8] = include_bytes!("../assets/showcase_body.lf4");
@@ -1628,7 +1628,7 @@ fn build_utility_buttons(
 
 #[liuli::page_widget(name = Topbar)]
 fn build_topbar(
-    tabs: &Tabs<'_, ShowcaseTab, ShowcaseView<'_, '_>>,
+    tabs: &TabController<'_, ShowcaseTab, ShowcaseView<'_, '_>>,
     model: &ShowcaseModel,
     theme: Theme,
     ui: &mut Children<'_, '_>,
@@ -2759,7 +2759,7 @@ impl App for ShowcaseApp {
                     }
 
                     // Top-level Tabs
-                    if let Some(tab) = Tabs::new(&page_declarations(model), model.tab)
+                    if let Some(tab) = TabController::new(&page_declarations(model), model.tab)
                         .ok()
                         .and_then(|tabs| tabs.selection(ev))
                     {
@@ -2939,9 +2939,10 @@ impl App for ShowcaseApp {
                             _ => Change::Unchanged,
                         },
                         ShowcaseTab::Views => {
-                            if let Some(sub) = Tabs::new(&views::sub_pages(model), model.view_sub)
-                                .ok()
-                                .and_then(|t| t.selection(ev))
+                            if let Some(sub) =
+                                TabController::new(&views::sub_pages(model), model.view_sub)
+                                    .ok()
+                                    .and_then(|t| t.selection(ev))
                                 && sub != model.view_sub
                             {
                                 model.view_sub = sub;
@@ -3102,9 +3103,10 @@ impl App for ShowcaseApp {
                             }
                         }
                         ShowcaseTab::Inputs => {
-                            if let Some(sub) = Tabs::new(&inputs::sub_pages(model), model.input_sub)
-                                .ok()
-                                .and_then(|t| t.selection(ev))
+                            if let Some(sub) =
+                                TabController::new(&inputs::sub_pages(model), model.input_sub)
+                                    .ok()
+                                    .and_then(|t| t.selection(ev))
                                 && sub != model.input_sub
                             {
                                 model.dropdown.open = false;
@@ -3456,7 +3458,7 @@ fn showcase_view(model: &ShowcaseView<'_, '_>) -> impl Scene {
         Column(Key(2)) {
             width: Fill; height: Fill; gap: 6;
             let pages = page_declarations(model);
-            let tabs = Tabs::new(&pages, model.tab)?;
+            let tabs = TabController::new(&pages, model.tab)?;
             Topbar { tabs: &tabs; model: model; theme: theme; }
             Stack(Key(49)) {
                 width: Fill; height: Fill;
@@ -3480,9 +3482,10 @@ fn showcase_view(model: &ShowcaseView<'_, '_>) -> impl Scene {
             ModalKind::None => {}
             ModalKind::ThemePicker => { ThemePickerModal { model: model; theme: theme; } }
             ModalKind::Confirm => {
-                liuli_widgets::dsl::DialogWithPresence {
+                liuli_widgets::dsl::Dialog {
                     keys: DialogKeys::new([Key(930), Key(931), Key(932), Key(933)]);
-                    spec: DialogSpec::confirm(c.confirm_yes, c.confirm_no);
+                    confirm: c.confirm_yes;
+                    cancel: c.confirm_no;
                     presence: &model.modal_presence;
                     theme: theme;
                 }

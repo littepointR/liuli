@@ -41,7 +41,7 @@ pub mod rich_text;
 pub mod scroll_ext;
 pub mod style;
 pub mod tabs;
-pub use tabs::{FocusScope, TabActivation, TabLayout, TabPage, Tabs, TabsPolicy, tab_strip, tabs};
+pub use tabs::{FocusScope, TabActivation, TabController, TabLayout, TabPage, Tabs, TabsPolicy};
 pub mod theme;
 pub mod tokens;
 pub mod transition;
@@ -70,55 +70,48 @@ pub use controls::{
 #[cfg(feature = "output-routing")]
 pub use data::SelectableTable;
 pub use data::{
-    AnimatedSeries, ChartSeries, GaugeDial, GaugeSpec, RichTextInteraction, RichTextLinkPress,
-    RichTextOptions, TableColumn, TextSpan, data_table, data_table_row_action, gauge,
+    AnimatedSeries, ChartSeries, Gauge, GaugeDial, RichText, RichTextInteraction,
+    RichTextLinkPress, RichTextOptions, TableColumn, TextSpan, data_table, data_table_row_action,
     hit_test_rich_text, measure_rich_text, paint_bar_chart, paint_gauge, paint_multi_line_chart,
-    paint_rich_text, paint_rich_text_with, paint_spinner, rich_text, rich_text_with_input, spinner,
+    paint_rich_text, paint_rich_text_with, paint_spinner, spinner,
 };
 pub use datetime::{
     CalendarDate, CalendarLabels, CalendarParts, CalendarState, CalendarTitleOrder, DateOrder,
-    DatePickerState, DurationPickerState, TimeOfDay, TimePickerState, WeekdayRepeat,
-    WeekdayRepeatState, calendar, date_picker, duration_picker, duration_picker_sized,
-    paint_calendar, paint_date_picker, paint_duration_picker, paint_time_picker,
-    paint_weekday_repeat, time_picker, weekday_repeat,
+    DatePickerState, DurationPicker, DurationPickerState, TimeOfDay, TimePickerState,
+    WeekdayRepeat, WeekdayRepeatState, calendar, date_picker, paint_calendar, paint_date_picker,
+    paint_duration_picker, paint_time_picker, paint_weekday_repeat, time_picker, weekday_repeat,
 };
 pub use hmi::{
-    BannerKind, FormRowSpec, TreeNodeSpec, WizardStepParts, accordion_header, banner,
-    banner_action_triggered, empty_state, empty_state_action_triggered, form_row,
-    paint_banner_accent_stripe, paint_tree_row, paint_wizard_steps, softkey_bar,
-    softkey_bar_action, tree_row, wizard_steps, wizard_steps_on_action, wizard_steps_row,
-    wizard_steps_row_action,
+    BannerKind, FormRow, TreeRow, WizardStepParts, accordion_header, banner,
+    banner_action_triggered, empty_state, empty_state_action_triggered, paint_banner_accent_stripe,
+    paint_tree_row, paint_wizard_steps, softkey_bar, softkey_bar_action, wizard_steps,
+    wizard_steps_on_action, wizard_steps_row, wizard_steps_row_action,
 };
 pub use ime::{
     AsciiImeDict, DEFAULT_PINYIN_DICT, FixedTextEditor, ImeController, ImeDict, ImeEvent, ImeState,
-    InputMode, PasswordPreedit, SoftKeyLabels, SoftKeyboardParts, StaticPinyinDict,
-    paint_soft_keyboard, paint_text_box, soft_keyboard, soft_keyboard_measured,
-    soft_keyboard_min_height, soft_keyboard_nodes, soft_keyboard_nodes_on_action,
-    soft_keyboard_on_action, soft_keyboard_on_nav, soft_keyboard_on_pointer, text_box,
-    text_box_on_pointer, text_box_on_pointer_measured, text_box_with_focus,
+    InputMode, PasswordPreedit, SoftKeyLabels, SoftKeyboard, SoftKeyboardParts, StaticPinyinDict,
+    TextBox, paint_soft_keyboard, paint_text_box, soft_keyboard_min_height, soft_keyboard_nodes,
+    soft_keyboard_nodes_on_action, soft_keyboard_on_action, soft_keyboard_on_nav,
+    soft_keyboard_on_pointer, text_box_on_pointer, text_box_on_pointer_measured,
 };
 #[cfg(feature = "interactive-overlays")]
 pub use ink::{RIPPLE_PAINTER, ink_part_style, with_ink_ripple};
 pub use inputs::{
-    DropdownState, MultiLineState, RollerState, checkbox, dropdown, multi_line_editor,
+    Checkbox, Dropdown, DropdownState, MultiLineState, RollerState, multi_line_editor,
     paint_checkbox, paint_multi_line_editor, paint_radio, paint_roller, radio, roller,
 };
 pub use liuli::core::composition::DialAngles;
 pub use marquee::{Marquee, MarqueeMode, marquee_label, paint_marquee_label};
 pub use numeric::{
-    HexInputState, Ipv4InputState, PinInputState, RangeSliderState, SpinBoxState,
+    HexInputState, Ipv4InputState, PinInput, PinInputState, RangeSliderState, SpinBoxState,
     color_temp_slider, format_fixed_decimal, hex_input, ipv4_input, paint_color_temp_slider,
     paint_color_temp_slider_with_caption, paint_hex_input, paint_ipv4_input, paint_pin_input,
-    paint_pin_input_with_caption, paint_range_slider, paint_spin_box, pin_input, pin_input_sized,
-    range_slider, spin_box,
+    paint_pin_input_with_caption, paint_range_slider, paint_spin_box, range_slider, spin_box,
 };
 #[cfg(all(feature = "interactive-overlays", feature = "surfaces"))]
 pub use overlays::apply_modal_backdrop_scale;
 #[cfg(feature = "interactive-overlays")]
-pub use overlays::{
-    BottomSheet, DrawerSide, NavigationDrawer, anchored_popover, anchored_popover_with_policy,
-    dropdown_with_presence,
-};
+pub use overlays::{AnchoredPopover, BottomSheet, DrawerSide, NavigationDrawer};
 #[cfg(feature = "interactive-overlays")]
 pub use physics::{SpringCursor, SwipeBack, SwipeDirection, SwipeDismiss, SwipeMode};
 pub use qrcode::{QrCode, QrEcc, paint_qr_code, qr_code};
@@ -139,7 +132,7 @@ pub use transition::{
     OverlayPresence, OverlaySlot, PageTransition, ToastController, TransitionFrame, TransitionKind,
     TransitionRole, TransitionStyle,
 };
-pub use ui::ThemedUi;
+pub use ui::{Card, SurfaceColumn, ThemedUi};
 
 /// Typed route stack. Route variants carry parameters and per-page state.
 /// The root always remains present; a failed push gives ownership back.
@@ -240,53 +233,58 @@ impl<T, const N: usize> Default for KeyedState<T, N> {
         Self::new()
     }
 }
-/// A fixed-height list reserves the offscreen extent with two spacers.
+/// A fixed-height virtualized list that reserves the offscreen extent with two spacers.
 /// Item keys must be stable and distinct from the three container keys.
-#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
-pub fn virtual_list(
-    ui: &mut Children<'_, '_>,
-    keys: [Key; 3],
-    count: u32,
-    row_height: core::num::NonZeroU16,
-    offset: i32,
-    viewport: u16,
-    row: impl FnMut(&mut Children<'_, '_>, u32) -> Result<(), BuildError>,
-) -> Result<(), BuildError> {
-    virtual_list_with_policy(
-        ui,
-        keys,
-        count,
-        row_height,
-        offset,
-        viewport,
-        ScrollPolicy::FREE,
-        row,
-    )
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VirtualList {
+    pub count: u32,
+    pub row_height: core::num::NonZeroU16,
+    pub offset: i32,
+    pub viewport: u16,
+    pub policy: ScrollPolicy,
 }
 
-/// A virtual list with a local or theme-resolved scrolling policy.
-#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
-pub fn virtual_list_with_policy(
-    ui: &mut Children<'_, '_>,
-    keys: [Key; 3],
-    count: u32,
-    row_height: core::num::NonZeroU16,
-    offset: i32,
-    viewport: u16,
-    policy: ScrollPolicy,
-    row: impl FnMut(&mut Children<'_, '_>, u32) -> Result<(), BuildError>,
-) -> Result<(), BuildError> {
-    virtual_window(
-        ui,
-        keys,
-        count,
-        row_height,
-        offset,
-        viewport,
-        policy,
-        NodeProps::initial_scroll_offset,
-        row,
-    )
+impl VirtualList {
+    #[inline]
+    pub const fn new(
+        count: u32,
+        row_height: core::num::NonZeroU16,
+        offset: i32,
+        viewport: u16,
+    ) -> Self {
+        Self {
+            count,
+            row_height,
+            offset,
+            viewport,
+            policy: ScrollPolicy::FREE,
+        }
+    }
+
+    #[inline]
+    pub const fn policy(mut self, policy: ScrollPolicy) -> Self {
+        self.policy = policy;
+        self
+    }
+
+    pub fn show(
+        self,
+        ui: &mut Children<'_, '_>,
+        keys: [Key; 3],
+        row: impl FnMut(&mut Children<'_, '_>, u32) -> Result<(), BuildError>,
+    ) -> Result<(), BuildError> {
+        virtual_window(
+            ui,
+            keys,
+            self.count,
+            self.row_height,
+            self.offset,
+            self.viewport,
+            self.policy,
+            NodeProps::initial_scroll_offset,
+            row,
+        )
+    }
 }
 
 /// A layout-driven fixed-height virtualized list that fills its parent (`Length::Fill(1)`)
@@ -583,16 +581,11 @@ where
             return Err(ui.business_limit(self.keys[0]));
         }
         let height = core::num::NonZeroU16::new(HEIGHT).ok_or(BuildError::InvalidRange)?;
-        virtual_list_with_policy(
-            ui,
-            self.keys,
-            self.count,
-            height,
-            self.offset,
-            self.viewport,
-            self.policy,
-            |ui, index| ui.render_component((self.row)(index)),
-        )
+        VirtualList::new(self.count, height, self.offset, self.viewport)
+            .policy(self.policy)
+            .show(ui, self.keys, |ui, index| {
+                ui.render_component((self.row)(index))
+            })
     }
 }
 
@@ -796,7 +789,7 @@ fn choice_buttons(
     }
     Ok(())
 }
-/// Result of a user decision inside [`dialog`] / [`dialog_with_presence`].
+/// Result of a user decision inside [`Dialog`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DialogOutcome {
     Confirm,
@@ -875,18 +868,20 @@ impl DialogKeys {
     }
 }
 
-/// Content and semantic intent for a unified modal dialog.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct DialogSpec {
+/// Centered modal dialog (alert or confirmation) with viewport clamping, semantic confirm
+/// variant, and optional [`OverlayPresence`] enter/exit transitions.
+#[derive(Clone, Copy, Debug)]
+pub struct Dialog<'a> {
     pub title: Option<TextRef>,
     pub body: Option<TextRef>,
     pub confirm: TextRef,
     pub cancel: Option<TextRef>,
     pub destructive: bool,
     pub cancel_first: bool,
+    pub presence: Option<&'a OverlayPresence>,
 }
 
-impl DialogSpec {
+impl<'a> Dialog<'a> {
     /// Standard two-action confirmation dialog.
     #[inline]
     pub fn confirm(confirm: impl Into<TextRef>, cancel: impl Into<TextRef>) -> Self {
@@ -897,6 +892,7 @@ impl DialogSpec {
             cancel: Some(cancel.into()),
             destructive: false,
             cancel_first: false,
+            presence: None,
         }
     }
 
@@ -910,20 +906,28 @@ impl DialogSpec {
             cancel: None,
             destructive: false,
             cancel_first: false,
+            presence: None,
         }
     }
 
     /// Attach a dialog heading rendered above the body/actions.
     #[inline]
-    pub fn with_title(mut self, title: impl Into<TextRef>) -> Self {
+    pub fn title(mut self, title: impl Into<TextRef>) -> Self {
         self.title = Some(title.into());
         self
     }
 
     /// Attach wrapped body copy rendered above the action buttons.
     #[inline]
-    pub fn with_body(mut self, body: impl Into<TextRef>) -> Self {
+    pub fn body(mut self, body: impl Into<TextRef>) -> Self {
         self.body = Some(body.into());
+        self
+    }
+
+    /// Attach or replace the secondary cancel button label.
+    #[inline]
+    pub fn cancel(mut self, cancel: impl Into<TextRef>) -> Self {
+        self.cancel = Some(cancel.into());
         self
     }
 
@@ -940,6 +944,86 @@ impl DialogSpec {
     pub const fn cancel_first(mut self, cancel_first: bool) -> Self {
         self.cancel_first = cancel_first;
         self
+    }
+
+    /// Drive smooth enter/exit transitions and background unblocking while closing.
+    #[inline]
+    pub const fn presence(mut self, presence: &'a OverlayPresence) -> Self {
+        self.presence = Some(presence);
+        self
+    }
+
+    /// Mount this centered modal dialog into `ui`.
+    pub fn show(
+        self,
+        ui: &mut Children<'_, '_>,
+        keys: DialogKeys,
+        theme: impl core::borrow::Borrow<Theme>,
+    ) -> Result<(), BuildError> {
+        let theme = theme.borrow();
+        let policy = self
+            .presence
+            .map_or(OverlayPolicy::Modal, |p| p.policy(OverlayPolicy::Modal));
+        let enabled = self.presence.is_none_or(OverlayPresence::is_open);
+        let overlay_alpha = self
+            .presence
+            .map_or(theme.interaction.modal_scrim_alpha, |p| {
+                p.scrim_alpha(theme.interaction.modal_scrim_alpha)
+            });
+        ui.overlay(
+            keys.modal,
+            policy,
+            NodeProps {
+                width: Length::Fill(1),
+                height: Length::Fill(1),
+                enabled,
+                overlay_color: theme.overlay,
+                overlay_alpha,
+                ..NodeProps::new()
+            },
+            |modal| {
+                emit_dialog_panel_content(modal, keys, &self, theme)?;
+                if let Some(p) = self.presence {
+                    p.apply_dialog(modal, keys.panel)?;
+                }
+                Ok(())
+            },
+        )
+    }
+
+    /// Declarative [`liuli::component::Component`] form of this dialog for capacity-planned trees.
+    pub fn component(
+        self,
+        keys: DialogKeys,
+        theme: impl core::borrow::Borrow<Theme>,
+    ) -> impl liuli::component::Component + 'a {
+        let theme = *theme.borrow();
+        let policy = self
+            .presence
+            .map_or(OverlayPolicy::Modal, |p| p.policy(OverlayPolicy::Modal));
+        let enabled = self.presence.is_none_or(OverlayPresence::is_open);
+        let overlay_alpha = self
+            .presence
+            .map_or(theme.interaction.modal_scrim_alpha, |p| {
+                p.scrim_alpha(theme.interaction.modal_scrim_alpha)
+            });
+        liuli::component::overlay(
+            keys.modal,
+            policy,
+            move || NodeProps {
+                width: Length::Fill(1),
+                height: Length::Fill(1),
+                enabled,
+                overlay_color: theme.overlay,
+                overlay_alpha,
+                ..NodeProps::new()
+            },
+            DialogPanelBody {
+                keys,
+                dialog: self,
+                theme,
+            },
+        )
     }
 }
 
@@ -999,7 +1083,7 @@ fn emit_dialog_button(
 fn emit_dialog_buttons(
     container: &mut Children<'_, '_>,
     keys: DialogKeys,
-    spec: &DialogSpec,
+    spec: &Dialog<'_>,
     fill_row: bool,
     theme: &Theme,
 ) -> Result<(), BuildError> {
@@ -1060,7 +1144,7 @@ fn emit_dialog_buttons(
 fn emit_dialog_panel_content(
     modal: &mut Children<'_, '_>,
     keys: DialogKeys,
-    spec: &DialogSpec,
+    spec: &Dialog<'_>,
     theme: &Theme,
 ) -> Result<(), BuildError> {
     let vw = modal.viewport_size().width.min(u32::from(u16::MAX)) as u16;
@@ -1124,68 +1208,13 @@ fn emit_dialog_panel_content(
     Ok(())
 }
 
-fn dialog_inner(
-    ui: &mut Children<'_, '_>,
+struct DialogPanelBody<'a> {
     keys: DialogKeys,
-    spec: DialogSpec,
-    presence: Option<&OverlayPresence>,
-    theme: &Theme,
-) -> Result<(), BuildError> {
-    let policy = presence.map_or(OverlayPolicy::Modal, |p| p.policy(OverlayPolicy::Modal));
-    let enabled = presence.is_none_or(OverlayPresence::is_open);
-    let overlay_alpha = presence.map_or(theme.interaction.modal_scrim_alpha, |p| {
-        p.scrim_alpha(theme.interaction.modal_scrim_alpha)
-    });
-    ui.overlay(
-        keys.modal,
-        policy,
-        NodeProps {
-            width: Length::Fill(1),
-            height: Length::Fill(1),
-            enabled,
-            overlay_color: theme.overlay,
-            overlay_alpha,
-            ..NodeProps::new()
-        },
-        |modal| {
-            emit_dialog_panel_content(modal, keys, &spec, theme)?;
-            if let Some(p) = presence {
-                p.apply_dialog(modal, keys.panel)?;
-            }
-            Ok(())
-        },
-    )
-}
-
-/// Centered modal dialog (alert or confirmation) with viewport clamping and semantic confirm variant.
-pub fn dialog(
-    ui: &mut Children<'_, '_>,
-    keys: DialogKeys,
-    spec: DialogSpec,
-    theme: impl core::borrow::Borrow<Theme>,
-) -> Result<(), BuildError> {
-    dialog_inner(ui, keys, spec, None, theme.borrow())
-}
-
-/// Centered modal dialog driven by [`OverlayPresence`] for smooth enter/exit transitions.
-#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
-pub fn dialog_with_presence(
-    ui: &mut Children<'_, '_>,
-    keys: DialogKeys,
-    spec: DialogSpec,
-    presence: &OverlayPresence,
-    theme: impl core::borrow::Borrow<Theme>,
-) -> Result<(), BuildError> {
-    dialog_inner(ui, keys, spec, Some(presence), theme.borrow())
-}
-
-struct DialogPanelBody {
-    keys: DialogKeys,
-    spec: DialogSpec,
+    dialog: Dialog<'a>,
     theme: Theme,
 }
 
-impl liuli::component::Component for DialogPanelBody {
+impl liuli::component::Component for DialogPanelBody<'_> {
     const DEMAND: liuli::component::Demand = liuli::component::Demand::LEAF
         .siblings(liuli::component::Demand::LEAF)
         .siblings(liuli::component::Demand::LEAF.repeated(2).enclosed())
@@ -1194,30 +1223,12 @@ impl liuli::component::Component for DialogPanelBody {
         .with_effects(1)
         .with_part_styles(2);
     fn render(self, ui: &mut Children<'_, '_>) -> Result<(), BuildError> {
-        emit_dialog_panel_content(ui, self.keys, &self.spec, &self.theme)
+        emit_dialog_panel_content(ui, self.keys, &self.dialog, &self.theme)?;
+        if let Some(p) = self.dialog.presence {
+            p.apply_dialog(ui, self.keys.panel)?;
+        }
+        Ok(())
     }
-}
-
-/// Declarative [`liuli::component::Component`] counterpart of [`dialog`].
-#[cfg_attr(feature = "output-routing", liuli::page_widget(component))]
-pub fn dialog_component(
-    keys: DialogKeys,
-    spec: DialogSpec,
-    theme: impl core::borrow::Borrow<Theme>,
-) -> impl liuli::component::Component {
-    let theme = *theme.borrow();
-    liuli::component::overlay(
-        keys.modal,
-        OverlayPolicy::Modal,
-        move || NodeProps {
-            width: Length::Fill(1),
-            height: Length::Fill(1),
-            overlay_color: theme.overlay,
-            overlay_alpha: theme.interaction.modal_scrim_alpha,
-            ..NodeProps::new()
-        },
-        DialogPanelBody { keys, spec, theme },
-    )
 }
 /// Insert last in an overlay stack. The application owns the dismissal deadline.
 #[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
@@ -1698,8 +1709,12 @@ mod tests {
                                 .height(Length::Fill(1))
                                 .gap(6),
                             |col| {
-                                text_box(col, Key(10), &model.editor, "Input...", theme)?;
-                                soft_keyboard(col, Key(20), &model.ime, 136, theme)
+                                TextBox::new(&model.editor, "Input...").show(
+                                    col,
+                                    Key(10),
+                                    theme,
+                                )?;
+                                SoftKeyboard::new(&model.ime, 136).show(col, Key(20), theme)
                             },
                         )
                     },
@@ -2226,7 +2241,7 @@ mod tests {
         let mut vb = ViewBuilder::new(&mut draft, &mut tree.pools);
         vb.root(Key(1), Props::new().bg(Theme::DARK.background), |root| {
             let mut ui = ThemedUi::new(root, Theme::DARK);
-            ui.checkbox(Key(2), TextRef::Static("Enable"), true)?;
+            ui.checkbox(Key(2), Checkbox::new("Enable", true))?;
             ui.radio(Key(3), TextRef::Static("Mode A"), true)?;
             ui.roller(
                 Key(4),
@@ -2234,20 +2249,9 @@ mod tests {
                 60,
                 RollerState::new(&["One", "Two", "Three"], roller.selected, roller.wrap),
             )?;
-            ui.gauge(
-                Key(5),
-                GaugeSpec {
-                    dial: &GaugeDial::DEFAULT,
-                    min: 0,
-                    max: 100,
-                    value: 65,
-                    ticks: 5,
-                    diameter: 72,
-                    label: TextRef::Static("65%"),
-                },
-            )?;
+            ui.gauge(Key(5), Gauge::new(65).ticks(5).diameter(72).label("65%"))?;
             ui.spinner(Key(6), 32, InstantMs(250))?;
-            ui.rich_text(Key(7), Length::Px(120), 32)?;
+            ui.rich_text(Key(7), RichText::new(Length::Px(120)).height(32))?;
             ui.multi_line_editor(Key(8), Length::Px(140), 48, &ml)?;
             ui.data_table(
                 200,
@@ -2262,11 +2266,13 @@ mod tests {
             ui.dropdown(
                 [Key(500), Key(501), Key(502)],
                 510,
-                &["Alpha", "Beta"],
-                DropdownState {
-                    open: true,
-                    selected: 1,
-                },
+                Dropdown::new(
+                    &["Alpha", "Beta"],
+                    DropdownState {
+                        open: true,
+                        selected: 1,
+                    },
+                ),
             )?;
             ui.custom(
                 Key(400),
@@ -2352,15 +2358,7 @@ mod tests {
                         canvas,
                     ),
                     5 => paint_gauge(
-                        GaugeSpec {
-                            dial: &GaugeDial::DEFAULT,
-                            min: 0,
-                            max: 100,
-                            value: 65,
-                            ticks: 5,
-                            diameter: 72,
-                            label: TextRef::Static("65%"),
-                        },
+                        Gauge::new(65).ticks(5).diameter(72).label("65%"),
                         stored,
                         canvas,
                     ),
@@ -2483,18 +2481,9 @@ mod tests {
                                     Key(9),
                                     Theme::DARK.primary_button().text(TextRef::Static("Go")),
                                 )?;
-                                gauge(
+                                Gauge::new(v).ticks(5).diameter(60).label("L").show(
                                     col,
                                     Key(2),
-                                    GaugeSpec {
-                                        dial: &GaugeDial::DEFAULT,
-                                        min: 0,
-                                        max: 100,
-                                        value: v,
-                                        ticks: 5,
-                                        diameter: 60,
-                                        label: TextRef::Static("L"),
-                                    },
                                     Theme::DARK,
                                 )?;
                                 col.leaf(
@@ -2537,15 +2526,7 @@ mod tests {
             ) -> Result<(), BuildError> {
                 match key.0 {
                     2 => paint_gauge(
-                        GaugeSpec {
-                            dial: &GaugeDial::DEFAULT,
-                            min: 0,
-                            max: 100,
-                            value: m.val,
-                            ticks: 5,
-                            diameter: 60,
-                            label: TextRef::Static("L"),
-                        },
+                        Gauge::new(m.val).ticks(5).diameter(60).label("L"),
                         props,
                         canvas,
                     ),
@@ -2716,11 +2697,9 @@ mod tests {
                             },
                         )?;
                         if root.optional(m.presence.is_mounted()) {
-                            dialog_with_presence(
+                            Dialog::confirm("Yes", "No").presence(&m.presence).show(
                                 root,
                                 DialogKeys::new([Key(10), Key(11), Key(12), Key(13)]),
-                                DialogSpec::confirm("Yes", "No"),
-                                &m.presence,
                                 Theme::DARK,
                             )?;
                         }

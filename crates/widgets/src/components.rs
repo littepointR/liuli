@@ -62,11 +62,11 @@ pub fn dropdown<'a, const OPTIONS: usize, O: Copy + Into<TextRef>>(
     theme: Theme,
 ) -> impl Component + 'a {
     Choices::<OPTIONS, _, true>(keys[0], options.len(), move |ui: &mut Children<'_, '_>| {
-        crate::dropdown(ui, keys, item_base, options, state, theme)
+        crate::Dropdown::new(options, state).show(ui, keys, item_base, theme)
     })
 }
 
-pub fn tab_strip<const TABS: usize>(
+pub fn tabs<const TABS: usize>(
     key: Key,
     items: &[(Key, TextRef)],
     selected: Key,
@@ -74,7 +74,9 @@ pub fn tab_strip<const TABS: usize>(
     theme: Theme,
 ) -> impl Component {
     Choices::<TABS, _, false>(key, items.len(), move |ui: &mut Children<'_, '_>| {
-        crate::tab_strip(ui, key, items, selected, layout, theme)
+        crate::Tabs::new(items, selected)
+            .layout(layout)
+            .show(ui, key, theme)
     })
 }
 
@@ -221,7 +223,9 @@ pub fn pin_input<const N: usize>(
     width: Length,
     theme: Theme,
 ) -> impl Component + '_ {
-    SingleLeaf(move |ui: &mut Children<'_, '_>| crate::pin_input(ui, key, state, width, theme))
+    SingleLeaf(move |ui: &mut Children<'_, '_>| {
+        crate::PinInput::new(state, width).show(ui, key, theme)
+    })
 }
 
 pub fn ipv4_input(key: Key, state: Ipv4InputState, width: Length, theme: Theme) -> impl Component {

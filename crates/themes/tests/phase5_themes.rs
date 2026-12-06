@@ -4,8 +4,8 @@ use liuli_themes::{DesignSystem, ThemeVariant, build_theme, fluent, ios, md1, md
 #[cfg(feature = "surfaces")]
 use liuli_widgets::{BottomSheet, SwipeBack, apply_modal_backdrop_scale};
 use liuli_widgets::{
-    ButtonVariant, FixedTextEditor, Motion, Style, SurfaceSpec, Theme, WidgetClass, paint_text_box,
-    rgb8, text_box_with_focus,
+    ButtonVariant, FixedTextEditor, Motion, Style, SurfaceSpec, TextBox, Theme, WidgetClass,
+    paint_text_box, rgb8,
 };
 
 const SETTINGS_LF4: &[u8] = include_bytes!("assets/body16.lf4");
@@ -251,7 +251,11 @@ impl App for InputProbeApp {
                 .size(Length::Fill(1), Length::Fill(1))
                 .padding(EdgeInsets::all(8))
                 .bg(theme.background),
-            move |ui| text_box_with_focus(ui, Key(10), editor, "Label", focused, theme),
+            move |ui| {
+                TextBox::new(editor, "Label")
+                    .active(focused)
+                    .show(ui, Key(10), theme)
+            },
         )
     }
 }

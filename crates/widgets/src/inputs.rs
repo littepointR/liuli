@@ -171,65 +171,74 @@ static CHECKBOX_BEHAVIOR: WidgetBehavior = WidgetBehavior {
 static CHECKBOX_GEOMETRY: WidgetGeometry =
     WidgetGeometry::SURFACE.with_behavior(&CHECKBOX_BEHAVIOR);
 
-/// Declare an accessible focusable checkbox row.
-#[track_caller]
-#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
-pub fn checkbox(
-    ui: &mut Children<'_, '_>,
-    key: Key,
-    label: TextRef,
-    checked: bool,
-    theme: impl core::borrow::Borrow<Theme>,
-) -> Result<(), BuildError> {
-    checkbox_enabled(ui, key, label, checked, true, theme)
+/// Accessible focusable checkbox row. A disabled option remains visible with its checked state
+/// and is skipped during input routing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Checkbox {
+    pub label: TextRef,
+    pub checked: bool,
+    pub enabled: bool,
 }
 
-/// A disabled option remains visible with its checked state and is skipped during input routing.
-#[track_caller]
-#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
-pub fn checkbox_enabled(
-    ui: &mut Children<'_, '_>,
-    key: Key,
-    label: TextRef,
-    checked: bool,
-    enabled: bool,
-    theme: impl core::borrow::Borrow<Theme>,
-) -> Result<(), BuildError> {
-    let theme = theme.borrow();
-    let h = theme
-        .control_height()
-        .max(16)
-        .max(if theme.font() == FontId::Display28 {
-            crate::font_min_line_height(FontId::Display28).saturating_add(4)
-        } else {
-            0
-        });
-    ui.custom(
-        key,
-        NodeProps {
-            focus_color: theme.focus,
-            focus_ring: theme.interaction.focus,
-            radius: theme.shape.radius_sm.min(4),
-            #[cfg(feature = "widget-behaviors")]
-            geometry: Some(&CHECKBOX_GEOMETRY),
-            #[cfg(not(feature = "widget-behaviors"))]
-            geometry: None,
-            monochrome: Some(theme.is_monochrome()),
-            ..NodeProps::new()
-                .with_parts(theme.parts.resolve(crate::WidgetClass::CHECKBOX))
-                .width(Length::Fill(1))
-                .height(Length::Px(u32::from(h)))
-                .bg(theme.surface_alt)
-                .fg(theme.text)
-                .accent(theme.accent)
-                .font(theme.font())
-                .text(label)
-                .state_motion(theme.motion.state(MotionState::Checked, None))
-                .checked(checked)
-                .input(InputSpec::TRIGGER)
-                .enabled(enabled)
-        },
-    )
+impl Checkbox {
+    #[inline]
+    pub fn new(label: impl Into<TextRef>, checked: bool) -> Self {
+        Self {
+            label: label.into(),
+            checked,
+            enabled: true,
+        }
+    }
+
+    #[inline]
+    pub const fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+
+    #[track_caller]
+    pub fn show(
+        self,
+        ui: &mut Children<'_, '_>,
+        key: Key,
+        theme: impl core::borrow::Borrow<Theme>,
+    ) -> Result<(), BuildError> {
+        let theme = theme.borrow();
+        let h = theme
+            .control_height()
+            .max(16)
+            .max(if theme.font() == FontId::Display28 {
+                crate::font_min_line_height(FontId::Display28).saturating_add(4)
+            } else {
+                0
+            });
+        ui.custom(
+            key,
+            NodeProps {
+                focus_color: theme.focus,
+                focus_ring: theme.interaction.focus,
+                radius: theme.shape.radius_sm.min(4),
+                #[cfg(feature = "widget-behaviors")]
+                geometry: Some(&CHECKBOX_GEOMETRY),
+                #[cfg(not(feature = "widget-behaviors"))]
+                geometry: None,
+                monochrome: Some(theme.is_monochrome()),
+                ..NodeProps::new()
+                    .with_parts(theme.parts.resolve(crate::WidgetClass::CHECKBOX))
+                    .width(Length::Fill(1))
+                    .height(Length::Px(u32::from(h)))
+                    .bg(theme.surface_alt)
+                    .fg(theme.text)
+                    .accent(theme.accent)
+                    .font(theme.font())
+                    .text(self.label)
+                    .state_motion(theme.motion.state(MotionState::Checked, None))
+                    .checked(self.checked)
+                    .input(InputSpec::TRIGGER)
+                    .enabled(self.enabled)
+            },
+        )
+    }
 }
 
 #[cfg(feature = "widget-behaviors")]
@@ -437,12 +446,10 @@ impl DropdownState {
         options: &[O],
         theme: impl core::borrow::Borrow<Theme>,
     ) -> Result<(), BuildError> {
-        dropdown(
+        Dropdown::new(options, *self).show(
             ui,
             [base, base.sub(1), base.sub(2)],
             base.sub(3).0,
-            options,
-            *self,
             theme,
         )
     }
@@ -592,84 +599,113 @@ pub(crate) fn render_dropdown_list<O: Copy + Into<TextRef>>(
 ///
 /// - `keys`: `[trigger_key, overlay_or_wrap_key, list_key]`
 /// - Option buttons receive `Key(item_base_key + index)`.
-#[track_caller]
-#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
-pub fn dropdown<O: Copy + Into<TextRef>>(
-    ui: &mut Children<'_, '_>,
-    keys: [Key; 3],
-    item_base_key: u32,
-    options: &[O],
-    state: DropdownState,
-    theme: impl core::borrow::Borrow<Theme>,
-) -> Result<(), BuildError> {
-    let selected = if options.is_empty() {
-        0
-    } else {
-        state.selected.min(options.len() - 1)
-    };
-    let state = DropdownState { selected, ..state };
-    #[cfg(feature = "interactive-overlays")]
-    {
-        crate::overlays::dropdown_inner(
-            ui,
-            keys,
-            item_base_key,
+#[derive(Clone, Copy, Debug)]
+pub struct Dropdown<'a, O> {
+    pub options: &'a [O],
+    pub state: DropdownState,
+    pub presence: Option<&'a crate::OverlayPresence>,
+}
+
+impl<'a, O: Copy + Into<TextRef>> Dropdown<'a, O> {
+    #[inline]
+    pub const fn new(options: &'a [O], state: DropdownState) -> Self {
+        Self {
             options,
             state,
-            None,
-            theme.borrow(),
-        )
+            presence: None,
+        }
     }
-    #[cfg(not(feature = "interactive-overlays"))]
-    {
-        let theme = theme.borrow();
-        let vp = ui.viewport_size();
-        let eff_vw = vp.width.min(u32::from(u16::MAX)) as u16;
-        let eff_vh = vp.height.min(u32::from(u16::MAX)) as u16;
-        let rtl = ui.is_rtl();
-        let trigger = dropdown_trigger(ui, theme);
-        let current = options
-            .get(state.selected)
-            .copied()
-            .or_else(|| options.first().copied())
-            .map_or(TextRef::Static(""), Into::into);
-        ui.column(
-            keys[1],
-            Props::new()
-                .width(Length::Fill(1))
-                .height(Length::Content)
-                .gap(4),
-            |col| {
-                col.leaf(
-                    keys[0],
-                    NodeKind::Button,
-                    NodeProps {
-                        text: current,
-                        icon: if rtl {
-                            IconKind::ChevronLeft
-                        } else {
-                            IconKind::ChevronRight
+
+    #[inline]
+    pub const fn presence(mut self, presence: &'a crate::OverlayPresence) -> Self {
+        self.presence = Some(presence);
+        self
+    }
+
+    #[track_caller]
+    pub fn show(
+        self,
+        ui: &mut Children<'_, '_>,
+        keys: [Key; 3],
+        item_base_key: u32,
+        theme: impl core::borrow::Borrow<Theme>,
+    ) -> Result<(), BuildError> {
+        let options = self.options;
+        let selected = if options.is_empty() {
+            0
+        } else {
+            self.state.selected.min(options.len() - 1)
+        };
+        let state = DropdownState {
+            selected,
+            ..self.state
+        };
+        #[cfg(feature = "interactive-overlays")]
+        {
+            crate::overlays::dropdown_inner(
+                ui,
+                keys,
+                item_base_key,
+                options,
+                state,
+                self.presence,
+                theme.borrow(),
+            )
+        }
+        #[cfg(not(feature = "interactive-overlays"))]
+        {
+            if self.presence.is_some() {
+                return Err(BuildError::UnsupportedEffect);
+            }
+            let theme = theme.borrow();
+            let vp = ui.viewport_size();
+            let eff_vw = vp.width.min(u32::from(u16::MAX)) as u16;
+            let eff_vh = vp.height.min(u32::from(u16::MAX)) as u16;
+            let rtl = ui.is_rtl();
+            let trigger = dropdown_trigger(ui, theme);
+            let current = options
+                .get(state.selected)
+                .copied()
+                .or_else(|| options.first().copied())
+                .map_or(TextRef::Static(""), Into::into);
+            ui.column(
+                keys[1],
+                Props::new()
+                    .width(Length::Fill(1))
+                    .height(Length::Content)
+                    .gap(4),
+                |col| {
+                    col.leaf(
+                        keys[0],
+                        NodeKind::Button,
+                        NodeProps {
+                            text: current,
+                            icon: if rtl {
+                                IconKind::ChevronLeft
+                            } else {
+                                IconKind::ChevronRight
+                            },
+                            text_align: TextAlign::Start,
+                            ..trigger
                         },
-                        text_align: TextAlign::Start,
-                        ..trigger
-                    },
-                )?;
-                if col.optional(state.open) && !options.is_empty() {
-                    render_dropdown_list(
-                        col,
-                        keys[2],
-                        item_base_key,
-                        options,
-                        state,
-                        eff_vw,
-                        eff_vh,
-                        false,
-                        theme,
                     )?;
-                }
-                Ok(())
-            },
-        )
+                    if col.optional(state.open) && !options.is_empty() {
+                        render_dropdown_list(
+                            col,
+                            keys[2],
+                            item_base_key,
+                            options,
+                            state,
+                            eff_vw,
+                            eff_vh,
+                            false,
+                            theme,
+                        )?;
+                    }
+                    Ok(())
+                },
+            )
+        }
     }
 }
 

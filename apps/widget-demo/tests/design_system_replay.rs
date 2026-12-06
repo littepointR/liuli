@@ -258,12 +258,10 @@ impl App for ReplayDemoApp {
                             },
                         )?;
 
-                        dropdown(
+                        Dropdown::new(DD_OPTS, model.dropdown).show(
                             body,
                             [K_DD_TRIG, K_DD_OV, K_DD_LIST],
                             DD_BASE,
-                            DD_OPTS,
-                            model.dropdown,
                             theme,
                         )?;
 

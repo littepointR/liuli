@@ -9,16 +9,16 @@ use liuli_widgets::dsl::{
     FormRow, Radio, Roller, SoftkeyBar, TimePicker, TreeRow, WeekdayRepeat, WizardSteps,
 };
 use liuli_widgets::{
-    BannerKind, ChartAxisSpec, ChartCursor, ChartSeries, DonutSlice, FormRowSpec, GaugeSpec,
-    HBarItem, RichTextOptions, TableColumn, TextSpan, Theme, ThresholdBand, TreeNodeSpec,
-    WidgetClass, badge_button, color_temp_slider, gauge, hex_input, ipv4_input, multi_line_editor,
+    BannerKind, ChartAxisSpec, ChartCursor, ChartSeries, DonutSlice, Gauge, HBarItem, PinInput,
+    RichText, RichTextOptions, SoftKeyboard, TableColumn, TextSpan, Theme, ThresholdBand,
+    WidgetClass, badge_button, color_temp_slider, hex_input, ipv4_input, multi_line_editor,
     paint_area_chart, paint_bar_chart, paint_calendar, paint_date_picker, paint_donut_chart,
     paint_duration_picker, paint_hex_input, paint_horizontal_bar_chart, paint_ipv4_input,
     paint_multi_line_chart, paint_multi_line_editor, paint_pin_input, paint_qr_code,
     paint_range_slider, paint_rich_text_with, paint_roller, paint_segmented_arc_gauge,
     paint_soft_keyboard, paint_spin_box, paint_stacked_bar_chart, paint_status_grid,
     paint_telemetry_chart, paint_text_box, paint_time_picker, paint_vu_meter, paint_waveform,
-    paint_weekday_repeat, pin_input, range_slider, rich_text, soft_keyboard, spin_box, spinner,
+    paint_weekday_repeat, range_slider, spin_box, spinner,
 };
 
 use crate::{
@@ -198,10 +198,12 @@ const RADIO_B: Output = output!(
     [n = SelectionInputs::Radio.source()],
     n == 1
 );
-fn nav_tree(expanded: bool) -> TreeNodeSpec {
-    TreeNodeSpec::new(TextRef::Static("SSD1306"), 1)
-        .with_children(true, expanded)
-        .with_selected(true)
+fn nav_tree(expanded: bool) -> liuli_widgets::TreeRow {
+    liuli_widgets::TreeRow::new("SSD1306")
+        .depth(1)
+        .has_children(true)
+        .expanded(expanded)
+        .selected(true)
 }
 const TREE: Output = output!(
     widget(NodeKind::Custom),
@@ -293,7 +295,7 @@ pub fn build_view(
             padding: EdgeInsets::symmetric(body_pad, 0);
             gap: gap;
             align_cross: Align::Stretch;
-            liuli_widgets::dsl::TabStrip(KEY_TAB_BAR) {
+            liuli_widgets::dsl::Tabs(KEY_TAB_BAR) {
                 items: TABS;
                 selected: m.page.tab_key();
                 layout: liuli_widgets::TabLayout::Scroll;
@@ -447,20 +449,12 @@ fn build_ctl(
             if !t.motion.reduced {
                 r.bind_output(KEY_CTL_SPINNER, values, &SPINNER)?;
             }
-            gauge(
-                r,
-                KEY_CTL_GAUGE,
-                GaugeSpec {
-                    dial: &liuli_widgets::GaugeDial::DEFAULT,
-                    min: 0,
-                    max: 100,
-                    value: 0,
-                    ticks: 5,
-                    diameter: 30,
-                    label: TextRef::Static("G"),
-                },
-                t,
-            )?;
+            Gauge::new(0)
+                .range(0..=100)
+                .ticks(5)
+                .diameter(30)
+                .label("G")
+                .show(r, KEY_CTL_GAUGE, t)?;
             r.bind_output(KEY_CTL_GAUGE, values, &GAUGE)?;
             r.output(KEY_CTL_STATUS_LBL, t.caption(), values, &STATUS)
         })
@@ -565,7 +559,7 @@ fn build_num(
             color_temp_slider(col, KEY_NUM_KELVIN, 2700, 2700, 6500, t)?;
             col.bind_output(KEY_NUM_KELVIN, values, &KELVIN)
         } else {
-            pin_input(col, KEY_NUM_PIN, &m.pin, Length::Fill(1), t)?;
+            PinInput::new(&m.pin, Length::Fill(1)).show(col, KEY_NUM_PIN, t)?;
             col.bind_output(KEY_NUM_PIN, values, &PIN)?;
             ipv4_input(col, KEY_NUM_IPV4, m.ipv4, Length::Fill(1), t)?;
             col.bind_output(KEY_NUM_IPV4, values, &IP)?;
@@ -645,12 +639,14 @@ fn build_txt(
             } else {
                 (m.viewport.height * 55 / 100).clamp(80, 140) as u16
             };
-            soft_keyboard(col, KEY_TXT_KBD, &m.ime_ctrl.ime, kbd_h, t)?;
+            SoftKeyboard::new(&m.ime_ctrl.ime, kbd_h).show(col, KEY_TXT_KBD, t)?;
             col.bind_output(KEY_TXT_KBD, values, &KEYBOARD)?;
         }
         multi_line_editor(col, KEY_TXT_MULTI, Length::Fill(1), 28, &m.multi, t)?;
         col.bind_output(KEY_TXT_MULTI, values, &MULTILINE)?;
-        rich_text(col, KEY_TXT_RICH, Length::Fill(1), 16, t)
+        RichText::new(Length::Fill(1))
+            .height(16)
+            .show(col, KEY_TXT_RICH, t)
     })
 }
 
@@ -909,7 +905,7 @@ fn build_nav(
                             message: TextRef::Static("I2C Sync"); action_label: Some(TextRef::Static("Max")); theme: t;
                         }
                         FormRow {
-                            base_key: FORM_BASE; spec: FormRowSpec::new(TextRef::Static("Turbo")).with_compact(true); theme: t;
+                            base_key: FORM_BASE; title: "Turbo"; compact: true; theme: t;
                             trailing: slot! { Toggle(KEY_NAV_FORM_TOGGLE) { props: t.toggle(false); output: &FORM; } };
                         }
                         AccordionHeader(KEY_NAV_ACCORDION) {
@@ -921,7 +917,10 @@ fn build_nav(
                                 text: TextRef::Static("SPI + I2C1");
                             }
                         }
-                        TreeRow(KEY_NAV_TREE) { spec: nav_tree(m.tree_expanded); theme: t; output: &TREE; }
+                        TreeRow(KEY_NAV_TREE) {
+                            label: "SSD1306"; depth: 1; has_children: true; expanded: m.tree_expanded; selected: true; theme: t;
+                            output: &TREE;
+                        }
                         WizardSteps(KEY_NAV_WIZARD) { steps: &["1", "2", "3"]; current: 0; height: 18; theme: t; output: &STEP; }
                         SoftkeyBar { base_key: SOFTKEY_BASE; labels: &["F1", "Ok", "Esc"]; active_idx: Some(m.softkey_sel); theme: t; }
                         for i in 0..SOFTKEYS.len() { bind Key(SOFTKEY_BASE + 1 + i as u32) => SOFTKEYS[i]; }

@@ -154,7 +154,7 @@ page! { page ALARMS(Key(1)) {
         }
     }
     if model.confirm {
-        liuli_widgets::dsl::Dialog { keys: CONFIRM_KEYS; spec: liuli_widgets::DialogSpec::confirm("确认", "取消"); }
+        liuli_widgets::dsl::Dialog { keys: CONFIRM_KEYS; confirm: "确认"; cancel: "取消"; }
             => |event| CONFIRM_KEYS.resolve(event).map(|outcome| match outcome {
                 DialogOutcome::Confirm => Msg::Save, DialogOutcome::Cancel => Msg::Back,
             });

@@ -1,6 +1,6 @@
 use liuli::prelude::*;
 use liuli_sim::{preview::PreviewServer, session::AppSession};
-use liuli_widgets::{DialogKeys, DialogSpec, Theme, paint_meter};
+use liuli_widgets::{DialogKeys, Theme, paint_meter};
 struct Catalog;
 struct State {
     tab: Key,
@@ -47,7 +47,8 @@ page! { page CATALOG(Key(1)) {
     if model.confirm {
         liuli_widgets::dsl::Dialog {
             keys: DialogKeys::new([Key(20), Key(21), Key(22), Key(23)]);
-            spec: DialogSpec::confirm("Confirm", "Cancel");
+            confirm: "Confirm";
+            cancel: "Cancel";
             theme: Theme::DARK;
         }
     }

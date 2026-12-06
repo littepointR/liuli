@@ -718,7 +718,7 @@ fn build_sub_bar(
                     height: Length::Content,
                     ..NodeProps::new()
                 };
-                liuli_widgets::dsl::TabStrip(KEY_PAGE_TABS) {
+                liuli_widgets::dsl::Tabs(KEY_PAGE_TABS) {
                     items: PAGE_TABS;
                     selected: model.page.key();
                     layout: TabLayout::Columns(3);

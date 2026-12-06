@@ -3,9 +3,9 @@ use liuli::prelude::*;
 use liuli::text::misc_fixed::{bold_8x13, medium_6x10};
 use liuli_sim::session::AppSession;
 use liuli_widgets::{
-    Control, DialogKeys, DialogOutcome, DialogSpec, DropdownState, InputDispatch, MultiLineState,
-    OverlaySlot, PaintDispatch, TabActivation, TabLayout, TabPage, Tabs, TabsPolicy, Theme,
-    ToastController, dropdown,
+    Control, Dialog, DialogKeys, DialogOutcome, Dropdown, DropdownState, InputDispatch,
+    MultiLineState, OverlaySlot, PaintDispatch, TabActivation, TabController, TabLayout, TabPage,
+    TabsPolicy, Theme, ToastController,
 };
 
 fn test_fonts() -> FontSet<'static> {
@@ -81,7 +81,7 @@ impl App for TabsPolicyApp {
 
     fn on_action(m: &Self::Model, action: UiAction) -> Option<Self::Msg> {
         let pages = tab_pages();
-        Tabs::new(&pages, m.tab).ok()?.selection(action)
+        TabController::new(&pages, m.tab).ok()?.selection(action)
     }
 
     fn update(m: &mut Self::Model, msg: Self::Msg, _now: InstantMs) -> Change {
@@ -107,7 +107,7 @@ impl App for TabsPolicyApp {
                     Props::new().size(Length::Fill(1), Length::Fill(1)).gap(4),
                     |col| {
                         let pages = tab_pages();
-                        let tabs = Tabs::new(&pages, m.tab)?.with_policy(m.policy);
+                        let tabs = TabController::new(&pages, m.tab)?.with_policy(m.policy);
                         tabs.header(col, Key(10), TabLayout::Columns(3), t)?;
                         tabs.panel(
                             col,
@@ -534,12 +534,10 @@ fn dialog_overlay_slot_toast_and_15_option_dropdown_on_128x64() {
                         Key(2),
                         Props::new().size(Length::Fill(1), Length::Fill(1)).gap(4),
                         |c| {
-                            dropdown(
+                            Dropdown::new(&OPTS_15, m.dropdown).show(
                                 c,
                                 [Key(400), Key(401), Key(402)],
                                 410,
-                                &OPTS_15,
-                                m.dropdown,
                                 t,
                             )
                         },
@@ -549,20 +547,16 @@ fn dialog_overlay_slot_toast_and_15_option_dropdown_on_128x64() {
                         m.toast.presence().apply_toast(root, Key(300))?;
                     }
                     if let Some(modal) = m.slots.rendered() {
-                        let spec = match modal {
-                            ModalId::ConfirmDestructive => DialogSpec::confirm("Erase", "Keep")
-                                .with_title("Reset")
-                                .with_body("All logs")
+                        let dialog = match modal {
+                            ModalId::ConfirmDestructive => Dialog::confirm("Erase", "Keep")
+                                .title("Reset")
+                                .body("All logs")
                                 .destructive(true),
-                            ModalId::AlertOnly => DialogSpec::alert("OK").with_title("Done"),
+                            ModalId::AlertOnly => Dialog::alert("OK").title("Done"),
                         };
-                        liuli_widgets::dialog_with_presence(
-                            root,
-                            DLG_KEYS,
-                            spec,
-                            m.slots.presence(),
-                            t,
-                        )?;
+                        dialog
+                            .presence(m.slots.presence())
+                            .show(root, DLG_KEYS, t)?;
                     }
                     Ok(())
                 },

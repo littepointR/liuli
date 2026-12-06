@@ -103,7 +103,7 @@ pub fn build(
                                 Compositor::default()
                             });
                             liuli_widgets::dsl::SurfaceColumn(Key(731)) {
-                                spec: spec; theme: theme.with_effects(EffectsConfig::GLASS);
+                                surface: spec; theme: theme.with_effects(EffectsConfig::GLASS);
                                 base: NodeProps::new().width(Length::Fill(1)).height(Length::Fill(1)).padding(EdgeInsets::all(6));
                                 content: slot! { Custom(IMAGE) { width: Fill; height: Fill; clickable: true; monochrome: theme.is_monochrome(); output: &IMAGE_OUTPUT; } };
                             }

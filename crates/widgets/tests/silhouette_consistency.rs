@@ -3,8 +3,8 @@
 use liuli::prelude::*;
 use liuli_sim::session::{AppSession, SessionOptions};
 use liuli_widgets::{
-    BottomSheet, ButtonVariant, PinInputState, Theme, WeekdayRepeat, WeekdayRepeatState,
-    paint_pin_input, paint_weekday_repeat, pin_input, weekday_repeat, with_ink_ripple,
+    BottomSheet, ButtonVariant, PinInput, PinInputState, Theme, WeekdayRepeat, WeekdayRepeatState,
+    paint_pin_input, paint_weekday_repeat, weekday_repeat, with_ink_ripple,
 };
 
 const SETTINGS_LF4: &[u8] = include_bytes!("assets/settings.lf4");
@@ -372,7 +372,7 @@ impl App for CompoundSilhouettesApp {
                         NodeProps::from(theme.button(ButtonVariant::Secondary))
                             .geometry(&SEG_LEFT_GEOM),
                     )?;
-                    pin_input(ui, Key(30), &m.pin, Length::Px(140), theme)?;
+                    PinInput::new(&m.pin, Length::Px(140)).show(ui, Key(30), theme)?;
                     weekday_repeat(ui, Key(40), m.repeat, Length::Px(160), theme)?;
                     m.sheet
                         .view(ui, [Key(90), Key(91), Key(92)], 220, theme, |_| Ok(()))

@@ -857,61 +857,71 @@ fn pin_cell_layout<const N: usize>(width: u32) -> Option<(u32, u32)> {
     Some((cell_w, gap))
 }
 
-#[track_caller]
-#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
-pub fn pin_input<const N: usize>(
-    ui: &mut Children<'_, '_>,
-    key: Key,
-    state: &PinInputState<N>,
-    width: Length,
-    theme: impl core::borrow::Borrow<Theme>,
-) -> Result<(), BuildError> {
-    let theme = theme.borrow();
-    let h = theme
-        .control_height()
-        .max(crate::font_min_line_height(theme.font()).saturating_add(4));
-    pin_input_sized(ui, key, state, width, h, theme)
+/// Segmented PIN/passcode entry control with optional explicit pixel height.
+#[derive(Clone, Copy, Debug)]
+pub struct PinInput<'a, const N: usize> {
+    pub state: &'a PinInputState<N>,
+    pub width: Length,
+    pub height: Option<u16>,
 }
 
-#[track_caller]
-#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
-pub fn pin_input_sized<const N: usize>(
-    ui: &mut Children<'_, '_>,
-    key: Key,
-    state: &PinInputState<N>,
-    width: Length,
-    height: u16,
-    theme: impl core::borrow::Borrow<Theme>,
-) -> Result<(), BuildError> {
-    let theme = theme.borrow();
-    let h = height.max(crate::font_min_line_height(theme.font()).saturating_add(4));
-    let segs = N.clamp(1, 16) as u8;
-    let active_seg = state.len().min(usize::from(segs.saturating_sub(1))) as u8;
-    ui.custom(
-        key,
-        NodeProps {
-            focus_color: theme.focus,
-            focus_ring: FocusRingStyle::OFF,
-            monochrome: Some(theme.is_monochrome()),
-            ..NodeProps::new()
-                .width(width)
-                .height(Length::Px(u32::from(h)))
-                .bg(theme.surface_alt)
-                .fg(theme.text)
-                .border(theme.border, theme.shape.border_width.max(1))
-                .accent(theme.accent)
-                .radius(theme.shape.radius_md)
-                .font(theme.font())
-                .input(InputSpec::SCRUB_X.with_segments(segs))
-                .active_segment(Some(active_seg))
-                .stay_editing_on_activate(state.stays_editing())
-        },
-    )?;
-    #[cfg(feature = "interactive-overlays")]
-    if h < 28 {
-        ui.set_hit_slop(key, 6)?;
+impl<'a, const N: usize> PinInput<'a, N> {
+    #[inline]
+    pub const fn new(state: &'a PinInputState<N>, width: Length) -> Self {
+        Self {
+            state,
+            width,
+            height: None,
+        }
     }
-    ui.set_custom_rev(key, state.revision())
+
+    #[inline]
+    pub const fn height(mut self, height: u16) -> Self {
+        self.height = Some(height);
+        self
+    }
+
+    #[track_caller]
+    pub fn show(
+        self,
+        ui: &mut Children<'_, '_>,
+        key: Key,
+        theme: impl core::borrow::Borrow<Theme>,
+    ) -> Result<(), BuildError> {
+        let theme = theme.borrow();
+        let min_h = crate::font_min_line_height(theme.font()).saturating_add(4);
+        let h = self
+            .height
+            .unwrap_or_else(|| theme.control_height())
+            .max(min_h);
+        let segs = N.clamp(1, 16) as u8;
+        let active_seg = self.state.len().min(usize::from(segs.saturating_sub(1))) as u8;
+        ui.custom(
+            key,
+            NodeProps {
+                focus_color: theme.focus,
+                focus_ring: FocusRingStyle::OFF,
+                monochrome: Some(theme.is_monochrome()),
+                ..NodeProps::new()
+                    .width(self.width)
+                    .height(Length::Px(u32::from(h)))
+                    .bg(theme.surface_alt)
+                    .fg(theme.text)
+                    .border(theme.border, theme.shape.border_width.max(1))
+                    .accent(theme.accent)
+                    .radius(theme.shape.radius_md)
+                    .font(theme.font())
+                    .input(InputSpec::SCRUB_X.with_segments(segs))
+                    .active_segment(Some(active_seg))
+                    .stay_editing_on_activate(self.state.stays_editing())
+            },
+        )?;
+        #[cfg(feature = "interactive-overlays")]
+        if h < 28 {
+            ui.set_hit_slop(key, 6)?;
+        }
+        ui.set_custom_rev(key, self.state.revision())
+    }
 }
 
 pub fn paint_pin_input<const N: usize>(

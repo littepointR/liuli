@@ -2157,77 +2157,86 @@ impl DurationPickerState {
     }
 }
 
-#[track_caller]
-#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
-pub fn duration_picker(
-    ui: &mut Children<'_, '_>,
-    key: Key,
-    state: DurationPickerState,
-    width: Length,
-    theme: impl core::borrow::Borrow<Theme>,
-) -> Result<(), BuildError> {
-    let theme = theme.borrow();
-    duration_picker_sized(ui, key, state, width, theme.control_height(), theme)
+/// Interactive duration picker (`HH:MM:SS`); explicit `height >= 54` renders a 3-column roller.
+#[derive(Clone, Copy, Debug)]
+pub struct DurationPicker {
+    pub state: DurationPickerState,
+    pub width: Length,
+    pub height: Option<u16>,
 }
 
-/// Declare an interactive [`DurationPickerState`] with an explicit pixel height (`>= 54` renders a 3-column roller).
-#[track_caller]
-#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
-pub fn duration_picker_sized(
-    ui: &mut Children<'_, '_>,
-    key: Key,
-    state: DurationPickerState,
-    width: Length,
-    height: u16,
-    theme: impl core::borrow::Borrow<Theme>,
-) -> Result<(), BuildError> {
-    let theme = theme.borrow();
-    let h = height.max(
-        theme
-            .control_height()
-            .min(crate::font_min_line_height(theme.font()).saturating_add(4)),
-    );
-    let cap = if height == 0 || h >= 54 {
-        PointerCaptureMode::LockY
-    } else {
-        PointerCaptureMode::LockX
-    };
-    let h_len = if height == 0 {
-        Length::Content
-    } else {
-        Length::Px(u32::from(h))
-    };
-    let props = NodeProps {
-        focus_color: theme.focus,
-        focus_ring: theme.interaction.focus,
-        monochrome: Some(theme.is_monochrome()),
-        ..NodeProps::new()
-            .width(width)
-            .height(h_len)
-            .bg(theme.surface)
-            .fg(theme.text)
-            .border(theme.border, theme.shape.border_width.max(1))
-            .accent(theme.accent)
-            .radius(theme.shape.radius_md)
-            .font(theme.font())
-            .input(
-                InputSpec::WHEEL_Y
-                    .with_pointer_capture(cap)
-                    .with_segments(3),
-            )
-            .active_segment(Some(state.active_field.min(2)))
-            .state_motion(theme.motion.state(MotionState::Value, None))
-    };
-    #[cfg(feature = "widget-behaviors")]
-    let props = props.geometry(&WHEEL_PICKER_GEOMETRY);
-    ui.custom(key, props)?;
-    ui.set_custom_rev(key, state.revision())?;
-    #[cfg(feature = "widget-behaviors")]
-    for ch in 0..3u8 {
-        let (target, ring, imm) = state.col_target_and_ring(usize::from(ch));
-        ui.set_custom_target(key, ch, target, ring, imm)?;
+impl DurationPicker {
+    #[inline]
+    pub const fn new(state: DurationPickerState, width: Length) -> Self {
+        Self {
+            state,
+            width,
+            height: None,
+        }
     }
-    Ok(())
+
+    #[inline]
+    pub const fn height(mut self, height: u16) -> Self {
+        self.height = Some(height);
+        self
+    }
+
+    #[track_caller]
+    pub fn show(
+        self,
+        ui: &mut Children<'_, '_>,
+        key: Key,
+        theme: impl core::borrow::Borrow<Theme>,
+    ) -> Result<(), BuildError> {
+        let theme = theme.borrow();
+        let height = self.height.unwrap_or_else(|| theme.control_height());
+        let h = height.max(
+            theme
+                .control_height()
+                .min(crate::font_min_line_height(theme.font()).saturating_add(4)),
+        );
+        let cap = if height == 0 || h >= 54 {
+            PointerCaptureMode::LockY
+        } else {
+            PointerCaptureMode::LockX
+        };
+        let h_len = if height == 0 {
+            Length::Content
+        } else {
+            Length::Px(u32::from(h))
+        };
+        let props = NodeProps {
+            focus_color: theme.focus,
+            focus_ring: theme.interaction.focus,
+            monochrome: Some(theme.is_monochrome()),
+            ..NodeProps::new()
+                .width(self.width)
+                .height(h_len)
+                .bg(theme.surface)
+                .fg(theme.text)
+                .border(theme.border, theme.shape.border_width.max(1))
+                .accent(theme.accent)
+                .radius(theme.shape.radius_md)
+                .font(theme.font())
+                .input(
+                    InputSpec::WHEEL_Y
+                        .with_pointer_capture(cap)
+                        .with_segments(3),
+                )
+                .active_segment(Some(self.state.active_field.min(2)))
+                .state_motion(theme.motion.state(MotionState::Value, None))
+        };
+        #[cfg(feature = "widget-behaviors")]
+        let props = props.geometry(&WHEEL_PICKER_GEOMETRY);
+        ui.custom(key, props)?;
+        ui.set_custom_rev(key, self.state.revision())?;
+        #[cfg(feature = "widget-behaviors")]
+        for ch in 0..3u8 {
+            let (target, ring, imm) = self.state.col_target_and_ring(usize::from(ch));
+            ui.set_custom_target(key, ch, target, ring, imm)?;
+        }
+        Ok(())
+    }
 }
 
 pub fn paint_duration_picker(

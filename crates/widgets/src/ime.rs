@@ -1732,40 +1732,52 @@ impl Default for ImeState {
 // 4. Single-Node TextBox & SoftKeyboard Widgets
 // ---------------------------------------------------------------------------
 
-/// Declare a single-node focusable, scrollable, touch-editable UTF-8 `TextBox` (caret tracks focus/editing).
-#[track_caller]
-#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
-pub fn text_box<const CAP: usize>(
-    ui: &mut Children<'_, '_>,
-    key: Key,
-    editor: &FixedTextEditor<CAP>,
-    placeholder: &str,
-    theme: impl core::borrow::Borrow<Theme>,
-) -> Result<(), BuildError> {
-    text_box_with_focus(ui, key, editor, placeholder, false, theme)
+/// Single-node focusable, scrollable, touch-editable UTF-8 text box with optional explicit
+/// active/caret visibility for multi-field forms.
+#[derive(Clone, Copy, Debug)]
+pub struct TextBox<'a, const CAP: usize> {
+    pub editor: &'a FixedTextEditor<CAP>,
+    pub placeholder: &'a str,
+    pub active: bool,
 }
 
-/// Declare a single-node UTF-8 `TextBox` with explicit active/caret visibility for multi-field forms.
-#[track_caller]
-#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
-pub fn text_box_with_focus<const CAP: usize>(
-    ui: &mut Children<'_, '_>,
-    key: Key,
-    editor: &FixedTextEditor<CAP>,
-    placeholder: &str,
-    active: bool,
-    theme: impl core::borrow::Borrow<Theme>,
-) -> Result<(), BuildError> {
-    let theme = theme.borrow();
-    let text_ref = if editor.is_empty() {
-        ui.text_dyn(placeholder)?
-    } else {
-        let mut tmp = [0u8; MAX_DISPLAY_BYTES];
-        let (disp, _, _, _) = editor.format_display(&mut tmp);
-        ui.text_dyn(disp)?
-    };
-    ui.custom(key, text_box_props(theme).text(text_ref).checked(active))?;
-    ui.set_custom_rev(key, editor.revision())
+impl<'a, const CAP: usize> TextBox<'a, CAP> {
+    #[inline]
+    pub const fn new(editor: &'a FixedTextEditor<CAP>, placeholder: &'a str) -> Self {
+        Self {
+            editor,
+            placeholder,
+            active: false,
+        }
+    }
+
+    #[inline]
+    pub const fn active(mut self, active: bool) -> Self {
+        self.active = active;
+        self
+    }
+
+    #[track_caller]
+    pub fn show(
+        self,
+        ui: &mut Children<'_, '_>,
+        key: Key,
+        theme: impl core::borrow::Borrow<Theme>,
+    ) -> Result<(), BuildError> {
+        let theme = theme.borrow();
+        let text_ref = if self.editor.is_empty() {
+            ui.text_dyn(self.placeholder)?
+        } else {
+            let mut tmp = [0u8; MAX_DISPLAY_BYTES];
+            let (disp, _, _, _) = self.editor.format_display(&mut tmp);
+            ui.text_dyn(disp)?
+        };
+        ui.custom(
+            key,
+            text_box_props(theme).text(text_ref).checked(self.active),
+        )?;
+        ui.set_custom_rev(key, self.editor.revision())
+    }
 }
 
 /// Geometry, interaction and appearance of a single-line text box.
@@ -2067,44 +2079,51 @@ fn keyboard_full_height(line: u32) -> u16 {
 }
 
 /// Fit the keyboard into the height remaining alongside the active field.
-/// At less than the full measured height the same keys are paged, with touchable
-/// previous/next controls that can also be selected by keypad or encoder.
-/// Reserve at least one Small12 line plus four pixels for a readable compact row.
-#[track_caller]
-#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
-pub fn soft_keyboard_measured(
-    ui: &mut Children<'_, '_>,
-    key: Key,
-    state: &ImeState,
-    max_height: u16,
-    fonts: &dyn liuli::core::layout::TextMeasurer,
-    theme: impl core::borrow::Borrow<Theme>,
-) -> Result<(), BuildError> {
-    let line = fonts
-        .line_height(FontId::Small12)
-        .clamp(1, u32::from(u16::MAX)) as u16;
-    state.key_line_height.set(line);
-    declare_soft_keyboard(
-        ui,
-        key,
-        state,
-        max_height.min(keyboard_full_height(u32::from(line))),
-        theme.borrow(),
-    )
+/// Single-node `SoftKeyboard` widget (candidate bar + multi-mode keycap grid).
+/// When `fonts` is provided, `height` acts as an upper bound and the keyboard sizes itself from
+/// the `Small12` line height, paging keys when space is tighter than the full layout.
+#[derive(Clone, Copy)]
+pub struct SoftKeyboard<'a> {
+    pub state: &'a ImeState,
+    pub height: u16,
+    pub fonts: Option<&'a dyn liuli::core::layout::TextMeasurer>,
 }
 
-/// Declare the single-node `SoftKeyboard` widget (candidate bar + multi-mode keycap grid).
-#[track_caller]
-#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
-pub fn soft_keyboard(
-    ui: &mut Children<'_, '_>,
-    key: Key,
-    state: &ImeState,
-    height: u16,
-    theme: impl core::borrow::Borrow<Theme>,
-) -> Result<(), BuildError> {
-    state.key_line_height.set(0);
-    declare_soft_keyboard(ui, key, state, height, theme.borrow())
+impl<'a> SoftKeyboard<'a> {
+    #[inline]
+    pub const fn new(state: &'a ImeState, height: u16) -> Self {
+        Self {
+            state,
+            height,
+            fonts: None,
+        }
+    }
+
+    #[inline]
+    pub const fn fonts(mut self, fonts: &'a dyn liuli::core::layout::TextMeasurer) -> Self {
+        self.fonts = Some(fonts);
+        self
+    }
+
+    #[track_caller]
+    pub fn show(
+        self,
+        ui: &mut Children<'_, '_>,
+        key: Key,
+        theme: impl core::borrow::Borrow<Theme>,
+    ) -> Result<(), BuildError> {
+        let height = if let Some(fonts) = self.fonts {
+            let line = fonts
+                .line_height(FontId::Small12)
+                .clamp(1, u32::from(u16::MAX)) as u16;
+            self.state.key_line_height.set(line);
+            self.height.min(keyboard_full_height(u32::from(line)))
+        } else {
+            self.state.key_line_height.set(0);
+            self.height
+        };
+        declare_soft_keyboard(ui, key, self.state, height, theme.borrow())
+    }
 }
 
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]

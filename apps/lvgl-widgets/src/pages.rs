@@ -165,7 +165,7 @@ pub(super) fn view(
                     props: full(Length::Content); monochrome: theme.is_monochrome();
                     Column(Key(4)) {
                         width: Fill; height: Content; align_cross: Align::Stretch; monochrome: theme.is_monochrome();
-                        liuli_widgets::dsl::TabStrip(Key(5)) {
+                        liuli_widgets::dsl::Tabs(Key(5)) {
                             items: &tabs;
                             selected: tabs[page as usize].0;
                             layout: if locale == Locale::English && !m.presentation.large_text { TabLayout::Columns(3) } else { TabLayout::Scroll };
@@ -230,14 +230,9 @@ fn build_keyboard(
         0
     };
     let available = m.size.height.saturating_sub(control * (1 + header_rows));
-    liuli_widgets::soft_keyboard_measured(
-        ui,
-        KEYBOARD,
-        &editor.ime,
-        available.min(u32::from(u16::MAX)) as u16,
-        m.measurer(),
-        theme,
-    )?;
+    liuli_widgets::SoftKeyboard::new(&editor.ime, available.min(u32::from(u16::MAX)) as u16)
+        .fonts(m.measurer())
+        .show(ui, KEYBOARD, theme)?;
     let output = if m.editing == Some(PROFILE_PASSWORD) {
         &PASSWORD_KEYS
     } else {
@@ -445,8 +440,8 @@ fn shop(
             for i in 0..NOTICE_OUTPUTS.len() {
                 let key = Key(400 + i as u32);
                 let program = NOTICE_OUTPUTS[i];
-                liuli_widgets::dsl::CheckboxEnabled(key) {
-                    label: locale.text(notifications[i]).into();
+                liuli_widgets::dsl::Checkbox(key) {
+                    label: locale.text(notifications[i]);
                     checked: program.is_none() && m.notices[i];
                     enabled: program.is_some();
                     theme: t;

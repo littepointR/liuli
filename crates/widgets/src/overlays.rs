@@ -56,56 +56,53 @@ where
     Ok(())
 }
 
-/// Mount an anchored popover portal with an explicit overlay policy (`LightDismiss`,
-/// `Modal`, or `Modeless`) and viewport-aware flip/clamp elevation.
-#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
-pub fn anchored_popover_with_policy<F>(
-    ui: &mut Children<'_, '_>,
-    portal_key: Key,
-    policy: OverlayPolicy,
-    anchor: AnchorSpec,
-    max_width: u16,
-    theme: impl core::borrow::Borrow<Theme>,
-    f: F,
-) -> Result<(), BuildError>
-where
-    F: FnOnce(&mut Children<'_, '_>) -> Result<(), BuildError>,
-{
-    anchored_popover_inner(
-        ui,
-        portal_key,
-        policy,
-        true,
-        anchor,
-        max_width,
-        theme.borrow(),
-        f,
-    )
+/// Anchored popover portal positioning cleanly around `anchor.target`
+/// with flip/clamp viewport awareness, theme elevation, and configurable overlay policy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AnchoredPopover {
+    pub anchor: AnchorSpec,
+    pub max_width: u16,
+    pub policy: OverlayPolicy,
 }
 
-/// Mount a light-dismiss anchored popover portal positioning cleanly around `anchor.target`
-/// with flip/clamp viewport awareness and theme elevation.
-#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
-pub fn anchored_popover<F>(
-    ui: &mut Children<'_, '_>,
-    portal_key: Key,
-    anchor: AnchorSpec,
-    max_width: u16,
-    theme: impl core::borrow::Borrow<Theme>,
-    f: F,
-) -> Result<(), BuildError>
-where
-    F: FnOnce(&mut Children<'_, '_>) -> Result<(), BuildError>,
-{
-    anchored_popover_with_policy(
-        ui,
-        portal_key,
-        OverlayPolicy::LightDismiss,
-        anchor,
-        max_width,
-        theme.borrow(),
-        f,
-    )
+impl AnchoredPopover {
+    #[inline]
+    pub const fn new(anchor: AnchorSpec, max_width: u16) -> Self {
+        Self {
+            anchor,
+            max_width,
+            policy: OverlayPolicy::LightDismiss,
+        }
+    }
+
+    #[inline]
+    pub const fn policy(mut self, policy: OverlayPolicy) -> Self {
+        self.policy = policy;
+        self
+    }
+
+    #[track_caller]
+    pub fn show<F>(
+        self,
+        ui: &mut Children<'_, '_>,
+        portal_key: Key,
+        theme: impl core::borrow::Borrow<Theme>,
+        content: F,
+    ) -> Result<(), BuildError>
+    where
+        F: FnOnce(&mut Children<'_, '_>) -> Result<(), BuildError>,
+    {
+        anchored_popover_inner(
+            ui,
+            portal_key,
+            self.policy,
+            true,
+            self.anchor,
+            self.max_width,
+            theme.borrow(),
+            content,
+        )
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -186,28 +183,6 @@ pub(crate) fn dropdown_inner<O: Copy + Into<TextRef>>(
         }
     }
     Ok(())
-}
-
-/// Anchored scrollable dropdown driven by [`OverlayPresence`] so open and close both animate cleanly.
-#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
-pub fn dropdown_with_presence<O: Copy + Into<TextRef>>(
-    ui: &mut Children<'_, '_>,
-    keys: [Key; 3],
-    item_base_key: u32,
-    options: &[O],
-    state: crate::DropdownState,
-    presence: &crate::OverlayPresence,
-    theme: impl core::borrow::Borrow<Theme>,
-) -> Result<(), BuildError> {
-    dropdown_inner(
-        ui,
-        keys,
-        item_base_key,
-        options,
-        state,
-        Some(presence),
-        theme.borrow(),
-    )
 }
 
 /// Scale `content_key` smoothly down to `min_scale_permille` (`500..=1000`) when an overlay is open (`open_permille` in `0..=1000`).

@@ -112,13 +112,13 @@ impl<Id, M> TabPage<Id, M> {
 }
 
 /// The header, action mapping and lazy panel share the same page declarations.
-pub struct Tabs<'a, Id, M> {
+pub struct TabController<'a, Id, M> {
     pages: &'a [TabPage<Id, M>],
     selected: &'a TabPage<Id, M>,
     policy: TabsPolicy,
     bar_customize: Option<fn(NodeProps) -> NodeProps>,
 }
-impl<'a, Id: Copy + Eq, M> Tabs<'a, Id, M> {
+impl<'a, Id: Copy + Eq, M> TabController<'a, Id, M> {
     pub fn new(pages: &'a [TabPage<Id, M>], selected: Id) -> Result<Self, BuildError> {
         for (i, p) in pages.iter().enumerate() {
             if pages[..i]
@@ -347,32 +347,44 @@ fn tab_item(
     ui.leaf(key, NodeKind::Tab, props)
 }
 
-/// A header for callers that manage the panel separately.
-#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
-pub fn tab_strip(
-    ui: &mut Children<'_, '_>,
-    key: Key,
-    items: &[(Key, TextRef)],
-    selected: Key,
-    layout: TabLayout,
-    t: impl core::borrow::Borrow<Theme>,
-) -> Result<(), BuildError> {
-    let t = t.borrow();
-    let props = bar_props(t).focus_scope(TabsPolicy::DEFAULT.bar_focus_scope());
-    ui.tab_bar(key, layout, props, |bar| {
-        for &(id, title) in items {
-            tab_item(bar, id, title, IconKind::None, selected, t)?;
-        }
-        Ok(())
-    })
+/// Standalone tab header bar for callers that manage the content panel separately.
+#[derive(Clone, Copy, Debug)]
+pub struct Tabs<'a> {
+    pub items: &'a [(Key, TextRef)],
+    pub selected: Key,
+    pub layout: TabLayout,
 }
-#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
-pub fn tabs(
-    ui: &mut Children<'_, '_>,
-    key: Key,
-    items: &[(Key, TextRef)],
-    selected: Key,
-    t: impl core::borrow::Borrow<Theme>,
-) -> Result<(), BuildError> {
-    tab_strip(ui, key, items, selected, TabLayout::Scroll, t)
+
+impl<'a> Tabs<'a> {
+    #[inline]
+    pub const fn new(items: &'a [(Key, TextRef)], selected: Key) -> Self {
+        Self {
+            items,
+            selected,
+            layout: TabLayout::Scroll,
+        }
+    }
+
+    #[inline]
+    pub const fn layout(mut self, layout: TabLayout) -> Self {
+        self.layout = layout;
+        self
+    }
+
+    #[track_caller]
+    pub fn show(
+        self,
+        ui: &mut Children<'_, '_>,
+        key: Key,
+        theme: impl core::borrow::Borrow<Theme>,
+    ) -> Result<(), BuildError> {
+        let t = theme.borrow();
+        let props = bar_props(t).focus_scope(TabsPolicy::DEFAULT.bar_focus_scope());
+        ui.tab_bar(key, self.layout, props, |bar| {
+            for &(id, title) in self.items {
+                tab_item(bar, id, title, IconKind::None, self.selected, t)?;
+            }
+            Ok(())
+        })
+    }
 }

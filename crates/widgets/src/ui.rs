@@ -4,7 +4,98 @@ use liuli::prelude::*;
 use crate::style::{ButtonVariant, Elevation, SurfaceSpec};
 use crate::theme::{Style, Theme};
 use crate::tokens::{Density, EffectsConfig, Shape};
-use crate::{DialogKeys, DialogSpec, dialog, number_editor, selector, tabs, toast};
+use crate::{
+    Checkbox, Dialog, DialogKeys, Dropdown, Gauge, RichText, TabController, Tabs, number_editor,
+    selector, toast,
+};
+
+/// Standard themed card container (vertical stretch column with card padding and spacing).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Card {
+    pub surface: SurfaceSpec,
+}
+
+impl Default for Card {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Card {
+    #[inline]
+    pub const fn new() -> Self {
+        Self {
+            surface: SurfaceSpec::CARD,
+        }
+    }
+
+    #[inline]
+    pub const fn surface(mut self, surface: SurfaceSpec) -> Self {
+        self.surface = surface;
+        self
+    }
+
+    #[track_caller]
+    pub fn show<F>(
+        self,
+        ui: &mut ThemedUi<'_, '_, '_>,
+        key: Key,
+        content: F,
+    ) -> Result<(), BuildError>
+    where
+        F: FnOnce(&mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError>,
+    {
+        ui.card(key, self.surface, content)
+    }
+}
+
+/// Themed column container with resolved `SurfaceSpec` props and effects.
+#[derive(Clone, Copy, Debug)]
+pub struct SurfaceColumn {
+    pub surface: SurfaceSpec,
+    pub base: NodeProps,
+}
+
+impl Default for SurfaceColumn {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SurfaceColumn {
+    #[inline]
+    pub const fn new() -> Self {
+        Self {
+            surface: SurfaceSpec::CARD,
+            base: NodeProps::new(),
+        }
+    }
+
+    #[inline]
+    pub const fn surface(mut self, surface: SurfaceSpec) -> Self {
+        self.surface = surface;
+        self
+    }
+
+    #[inline]
+    pub const fn base(mut self, base: NodeProps) -> Self {
+        self.base = base;
+        self
+    }
+
+    #[track_caller]
+    pub fn show<F>(
+        self,
+        ui: &mut ThemedUi<'_, '_, '_>,
+        key: Key,
+        content: F,
+    ) -> Result<(), BuildError>
+    where
+        F: FnOnce(&mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError>,
+    {
+        ui.surface_column(key, self.surface, self.base, content)
+    }
+}
 
 #[inline]
 fn apply_mono(mut props: NodeProps, theme: &Theme) -> NodeProps {
@@ -624,13 +715,8 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
     }
 
     #[inline]
-    pub fn tabs(
-        &mut self,
-        key: Key,
-        items: &[(Key, TextRef)],
-        selected: Key,
-    ) -> Result<(), BuildError> {
-        tabs(self.ui, key, items, selected, self.theme)
+    pub fn tabs(&mut self, key: Key, tabs: Tabs<'_>) -> Result<(), BuildError> {
+        tabs.show(self.ui, key, self.theme)
     }
 
     pub fn tab_view<Id: Copy + Eq, M>(
@@ -640,17 +726,7 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
         active: Id,
         model: &M,
     ) -> Result<(), BuildError> {
-        crate::Tabs::new(pages, active)?.view(self.ui, keys, model, self.theme)
-    }
-
-    pub fn tab_strip(
-        &mut self,
-        key: Key,
-        items: &[(Key, TextRef)],
-        active: Key,
-        layout: crate::TabLayout,
-    ) -> Result<(), BuildError> {
-        crate::tab_strip(self.ui, key, items, active, layout, self.theme)
+        TabController::new(pages, active)?.view(self.ui, keys, model, self.theme)
     }
 
     #[inline]
@@ -680,8 +756,8 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
     }
 
     #[inline]
-    pub fn dialog(&mut self, keys: DialogKeys, spec: DialogSpec) -> Result<(), BuildError> {
-        dialog(self.ui, keys, spec, self.theme)
+    pub fn dialog(&mut self, keys: DialogKeys, dialog: Dialog<'_>) -> Result<(), BuildError> {
+        dialog.show(self.ui, keys, self.theme)
     }
 
     #[inline]
@@ -729,8 +805,8 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
 
     #[track_caller]
     #[inline]
-    pub fn checkbox(&mut self, key: Key, label: TextRef, checked: bool) -> Result<(), BuildError> {
-        crate::inputs::checkbox(self.ui, key, label, checked, self.theme)
+    pub fn checkbox(&mut self, key: Key, checkbox: Checkbox) -> Result<(), BuildError> {
+        checkbox.show(self.ui, key, self.theme)
     }
 
     #[track_caller]
@@ -776,12 +852,8 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
 
     #[track_caller]
     #[inline]
-    pub fn gauge(
-        &mut self,
-        key: Key,
-        spec: crate::data::GaugeSpec<'static>,
-    ) -> Result<(), BuildError> {
-        crate::data::gauge(self.ui, key, spec, self.theme)
+    pub fn gauge(&mut self, key: Key, gauge: Gauge<'static>) -> Result<(), BuildError> {
+        gauge.show(self.ui, key, self.theme)
     }
 
     #[track_caller]
@@ -792,20 +864,8 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
 
     #[track_caller]
     #[inline]
-    pub fn rich_text(&mut self, key: Key, width: Length, height: u16) -> Result<(), BuildError> {
-        crate::data::rich_text(self.ui, key, width, height, self.theme)
-    }
-
-    #[track_caller]
-    #[inline]
-    pub fn rich_text_with_input(
-        &mut self,
-        key: Key,
-        width: Length,
-        height: u16,
-        input: InputSpec,
-    ) -> Result<(), BuildError> {
-        crate::data::rich_text_with_input(self.ui, key, width, height, input, self.theme)
+    pub fn rich_text(&mut self, key: Key, rich_text: RichText) -> Result<(), BuildError> {
+        rich_text.show(self.ui, key, self.theme)
     }
 
     #[track_caller]
@@ -826,10 +886,9 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
         &mut self,
         keys: [Key; 3],
         item_base_key: u32,
-        options: &[O],
-        state: crate::inputs::DropdownState,
+        dropdown: Dropdown<'_, O>,
     ) -> Result<(), BuildError> {
-        crate::inputs::dropdown(self.ui, keys, item_base_key, options, state, self.theme)
+        dropdown.show(self.ui, keys, item_base_key, self.theme)
     }
 
     #[track_caller]

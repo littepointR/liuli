@@ -2,7 +2,7 @@ use liuli::core::paint::PaintCmd;
 use liuli::prelude::*;
 use liuli_sim::session::AppSession;
 use liuli_widgets::{
-    RichTextLinkPress, RichTextOptions, TextSpan, Theme, paint_rich_text_with, rich_text_with_input,
+    RichText, RichTextLinkPress, RichTextOptions, TextSpan, Theme, paint_rich_text_with,
 };
 
 const LINK: Key = Key(2);
@@ -27,7 +27,10 @@ impl App for Consumer {
 
     fn view(m: &Self) -> impl Scene {
         layout(Key(1), Props::new().dir(m.host), |ui| {
-            rich_text_with_input(ui, LINK, Length::Fill(1), 32, InputSpec::TAP, Theme::LIGHT)
+            RichText::new(Length::Fill(1))
+                .height(32)
+                .input(InputSpec::TAP)
+                .show(ui, LINK, Theme::LIGHT)
         })
     }
 

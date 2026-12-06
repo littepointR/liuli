@@ -1516,13 +1516,11 @@ impl App for DocApp {
                     }
                     _ => return Change::Unchanged,
                 },
-                SCENE_ARC_SLIDER => {
-                    match (ev.key, ev.kind) {
-                        (Key(110), ActionKind::SetValue(v)) => KnobInputs::Gain.set(m, v),
-                        (Key(111), ActionKind::SetValue(v)) => KnobInputs::Mix.set(m, v),
-                        _ => Change::Unchanged,
-                    }
-                }
+                SCENE_ARC_SLIDER => match (ev.key, ev.kind) {
+                    (Key(110), ActionKind::SetValue(v)) => KnobInputs::Gain.set(m, v),
+                    (Key(111), ActionKind::SetValue(v)) => KnobInputs::Mix.set(m, v),
+                    _ => Change::Unchanged,
+                },
                 SCENE_DROPDOWN_ROLLER => {
                     let (dd_ch, _) = m.dropdown.on_action(ev, Key(102), Key(103), 110, 4);
                     if matches!(dd_ch, Change::View) {
@@ -2042,15 +2040,11 @@ impl App for DocApp {
                     86
                 };
                 paint_gauge(
-                    GaugeSpec {
-                        dial: &GaugeDial::DEFAULT,
-                        min: 0,
-                        max: 100,
-                        value: m.gauge_val,
-                        ticks: 9,
-                        diameter: d,
-                        label: TextRef::Static("RPM"),
-                    },
+                    Gauge::new(m.gauge_val)
+                        .range(0..=100)
+                        .ticks(9)
+                        .diameter(d)
+                        .label("RPM"),
                     props,
                     canvas,
                 )
@@ -2135,9 +2129,11 @@ impl App for DocApp {
                 canvas,
             ),
             (SCENE_HMI, 210) => paint_tree_row(
-                TreeNodeSpec::new(TextRef::Static("Sensor Bus"), 1)
-                    .with_children(true, m.tree_expanded)
-                    .with_selected(m.tree_expanded),
+                TreeRow::new("Sensor Bus")
+                    .depth(1)
+                    .has_children(true)
+                    .expanded(m.tree_expanded)
+                    .selected(m.tree_expanded),
                 props,
                 st,
                 canvas,
@@ -2169,15 +2165,11 @@ impl App for DocApp {
             (SCENE_DMA_BANDS, 101) => {
                 let d = if m.is_micro() { 44 } else { 70 };
                 paint_gauge(
-                    GaugeSpec {
-                        dial: &GaugeDial::DEFAULT,
-                        min: 0,
-                        max: 100,
-                        value: 64,
-                        ticks: 8,
-                        diameter: d,
-                        label: TextRef::Static("DMA"),
-                    },
+                    Gauge::new(64)
+                        .range(0..=100)
+                        .ticks(8)
+                        .diameter(d)
+                        .label("DMA"),
                     props,
                     canvas,
                 )
@@ -3278,7 +3270,7 @@ fn view_table_list(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Bu
             if m.vlist_mode {
                 let vp = if m.is_micro() { 40u16 } else if m.is_compact_h() { 96 } else if m.is_round() { 128 } else { 142 };
                 let rh = NonZeroU16::new(if m.is_micro() { 15 } else if m.is_compact_h() { 22 } else { 26 }) .unwrap();
-                liuli_widgets::dsl::VirtualListWithPolicy {
+                liuli_widgets::dsl::VirtualList {
                     keys: [Key(720), Key(721), Key(722)]; count: 1000;
                     row_height: rh; offset: m.vlist_offset; viewport: vp; policy: ScrollPolicy::FREE;
                     row: slot! { |idx|
@@ -3334,14 +3326,13 @@ fn view_tabs_nav(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Buil
     page! { children(ui.raw()) {
         Column(Key(10)) {
             width: Fill; height: Fill; gap: if m.is_micro() { 2 } else { 6 }; monochrome: t.is_monochrome();
-            liuli_widgets::dsl::TabStrip(Key(100)) {
+            liuli_widgets::dsl::Tabs(Key(100)) {
                 items: &tabs;
                 selected: Key(110 + u32::from(m.tabs_idx));
                 layout: TabLayout::Scroll;
                 theme: t;
             }
             liuli_widgets::dsl::Card(card_key) {
-                spec: SurfaceSpec::CARD;
                 content: slot! {
                     if m.is_micro() {
                         Row(Key(109)) {
@@ -3442,14 +3433,10 @@ fn view_hmi(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildErro
     page! { children(ui.raw()) {
         Column(Key(10)) {
             width: Fill; height: Fill; gap: gap; monochrome: t.is_monochrome();
-            let form_spec = if m.is_micro() {
-                FormRowSpec::new(TextRef::Static("Sample"))
-            } else {
-                FormRowSpec::new(TextRef::Static("Sample Rate")).with_icon(IconKind::Sliders)
-            };
             liuli_widgets::dsl::FormRow {
                 base_key: 240;
-                spec: form_spec;
+                title: if m.is_micro() { "Sample" } else { "Sample Rate" };
+                icon: (!m.is_micro()).then_some(IconKind::Sliders);
                 theme: t;
                 trailing: { Toggle(Key(250)) { props: t.toggle(m.form_toggle); } };
             }
@@ -3462,9 +3449,11 @@ fn view_hmi(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildErro
             if !m.is_micro() {
                 if !compact {
                     liuli_widgets::dsl::TreeRow(Key(210)) {
-                        spec: TreeNodeSpec::new(TextRef::Static("Sensor Bus"), 1)
-                    .with_children(true, m.tree_expanded)
-                    .with_selected(m.tree_expanded);
+                        label: "Sensor Bus";
+                        depth: 1;
+                        has_children: true;
+                        expanded: m.tree_expanded;
+                        selected: m.tree_expanded;
                         theme: t;
                     }
                 }
@@ -3544,10 +3533,8 @@ fn view_overlays(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Buil
                     if m.overlay_mode == 1 {
                         liuli_widgets::dsl::Dialog {
                             keys: DialogKeys::new([Key(930), Key(933), Key(931), Key(932)]);
-                            spec: DialogSpec::confirm(
-                            if m.is_micro() { "OK" } else { "Confirm Save" },
-                            "Cancel",
-                        );
+                            confirm: if m.is_micro() { "OK" } else { "Confirm Save" };
+                            cancel: "Cancel";
                             theme: t;
                         }
                     } else {
@@ -3850,7 +3837,6 @@ fn view_themes(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildE
                     }
                 }
                 liuli_widgets::dsl::Card(Key(110)) {
-                    spec: SurfaceSpec::CARD;
                     content: slot! {
                         Row(Key(115)) {
                             width: Fill; height: Content; gap: 4; align_cross: Align::Center; monochrome: t.is_monochrome();
@@ -3971,7 +3957,6 @@ fn view_animations(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Bu
             }
             liuli_widgets::dsl::Card(Key(700)) {
                 apply: m.trans.frame().apply();
-                spec: SurfaceSpec::CARD;
                 content: slot! {
                     Label(Key(701)) { props: t.title(); text: ui.text_fmt(format_args!("Page #{}", m.anim_page_num))?; }
                     ProgressBar(Key(702)) { props: t.progress_bar(((m.anim_page_num as i16) * 33).min(100)); }
@@ -4015,7 +4000,6 @@ fn view_fonts(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildEr
             Custom(Key(110)) { width: Fill; height: Fill; bg: t.surface; clickable: true; revision: rev; }
             if !m.is_micro() && !m.is_compact_h() {
                 liuli_widgets::dsl::Card(Key(120)) {
-                    spec: SurfaceSpec::CARD;
                     content: slot! { Label(Key(121)) { props: t.caption(); text: "GlyphCache + BiDi Shaping"; } };
                     theme: t;
                 }
@@ -4078,7 +4062,7 @@ fn view_layers(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildE
                     };
                     content: slot! {
                         liuli_widgets::dsl::SurfaceColumn(Key(99)) {
-                            spec: spec;
+                            surface: spec;
                             base: NodeProps::new().size(Length::Fill(1), Length::Fill(1)).padding(EdgeInsets::all(if m.is_micro() { 2 } else { 6 }));
                             content: slot! { Custom(Key(100)) { width: Fill; height: Fill; } };
                         }

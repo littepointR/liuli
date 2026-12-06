@@ -8,13 +8,12 @@ use liuli_widgets::{
     SwipeMode,
 };
 use liuli_widgets::{
-    DEFAULT_PINYIN_DICT, DonutSlice, FixedTextEditor, FormRowSpec, HexInputState, ImeController,
+    DEFAULT_PINYIN_DICT, DonutSlice, FixedTextEditor, FormRow, HexInputState, ImeController,
     ImeEvent, InputMode, Marquee, MarqueeMode, MultiLineState, PinInputState, QrCode, QrEcc,
-    RollerState, SoftKeyLabels, Theme, ThemedUi, WaveformBuffer, WeekdayRepeatState, form_row,
-    multi_line_editor, paint_donut_chart, paint_multi_line_editor, paint_qr_code,
-    paint_soft_keyboard, paint_text_box, qr_code, soft_keyboard, soft_keyboard_on_action,
-    soft_keyboard_on_nav, text_box, text_box_on_pointer_measured, wizard_steps,
-    wizard_steps_on_action,
+    RollerState, SoftKeyLabels, SoftKeyboard, TextBox, Theme, ThemedUi, WaveformBuffer,
+    WeekdayRepeatState, multi_line_editor, paint_donut_chart, paint_multi_line_editor,
+    paint_qr_code, paint_soft_keyboard, paint_text_box, qr_code, soft_keyboard_on_action,
+    soft_keyboard_on_nav, text_box_on_pointer_measured, wizard_steps, wizard_steps_on_action,
 };
 
 fn test_fonts() -> FontSet<'static> {
@@ -596,8 +595,8 @@ impl App for ImeApp {
                     Key(2),
                     Props::new().size(Length::Fill(1), Length::Fill(1)).gap(4),
                     |col| {
-                        text_box(col, Key(410), &ctl.editor, "Input", theme)?;
-                        soft_keyboard(col, Key(411), &ctl.ime, 136, theme)
+                        TextBox::new(&ctl.editor, "Input").show(col, Key(410), theme)?;
+                        SoftKeyboard::new(&ctl.ime, 136).show(col, Key(411), theme)
                     },
                 )
             },
@@ -985,15 +984,10 @@ impl App for MiscWidgetsApp {
                             ),
                             &marquee,
                         )?;
-                        form_row(
-                            col,
-                            510,
-                            FormRowSpec::new(TextRef::Static("Baud"))
-                                .with_value_text("115200")
-                                .with_compact(true),
-                            theme,
-                            |_| Ok(()),
-                        )?;
+                        FormRow::new("Baud")
+                            .value_text("115200")
+                            .compact(true)
+                            .show(col, 510, theme, |_| Ok(()))?;
                         wizard_steps(col, Key(520), &["A", "B", "C"], wizard_step, 24, theme)?;
                         multi_line_editor(col, Key(530), Length::Fill(1), 40, &mle, theme)?;
                         let qr = QrCode::encode_bytes(b"LIULI", QrEcc::Low).unwrap();

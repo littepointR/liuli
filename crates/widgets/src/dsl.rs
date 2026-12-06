@@ -1,35 +1,25 @@
 //! Control names for `page!`. Import these alongside `liuli::prelude::*`.
 //! Each name re-exports its builder and its compile-time property declaration.
+#[cfg(feature = "interactive-overlays")]
+pub use crate::AnchoredPopover;
 #[cfg(feature = "widget-behaviors")]
 pub use crate::slider_readout as SliderReadout;
 pub use crate::{
+    Card, Checkbox, Dialog, Dropdown, DurationPicker, FormRow, Gauge, PinInput, RichText,
+    SoftKeyboard, SurfaceColumn, Tabs, TextBox, TreeRow, VirtualList,
+};
+pub use crate::{
     accordion_header as AccordionHeader, badge_button as BadgeButton, banner as Banner,
-    calendar as Calendar, checkbox as Checkbox, color_temp_slider as ColorTempSlider,
-    data_table as DataTable, date_picker as DatePicker, dialog_component as Dialog,
-    dialog_with_presence as DialogWithPresence, dropdown as Dropdown,
-    duration_picker as DurationPicker, duration_picker_sized as DurationPickerSized,
-    empty_state as EmptyState, form_row as FormRow, hex_input as HexInput,
-    inputs::checkbox_enabled as CheckboxEnabled, ipv4_input as Ipv4Input,
-    marquee_label as MarqueeLabel, meter as Meter, multi_line_editor as MultiLineEditor,
-    number_editor as NumberEditor, pin_input as PinInput, pin_input_sized as PinInputSized,
-    qr_code as QrCode, radio as Radio, range_slider as RangeSlider, rich_text as RichText,
-    rich_text_with_input as RichTextWithInput, roller as Roller, selector as Selector,
-    soft_keyboard as SoftKeyboard, soft_keyboard_measured as SoftKeyboardMeasured,
+    calendar as Calendar, color_temp_slider as ColorTempSlider, data_table as DataTable,
+    date_picker as DatePicker, empty_state as EmptyState, hex_input as HexInput,
+    ipv4_input as Ipv4Input, marquee_label as MarqueeLabel, meter as Meter,
+    multi_line_editor as MultiLineEditor, number_editor as NumberEditor, qr_code as QrCode,
+    radio as Radio, range_slider as RangeSlider, roller as Roller, selector as Selector,
     soft_keyboard_nodes as SoftKeyboardNodes, softkey_bar as SoftkeyBar, spin_box as SpinBox,
-    spinner as Spinner, tab_strip as TabStrip, tabs::tabs as Tabs, text_box as TextBox,
-    text_box_with_focus as TextBoxWithFocus, ticked_slider as TickedSlider,
-    time_picker as TimePicker, toast as Toast, tree_row as TreeRow, virtual_list as VirtualList,
-    virtual_list_fill as VirtualListFill, virtual_list_with_policy as VirtualListWithPolicy,
+    spinner as Spinner, ticked_slider as TickedSlider, time_picker as TimePicker, toast as Toast,
     weekday_repeat as WeekdayRepeat, wizard_steps as WizardSteps,
     wizard_steps_row as WizardStepsRow,
 };
-#[cfg(feature = "interactive-overlays")]
-pub use crate::{
-    anchored_popover as AnchoredPopover, anchored_popover_with_policy as AnchoredPopoverWithPolicy,
-    dropdown_with_presence as DropdownWithPresence, variable_virtual_list as VariableVirtualList,
-    variable_virtual_list_fill as VariableVirtualListFill,
-};
-pub use liuli::core::part_style::Gauge;
 
 use crate::{SurfaceSpec, Theme, ThemedUi, tokens::EffectsConfig};
 use liuli::prelude::*;
@@ -41,54 +31,417 @@ pub fn page_gauge(
     ui: &mut Children<'_, '_>,
     key: Key,
     theme: impl core::borrow::Borrow<Theme>,
-    spec: Option<crate::GaugeSpec<'static>>,
     value: Option<i16>,
     range: Option<core::ops::RangeInclusive<i16>>,
     dial: Option<&'static crate::GaugeDial>,
     diameter: Option<u16>,
     ticks: Option<u8>,
     label: Option<TextRef>,
-    parts: Parts<Gauge>,
+    parts: Parts<liuli::core::part_style::Gauge>,
     transitions: Option<&'static liuli::core::view::Transitions>,
 ) -> Result<(), BuildError> {
-    let theme = theme.borrow();
-    let base = spec.unwrap_or_default();
-    let (min, max) = range.map_or((base.min, base.max), |r| r.into_inner());
-    let spec = crate::GaugeSpec {
-        min,
-        max,
-        value: value.unwrap_or(base.value),
-        dial: dial.unwrap_or(base.dial),
-        diameter: diameter.unwrap_or(base.diameter),
-        ticks: ticks.unwrap_or(base.ticks),
-        label: label.unwrap_or(base.label),
-    };
-    let mut props = crate::data::gauge_props(spec, theme, parts)?;
-    if let Some(transitions) = transitions {
-        transitions.apply(NodeKind::Custom, &mut props, theme.transition_defaults());
+    let mut gauge = crate::Gauge::new(value.unwrap_or(0)).with_parts(parts);
+    if let Some(range) = range {
+        gauge = gauge.range(range);
     }
-    ui.custom(key, props)
+    if let Some(dial) = dial {
+        gauge = gauge.dial(dial);
+    }
+    if let Some(diameter) = diameter {
+        gauge = gauge.diameter(diameter);
+    }
+    if let Some(ticks) = ticks {
+        gauge = gauge.ticks(ticks);
+    }
+    if let Some(label) = label {
+        gauge = gauge.label(label);
+    }
+    if let Some(transitions) = transitions {
+        gauge = gauge.transitions(transitions);
+    }
+    gauge.show(ui, key, theme)
+}
+
+#[liuli::page_widget(name = Dialog)]
+#[allow(clippy::too_many_arguments)]
+pub fn page_dialog(
+    ui: &mut Children<'_, '_>,
+    keys: crate::DialogKeys,
+    confirm: TextRef,
+    title: Option<TextRef>,
+    body: Option<TextRef>,
+    cancel: Option<TextRef>,
+    destructive: Option<bool>,
+    cancel_first: Option<bool>,
+    presence: Option<&crate::OverlayPresence>,
+    theme: impl core::borrow::Borrow<Theme>,
+) -> Result<(), BuildError> {
+    let mut dialog = crate::Dialog::alert(confirm);
+    if let Some(title) = title {
+        dialog = dialog.title(title);
+    }
+    if let Some(body) = body {
+        dialog = dialog.body(body);
+    }
+    if let Some(cancel) = cancel {
+        dialog = dialog.cancel(cancel);
+    }
+    if let Some(destructive) = destructive {
+        dialog = dialog.destructive(destructive);
+    }
+    if let Some(cancel_first) = cancel_first {
+        dialog = dialog.cancel_first(cancel_first);
+    }
+    if let Some(presence) = presence {
+        dialog.presence(presence).show(ui, keys, theme)
+    } else {
+        ui.show(dialog.component(keys, theme))
+    }
+}
+
+#[liuli::page_widget(name = FormRow)]
+#[allow(clippy::too_many_arguments)]
+pub fn page_form_row(
+    ui: &mut Children<'_, '_>,
+    base_key: u32,
+    title: TextRef,
+    icon: Option<IconKind>,
+    subtitle: Option<TextRef>,
+    error: Option<TextRef>,
+    value_text: Option<&str>,
+    compact: Option<bool>,
+    compact_below: Option<u16>,
+    theme: impl core::borrow::Borrow<Theme>,
+    trailing: impl FnOnce(&mut Children<'_, '_>) -> Result<(), BuildError>,
+) -> Result<(), BuildError> {
+    let mut row = crate::FormRow::new(title);
+    if let Some(icon) = icon {
+        row = row.icon(icon);
+    }
+    if let Some(subtitle) = subtitle {
+        row = row.subtitle(subtitle);
+    }
+    if let Some(error) = error {
+        row = row.error(error);
+    }
+    if let Some(value_text) = value_text {
+        row = row.value_text(value_text);
+    }
+    if let Some(compact) = compact {
+        row = row.compact(compact);
+    }
+    if let Some(compact_below) = compact_below {
+        row = row.compact_below(compact_below);
+    }
+    row.show(ui, base_key, theme, trailing)
+}
+
+#[liuli::page_widget(name = TreeRow)]
+#[allow(clippy::too_many_arguments)]
+pub fn page_tree_row(
+    ui: &mut Children<'_, '_>,
+    key: Key,
+    label: TextRef,
+    depth: Option<u8>,
+    has_children: Option<bool>,
+    expanded: Option<bool>,
+    selected: Option<bool>,
+    is_last_sibling: Option<bool>,
+    icon: Option<IconKind>,
+    theme: impl core::borrow::Borrow<Theme>,
+) -> Result<(), BuildError> {
+    let mut row = crate::TreeRow::new(label);
+    if let Some(depth) = depth {
+        row = row.depth(depth);
+    }
+    if let Some(has_children) = has_children {
+        row = row.has_children(has_children);
+    }
+    if let Some(expanded) = expanded {
+        row = row.expanded(expanded);
+    }
+    if let Some(selected) = selected {
+        row = row.selected(selected);
+    }
+    if let Some(is_last_sibling) = is_last_sibling {
+        row = row.is_last_sibling(is_last_sibling);
+    }
+    if let Some(icon) = icon {
+        row = row.icon(icon);
+    }
+    row.show(ui, key, theme)
 }
 
 #[liuli::page_widget(ThemedUi, name = Card)]
-pub fn card(
+pub fn page_card(
     ui: &mut ThemedUi<'_, '_, '_>,
     key: Key,
-    spec: SurfaceSpec,
+    surface: Option<SurfaceSpec>,
     content: impl FnOnce(&mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError>,
 ) -> Result<(), BuildError> {
-    ui.card(key, spec, content)
+    let mut card = crate::Card::new();
+    if let Some(surface) = surface {
+        card = card.surface(surface);
+    }
+    card.show(ui, key, content)
 }
 
 #[liuli::page_widget(ThemedUi, name = SurfaceColumn)]
-pub fn surface_column(
+pub fn page_surface_column(
     ui: &mut ThemedUi<'_, '_, '_>,
     key: Key,
-    spec: SurfaceSpec,
-    base: NodeProps,
+    surface: Option<SurfaceSpec>,
+    base: Option<NodeProps>,
     content: impl FnOnce(&mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError>,
 ) -> Result<(), BuildError> {
-    ui.surface_column(key, spec, base, content)
+    let mut col = crate::SurfaceColumn::new();
+    if let Some(surface) = surface {
+        col = col.surface(surface);
+    }
+    if let Some(base) = base {
+        col = col.base(base);
+    }
+    col.show(ui, key, content)
+}
+
+#[liuli::page_widget(name = Tabs)]
+pub fn page_tabs(
+    ui: &mut Children<'_, '_>,
+    key: Key,
+    items: &[(Key, TextRef)],
+    selected: Key,
+    layout: Option<crate::TabLayout>,
+    theme: impl core::borrow::Borrow<Theme>,
+) -> Result<(), BuildError> {
+    let mut tabs = crate::Tabs::new(items, selected);
+    if let Some(layout) = layout {
+        tabs = tabs.layout(layout);
+    }
+    tabs.show(ui, key, theme)
+}
+
+#[liuli::page_widget(name = Checkbox)]
+pub fn page_checkbox(
+    ui: &mut Children<'_, '_>,
+    key: Key,
+    label: TextRef,
+    checked: bool,
+    enabled: Option<bool>,
+    theme: impl core::borrow::Borrow<Theme>,
+) -> Result<(), BuildError> {
+    let mut cb = crate::Checkbox::new(label, checked);
+    if let Some(enabled) = enabled {
+        cb = cb.enabled(enabled);
+    }
+    cb.show(ui, key, theme)
+}
+
+#[liuli::page_widget(name = Dropdown)]
+#[allow(clippy::too_many_arguments)]
+pub fn page_dropdown<O: Copy + Into<TextRef>>(
+    ui: &mut Children<'_, '_>,
+    keys: [Key; 3],
+    item_base_key: u32,
+    options: &[O],
+    state: crate::DropdownState,
+    presence: Option<&crate::OverlayPresence>,
+    theme: impl core::borrow::Borrow<Theme>,
+) -> Result<(), BuildError> {
+    let mut dd = crate::Dropdown::new(options, state);
+    if let Some(presence) = presence {
+        dd = dd.presence(presence);
+    }
+    dd.show(ui, keys, item_base_key, theme)
+}
+
+#[liuli::page_widget(name = PinInput)]
+pub fn page_pin_input<const N: usize>(
+    ui: &mut Children<'_, '_>,
+    key: Key,
+    state: &crate::PinInputState<N>,
+    width: Length,
+    height: Option<u16>,
+    theme: impl core::borrow::Borrow<Theme>,
+) -> Result<(), BuildError> {
+    let mut input = crate::PinInput::new(state, width);
+    if let Some(height) = height {
+        input = input.height(height);
+    }
+    input.show(ui, key, theme)
+}
+
+#[liuli::page_widget(name = DurationPicker)]
+pub fn page_duration_picker(
+    ui: &mut Children<'_, '_>,
+    key: Key,
+    state: crate::DurationPickerState,
+    width: Length,
+    height: Option<u16>,
+    theme: impl core::borrow::Borrow<Theme>,
+) -> Result<(), BuildError> {
+    let mut picker = crate::DurationPicker::new(state, width);
+    if let Some(height) = height {
+        picker = picker.height(height);
+    }
+    picker.show(ui, key, theme)
+}
+
+#[liuli::page_widget(name = TextBox)]
+pub fn page_text_box<const CAP: usize>(
+    ui: &mut Children<'_, '_>,
+    key: Key,
+    editor: &crate::FixedTextEditor<CAP>,
+    placeholder: &str,
+    active: Option<bool>,
+    theme: impl core::borrow::Borrow<Theme>,
+) -> Result<(), BuildError> {
+    let mut tb = crate::TextBox::new(editor, placeholder);
+    if let Some(active) = active {
+        tb = tb.active(active);
+    }
+    tb.show(ui, key, theme)
+}
+
+#[liuli::page_widget(name = RichText)]
+pub fn page_rich_text(
+    ui: &mut Children<'_, '_>,
+    key: Key,
+    width: Length,
+    height: Option<u16>,
+    input: Option<InputSpec>,
+    theme: impl core::borrow::Borrow<Theme>,
+) -> Result<(), BuildError> {
+    let mut rt = crate::RichText::new(width);
+    if let Some(height) = height {
+        rt = rt.height(height);
+    }
+    if let Some(input) = input {
+        rt = rt.input(input);
+    }
+    rt.show(ui, key, theme)
+}
+
+#[liuli::page_widget(name = SoftKeyboard)]
+pub fn page_soft_keyboard(
+    ui: &mut Children<'_, '_>,
+    key: Key,
+    state: &crate::ImeState,
+    height: u16,
+    fonts: Option<&dyn liuli::core::layout::TextMeasurer>,
+    theme: impl core::borrow::Borrow<Theme>,
+) -> Result<(), BuildError> {
+    let mut kb = crate::SoftKeyboard::new(state, height);
+    if let Some(fonts) = fonts {
+        kb = kb.fonts(fonts);
+    }
+    kb.show(ui, key, theme)
+}
+
+#[liuli::page_widget(name = VirtualList)]
+#[allow(clippy::too_many_arguments)]
+pub fn page_virtual_list(
+    ui: &mut Children<'_, '_>,
+    keys: [Key; 3],
+    count: u32,
+    row_height: core::num::NonZeroU16,
+    offset: i32,
+    viewport: u16,
+    policy: Option<ScrollPolicy>,
+    row: impl FnMut(&mut Children<'_, '_>, u32) -> Result<(), BuildError>,
+) -> Result<(), BuildError> {
+    let mut list = crate::VirtualList::new(count, row_height, offset, viewport);
+    if let Some(policy) = policy {
+        list = list.policy(policy);
+    }
+    list.show(ui, keys, row)
+}
+
+#[liuli::page_widget(name = VirtualListFill)]
+#[allow(clippy::too_many_arguments)]
+pub fn page_virtual_list_fill(
+    ui: &mut Children<'_, '_>,
+    keys: [Key; 3],
+    count: u32,
+    row_height: core::num::NonZeroU16,
+    state: &crate::VirtualListState,
+    policy: Option<ScrollPolicy>,
+    row: impl FnMut(&mut Children<'_, '_>, u32) -> Result<(), BuildError>,
+) -> Result<(), BuildError> {
+    crate::virtual_list_fill(
+        ui,
+        keys,
+        count,
+        row_height,
+        state,
+        policy.unwrap_or(ScrollPolicy::FREE),
+        row,
+    )
+}
+
+#[cfg(feature = "interactive-overlays")]
+#[liuli::page_widget(name = AnchoredPopover)]
+pub fn page_anchored_popover(
+    ui: &mut Children<'_, '_>,
+    portal_key: Key,
+    anchor: AnchorSpec,
+    max_width: u16,
+    policy: Option<OverlayPolicy>,
+    theme: impl core::borrow::Borrow<Theme>,
+    content: impl FnOnce(&mut Children<'_, '_>) -> Result<(), BuildError>,
+) -> Result<(), BuildError> {
+    let mut popover = crate::AnchoredPopover::new(anchor, max_width);
+    if let Some(policy) = policy {
+        popover = popover.policy(policy);
+    }
+    popover.show(ui, portal_key, theme, content)
+}
+
+#[cfg(feature = "interactive-overlays")]
+#[liuli::page_widget(name = VariableVirtualList)]
+#[allow(clippy::too_many_arguments)]
+pub fn page_variable_virtual_list<const N: usize>(
+    ui: &mut Children<'_, '_>,
+    keys: [Key; 3],
+    count: u32,
+    cache: &crate::HeightCache<N>,
+    offset: i32,
+    viewport: u16,
+    policy: Option<ScrollPolicy>,
+    row: impl FnMut(&mut Children<'_, '_>, u32, u16) -> Result<(), BuildError>,
+) -> Result<(), BuildError> {
+    crate::variable_virtual_list(
+        ui,
+        keys,
+        count,
+        cache,
+        offset,
+        viewport,
+        policy.unwrap_or(ScrollPolicy::FREE),
+        row,
+    )
+}
+
+#[cfg(feature = "interactive-overlays")]
+#[liuli::page_widget(name = VariableVirtualListFill)]
+#[allow(clippy::too_many_arguments)]
+pub fn page_variable_virtual_list_fill<const N: usize>(
+    ui: &mut Children<'_, '_>,
+    keys: [Key; 3],
+    count: u32,
+    cache: &crate::HeightCache<N>,
+    state: &crate::VirtualListState,
+    policy: Option<ScrollPolicy>,
+    row: impl FnMut(&mut Children<'_, '_>, u32, u16) -> Result<(), BuildError>,
+) -> Result<(), BuildError> {
+    crate::variable_virtual_list_fill(
+        ui,
+        keys,
+        count,
+        cache,
+        state,
+        policy.unwrap_or(ScrollPolicy::FREE),
+        row,
+    )
 }
 
 #[liuli::page_widget(ThemedUi, name = ThemeScope)]
@@ -234,7 +587,7 @@ pub fn overscroll_glow(
 pub fn tabs_panel<Id: Copy + Eq, M>(
     ui: &mut Children<'_, '_>,
     key: Key,
-    tabs: &crate::Tabs<'_, Id, M>,
+    tabs: &crate::TabController<'_, Id, M>,
     model: &M,
     props: NodeProps,
     theme: impl core::borrow::Borrow<Theme>,
@@ -246,7 +599,7 @@ pub fn tabs_panel<Id: Copy + Eq, M>(
 pub fn tabbed_pages<Id: Copy + Eq, M>(
     ui: &mut Children<'_, '_>,
     keys: [Key; 2],
-    tabs: &crate::Tabs<'_, Id, M>,
+    tabs: &crate::TabController<'_, Id, M>,
     model: &M,
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {

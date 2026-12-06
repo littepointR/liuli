@@ -64,18 +64,15 @@ impl App for WidgetTestModel {
                             RollerState::new(&["A", "B", "C"], 1, true),
                             t,
                         )?;
-                        dropdown(
-                            c,
-                            [Key(22), Key(21), Key(23)],
-                            30,
+                        Dropdown::new(
                             &["One", "Two"],
                             DropdownState {
                                 open: true,
                                 selected: 0,
                             },
-                            t,
-                        )?;
-                        checkbox(c, Key(24), TextRef::Static("Lock"), true, t)?;
+                        )
+                        .show(c, [Key(22), Key(21), Key(23)], 30, t)?;
+                        Checkbox::new("Lock", true).show(c, Key(24), t)?;
                         radio(c, Key(25), TextRef::Static("Auto"), true, t)?;
                         let cols = [TableColumn::new("K", Length::Fill(1), TextAlign::Start)];
                         let rows: &[&[&str]] = &[&["R0"]];
@@ -90,12 +87,11 @@ impl App for WidgetTestModel {
                     RollerState::new(&["48kHz", "96kHz", "192kHz"], 1, true),
                     t,
                 ),
-                Kind::CheckboxMicro => checkbox(ui, Key(10), TextRef::Static("TEST"), false, t),
+                Kind::CheckboxMicro => Checkbox::new("TEST", false).show(ui, Key(10), t),
                 Kind::CalendarMicro(width) => calendar(ui, Key(100), cal, width, 56, t),
-                Kind::DialogMicro => dialog(
+                Kind::DialogMicro => Dialog::confirm("Save", "Back").show(
                     ui,
                     DialogKeys::new([Key(930), Key(933), Key(931), Key(932)]),
-                    DialogSpec::confirm("Save", "Back"),
                     t,
                 ),
             },
@@ -384,17 +380,15 @@ impl App for FlushFocusModel {
                     Key(90),
                     Props::new().size(Length::Fill(1), Length::Fill(1)).gap(1),
                     |c| {
-                        tabs::tab_strip(
-                            c,
-                            Key(100),
+                        Tabs::new(
                             &[
                                 (Key(11), TextRef::Static("A")),
                                 (Key(12), TextRef::Static("B")),
                             ],
                             Key(11),
-                            tabs::TabLayout::Scroll,
-                            t,
-                        )?;
+                        )
+                        .layout(tabs::TabLayout::Scroll)
+                        .show(c, Key(100), t)?;
                         c.row(
                             Key(200),
                             NodeProps::new()
@@ -425,15 +419,13 @@ impl App for FlushFocusModel {
                                 .height(Length::Content)
                                 .gap(2),
                             |r| {
-                                dropdown(
+                                Dropdown::new(&["96k", "115k"], DropdownState::new(0)).show(
                                     r,
                                     [Key(106), Key(105), Key(107)],
                                     28,
-                                    &["96k", "115k"],
-                                    DropdownState::new(0),
                                     t,
                                 )?;
-                                checkbox(r, Key(108), TextRef::Static("L"), true, t)?;
+                                Checkbox::new("L", true).show(r, Key(108), t)?;
                                 radio(r, Key(109), TextRef::Static("R"), true, t)
                             },
                         )?;
@@ -590,20 +582,12 @@ impl App for CircleParityModel {
                                     .text(TextRef::Static("K")),
                             ),
                         )?;
-                        gauge(
-                            r,
-                            Key(104),
-                            GaugeSpec {
-                                dial: &GaugeDial::DEFAULT,
-                                min: 0,
-                                max: 100,
-                                value: 45,
-                                ticks: 5,
-                                diameter: 38,
-                                label: TextRef::Static("G"),
-                            },
-                            t,
-                        )
+                        Gauge::new(45)
+                            .range(0..=100)
+                            .ticks(5)
+                            .diameter(38)
+                            .label("G")
+                            .show(r, Key(104), t)
                     },
                 )
             },
@@ -635,15 +619,11 @@ impl App for CircleParityModel {
         match key.0 {
             101 | 102 => paint_radio(props, st, canvas),
             104 => paint_gauge(
-                GaugeSpec {
-                    dial: &GaugeDial::DEFAULT,
-                    min: 0,
-                    max: 100,
-                    value: 45,
-                    ticks: 5,
-                    diameter: 38,
-                    label: TextRef::Static("G"),
-                },
+                Gauge::new(45)
+                    .range(0..=100)
+                    .ticks(5)
+                    .diameter(38)
+                    .label("G"),
                 props,
                 canvas,
             ),

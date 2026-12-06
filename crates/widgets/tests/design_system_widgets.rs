@@ -313,12 +313,10 @@ impl App for WidgetSuiteApp {
                             theme,
                         )?;
 
-                        dropdown(
+                        Dropdown::new(DD_OPTIONS, model.dropdown).show(
                             content,
                             [KEY_DD_TRIGGER, KEY_DD_PORTAL, KEY_DD_LIST],
                             DD_ITEM_BASE,
-                            DD_OPTIONS,
-                            model.dropdown,
                             theme,
                         )?;
 
@@ -864,15 +862,14 @@ fn presence_dropdown_bottom_sheet_and_drawer_animate_close_without_blocking() {
                                 K_BG,
                                 Theme::DARK.secondary_button().text(TextRef::Static("Bg")),
                             )?;
-                            dropdown_with_presence(
-                                content,
-                                [K_DD_TRIGGER, K_DD_PORTAL, K_DD_LIST],
-                                100,
-                                &opts,
-                                m.dropdown,
-                                &m.dropdown_presence,
-                                Theme::DARK,
-                            )?;
+                            Dropdown::new(&opts, m.dropdown)
+                                .presence(&m.dropdown_presence)
+                                .show(
+                                    content,
+                                    [K_DD_TRIGGER, K_DD_PORTAL, K_DD_LIST],
+                                    100,
+                                    Theme::DARK,
+                                )?;
                             content.button(
                                 Key(50),
                                 Theme::DARK.primary_button().text(TextRef::Static("OpenS")),
@@ -1062,7 +1059,7 @@ fn tabs_press_rounds_corners_and_sheet_handle_taps_vs_drags_without_panel_scrim_
     };
     use liuli_widgets::Theme;
     use liuli_widgets::overlays::BottomSheet;
-    use liuli_widgets::tabs::{TabLayout, tab_strip};
+    use liuli_widgets::tabs::{TabLayout, Tabs};
 
     #[derive(Clone, Copy)]
     struct ConsumerModel {
@@ -1165,28 +1162,24 @@ fn tabs_press_rounds_corners_and_sheet_handle_taps_vs_drags_without_panel_scrim_
                             .height(Length::Fill(1))
                             .gap(8),
                         move |col| {
-                            tab_strip(
-                                col,
-                                Key(100),
+                            Tabs::new(
                                 &[
                                     (Key(101), TextRef::Static("Alpha")),
                                     (Key(102), TextRef::Static("Beta")),
                                 ],
                                 m.tab,
-                                TabLayout::Columns(2),
-                                pill_theme,
-                            )?;
-                            tab_strip(
-                                col,
-                                Key(110),
+                            )
+                            .layout(TabLayout::Columns(2))
+                            .show(col, Key(100), pill_theme)?;
+                            Tabs::new(
                                 &[
                                     (Key(111), TextRef::Static("Left")),
                                     (Key(112), TextRef::Static("Right")),
                                 ],
                                 m.underline_tab,
-                                TabLayout::Columns(2),
-                                line_theme,
                             )
+                            .layout(TabLayout::Columns(2))
+                            .show(col, Key(110), line_theme)
                         },
                     )?;
                     m.sheet.view(

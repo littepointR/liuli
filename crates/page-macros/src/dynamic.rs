@@ -801,7 +801,7 @@ impl DynamicPage<'_> {
                 }
                 let actions = (!actions.is_empty()).then(|| quote!({ #anchor #actions }));
                 Ok(Code {
-                    build: quote!({ #mounted_key #build_anchor #schema!([#core::output::widget_call] #path, #ui, __liuli_theme, [#needs_target #auto_key], {#fields})?; #modifier #outputs }),
+                    build: quote!({ #mounted_key #build_anchor #schema!([#core::output::widget_call] [#core] #path, #ui, __liuli_theme, [#needs_target #auto_key], {#fields})?; #modifier #outputs }),
                     actions: quote!(#actions),
                 })
             }

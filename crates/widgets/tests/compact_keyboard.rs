@@ -1,7 +1,7 @@
 use liuli::prelude::*;
 use liuli_sim::session::AppSession;
 use liuli_widgets::{
-    AsciiImeDict, ImeController, InputMode, Theme, paint_soft_keyboard, soft_keyboard_measured,
+    AsciiImeDict, ImeController, InputMode, SoftKeyboard, Theme, paint_soft_keyboard,
     soft_keyboard_min_height,
 };
 
@@ -50,7 +50,9 @@ impl App for Terminal {
                             .size(Length::Fill(1), Length::Fill(1))
                             .text(text),
                     )?;
-                    soft_keyboard_measured(c, KEYS, &m.input.ime, m.height, &m.fonts, Theme::LIGHT)
+                    SoftKeyboard::new(&m.input.ime, m.height)
+                        .fonts(&m.fonts)
+                        .show(c, KEYS, Theme::LIGHT)
                 },
             )
         })

@@ -125,7 +125,7 @@ pub(super) fn page(ui: &mut ThemedUi<'_, '_, '_>, m: &Model) -> Result<(), Build
                 padding: EdgeInsets::symmetric(18, 18); width: Fill; height: Fill;
                 monochrome: t.is_monochrome();
                 liuli_widgets::dsl::SurfaceColumn(Key(303)) {
-                    spec: spec;
+                    surface: spec;
                     base: NodeProps {
                         height: Length::Px(108),
                         ..t.card()

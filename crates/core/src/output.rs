@@ -121,6 +121,39 @@ pub use liuli_page_macros::{
     widget_call,
 };
 
+#[doc(hidden)]
+pub trait IntoOptionalText {
+    fn into_optional_text(self) -> Option<crate::view::TextRef>;
+}
+
+impl IntoOptionalText for crate::view::TextRef {
+    #[inline]
+    fn into_optional_text(self) -> Option<crate::view::TextRef> {
+        Some(self)
+    }
+}
+
+impl IntoOptionalText for &'static str {
+    #[inline]
+    fn into_optional_text(self) -> Option<crate::view::TextRef> {
+        Some(crate::view::TextRef::Static(self))
+    }
+}
+
+impl IntoOptionalText for Option<crate::view::TextRef> {
+    #[inline]
+    fn into_optional_text(self) -> Option<crate::view::TextRef> {
+        self
+    }
+}
+
+impl IntoOptionalText for Option<&'static str> {
+    #[inline]
+    fn into_optional_text(self) -> Option<crate::view::TextRef> {
+        self.map(crate::view::TextRef::Static)
+    }
+}
+
 impl<M, T> Field<M, T> {
     #[doc(hidden)]
     pub const fn new(index: u8, edit: fn(&mut M) -> (&mut T, u32)) -> Self {

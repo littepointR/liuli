@@ -3,8 +3,8 @@ use liuli::core::paint::PaintCmd;
 use liuli::prelude::*;
 use liuli_sim::session::AppSession;
 use liuli_widgets::{
-    FixedTextEditor, Theme, paint_text_box, text_box_on_pointer, text_box_on_pointer_measured,
-    text_box_with_focus,
+    FixedTextEditor, TextBox, Theme, paint_text_box, text_box_on_pointer,
+    text_box_on_pointer_measured,
 };
 
 const SETTINGS_LF4: &[u8] = include_bytes!("assets/settings.lf4");
@@ -66,7 +66,11 @@ impl App for TextBoxApp {
             Props::new()
                 .size(Length::Fill(1), Length::Fill(1))
                 .bg(Theme::LIGHT.background),
-            move |ui| text_box_with_focus(ui, Key(2), &ed, "", true, Theme::LIGHT),
+            move |ui| {
+                TextBox::new(&ed, "")
+                    .active(true)
+                    .show(ui, Key(2), Theme::LIGHT)
+            },
         )
     }
 

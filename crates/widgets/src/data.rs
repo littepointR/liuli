@@ -402,9 +402,9 @@ impl GaugeDial {
     }
 }
 
-/// Configuration for a dial [`gauge`] with radial ticks and indicator needle.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct GaugeSpec<'a> {
+/// Dial gauge control with radial ticks, arc indicator, and needle.
+#[derive(Clone, Copy, Debug)]
+pub struct Gauge<'a> {
     pub dial: &'a GaugeDial,
     pub min: i16,
     pub max: i16,
@@ -412,19 +412,100 @@ pub struct GaugeSpec<'a> {
     pub ticks: u8,
     pub diameter: u16,
     pub label: TextRef,
+    pub parts: Parts<liuli::core::part_style::Gauge>,
+    pub transitions: Option<&'static liuli::core::view::Transitions>,
 }
 
-impl Default for GaugeSpec<'_> {
+impl Default for Gauge<'_> {
     fn default() -> Self {
+        Self::new(0)
+    }
+}
+
+impl Gauge<'static> {
+    /// Typed part overrides for a [`Gauge`] (`background`, `track`, `indicator`).
+    #[inline]
+    pub const fn parts() -> Parts<liuli::core::part_style::Gauge> {
+        liuli::core::part_style::Gauge::parts()
+    }
+
+    /// Mount this dial gauge (`NodeKind::Custom`) painted with [`paint_gauge`].
+    #[track_caller]
+    pub fn show(
+        self,
+        ui: &mut Children<'_, '_>,
+        key: Key,
+        theme: impl core::borrow::Borrow<Theme>,
+    ) -> Result<(), BuildError> {
+        let theme = theme.borrow();
+        let mut props = gauge_props(self, theme)?;
+        if let Some(transitions) = self.transitions {
+            transitions.apply(NodeKind::Custom, &mut props, theme.transition_defaults());
+        }
+        ui.custom(key, props)
+    }
+}
+
+impl<'a> Gauge<'a> {
+    #[inline]
+    pub const fn new(value: i16) -> Self {
         Self {
             dial: &GaugeDial::DEFAULT,
             min: 0,
             max: 100,
-            value: 0,
+            value,
             ticks: 6,
             diameter: 88,
             label: TextRef::Static(""),
+            parts: liuli::core::part_style::Gauge::parts(),
+            transitions: None,
         }
+    }
+
+    #[inline]
+    pub const fn range(mut self, range: core::ops::RangeInclusive<i16>) -> Self {
+        self.min = *range.start();
+        self.max = *range.end();
+        self
+    }
+
+    #[inline]
+    pub const fn dial(mut self, dial: &'a GaugeDial) -> Self {
+        self.dial = dial;
+        self
+    }
+
+    #[inline]
+    pub const fn diameter(mut self, diameter: u16) -> Self {
+        self.diameter = diameter;
+        self
+    }
+
+    #[inline]
+    pub const fn ticks(mut self, ticks: u8) -> Self {
+        self.ticks = ticks;
+        self
+    }
+
+    #[inline]
+    pub fn label(mut self, label: impl Into<TextRef>) -> Self {
+        self.label = label.into();
+        self
+    }
+
+    #[inline]
+    pub const fn with_parts(mut self, parts: Parts<liuli::core::part_style::Gauge>) -> Self {
+        self.parts = parts;
+        self
+    }
+
+    #[inline]
+    pub const fn transitions(
+        mut self,
+        transitions: &'static liuli::core::view::Transitions,
+    ) -> Self {
+        self.transitions = Some(transitions);
+        self
     }
 }
 
@@ -435,7 +516,7 @@ fn paint_gauge_behavior(
     canvas: &mut WidgetCanvas<'_>,
 ) -> Result<PaintOverride, BuildError> {
     let sz = canvas.size();
-    let spec = GaugeSpec {
+    let gauge = Gauge {
         dial: &GaugeDial(*props.geometry.unwrap_or(&GaugeDial::DEFAULT.0)),
         min: props.min,
         max: props.max,
@@ -443,8 +524,10 @@ fn paint_gauge_behavior(
         ticks: props.series.max(2),
         diameter: sz.width.min(sz.height).min(u16::MAX as u32) as u16,
         label: props.text(),
+        parts: liuli::core::part_style::Gauge::parts(),
+        transitions: None,
     };
-    paint_gauge(spec, props, canvas)?;
+    paint_gauge(gauge, props, canvas)?;
     Ok(PaintOverride::Handled)
 }
 
@@ -456,62 +539,35 @@ static GAUGE_BEHAVIOR: WidgetBehavior = WidgetBehavior {
     on_pointer: None,
 };
 
-/// Declare a dial gauge widget (`NodeKind::Custom`) painted with [`paint_gauge`].
-#[track_caller]
-#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
-pub fn gauge(
-    ui: &mut Children<'_, '_>,
-    key: Key,
-    spec: GaugeSpec<'static>,
-    theme: impl core::borrow::Borrow<Theme>,
-) -> Result<(), BuildError> {
-    styled_gauge(ui, key, spec, theme, Gauge::parts())
-}
-
-#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
-pub fn styled_gauge(
-    ui: &mut Children<'_, '_>,
-    key: Key,
-    spec: GaugeSpec<'static>,
-    theme: impl core::borrow::Borrow<Theme>,
-    parts: Parts<Gauge>,
-) -> Result<(), BuildError> {
-    ui.custom(key, gauge_props(spec, theme.borrow(), parts)?)
-}
-
-pub(crate) fn gauge_props(
-    spec: GaugeSpec<'static>,
-    theme: &Theme,
-    parts: Parts<Gauge>,
-) -> Result<NodeProps, BuildError> {
-    if spec.min > spec.max {
+pub(crate) fn gauge_props(gauge: Gauge<'static>, theme: &Theme) -> Result<NodeProps, BuildError> {
+    if gauge.min > gauge.max {
         return Err(BuildError::InvalidRange);
     }
     Ok(NodeProps {
-        series: spec.ticks,
+        series: gauge.ticks,
         parts: theme
             .parts
             .resolve(crate::WidgetClass::GAUGE)
-            .merge(parts.resolved()),
-        geometry: Some(&spec.dial.0),
+            .merge(gauge.parts.resolved()),
+        geometry: Some(&gauge.dial.0),
         monochrome: Some(theme.is_monochrome()),
         ..NodeProps::new()
-            .width(Length::Px(u32::from(spec.diameter)))
-            .height(Length::Px(u32::from(spec.diameter)))
+            .width(Length::Px(u32::from(gauge.diameter)))
+            .height(Length::Px(u32::from(gauge.diameter)))
             .bg(theme.surface_alt)
             .fg(theme.text)
             .accent(theme.accent)
             .font(theme.font())
-            .text(spec.label)
-            .range(spec.min, spec.max, 1)
-            .value(spec.value.clamp(spec.min, spec.max))
+            .text(gauge.label)
+            .range(gauge.min, gauge.max, 1)
+            .value(gauge.value.clamp(gauge.min, gauge.max))
             .state_motion(theme.motion.state(MotionState::Value, None))
     })
 }
 
 /// Render a dial gauge with ticks, arc indicator, and needle.
 pub fn paint_gauge(
-    spec: GaugeSpec<'_>,
+    spec: Gauge<'_>,
     props: &StoredProps,
     canvas: &mut WidgetCanvas<'_>,
 ) -> Result<(), BuildError> {
@@ -904,8 +960,8 @@ fn paint_spinner_angles(
 }
 
 pub use crate::rich_text::{
-    RichTextInteraction, RichTextLinkPress, RichTextOptions, TextSpan, hit_test_rich_text,
-    measure_rich_text, paint_rich_text, paint_rich_text_with, rich_text, rich_text_with_input,
+    RichText, RichTextInteraction, RichTextLinkPress, RichTextOptions, TextSpan,
+    hit_test_rich_text, measure_rich_text, paint_rich_text, paint_rich_text_with,
 };
 
 /// Fixed-point multi-point series interpolator for smooth chart and sparkline updates (`no_std`, zero-alloc).
