@@ -71,6 +71,7 @@ pub fn extension(c: &Compiler<'_>, n: &Node, prop: &Ident, value: &Expr) -> bool
         | "ranged_value"
         | "unbounded_clip"
         | "state_motion"
+        | "transitions"
         | "state_motion_channels"
         | "repeatable"
         | "swipeable"
@@ -380,6 +381,7 @@ pub fn finish(c: &Compiler<'_>, n: &Node, node: Tokens, typed: bool) -> Result<T
                 };
                 quote!({ let parts: #core::part_style::Parts<#marker> = #value; *p = p.with_parts(parts.resolved()); })
             }
+            "transitions" => quote!(p.transitions = Some(#value);),
             "tab_layout" if name == "TabBar" => quote!(*p = p.tab_layout(#value);),
             "active_tab" if name == "TabPanel" => quote!(*p = p.active_tab(#value);),
             "bg"

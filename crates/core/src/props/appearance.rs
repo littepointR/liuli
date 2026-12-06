@@ -40,6 +40,10 @@ pub enum PageControl {
 
 /// Supplies appearance defaults only. The declaration owns content, input and bindings.
 pub trait PageTheme {
+    /// Shared motion defaults, including the user's reduced-motion preference.
+    fn transition_defaults(&self) -> Option<crate::view::TransitionDefaults> {
+        None
+    }
     fn defaults(&self, control: PageControl) -> Option<NodeProps>;
     fn native_defaults(&self, _kind: NodeKind) -> Option<NodeProps> {
         None

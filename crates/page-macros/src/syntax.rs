@@ -130,7 +130,7 @@ impl Parse for Page {
         } else {
             None
         };
-        let mut root = native_node(input, Ident::new("Root", name.span()))?;
+        let mut root = native_node(input, Ident::new("Root", name.span()), &core)?;
         let inputs = match root.props.remove("inputs") {
             Some((_, Expr::Path(path))) => Some(path.path),
             Some((_, expr)) => {
@@ -178,8 +178,8 @@ pub struct Slot {
     pub children: Vec<Child>,
 }
 
-impl Parse for Slot {
-    fn parse(input: ParseStream) -> Result<Self> {
+impl Slot {
+    pub fn parse(input: ParseStream, core: &TokenStream) -> Result<Self> {
         let mut args = Vec::new();
         let mut parent_at = None;
         let mut lookup = None;
@@ -208,7 +208,7 @@ impl Parse for Slot {
         }
         let mut children = Vec::new();
         while !input.is_empty() {
-            children.push(child(input)?);
+            children.push(child(input, core)?);
         }
         Ok(Self {
             args,
@@ -219,13 +219,13 @@ impl Parse for Slot {
     }
 }
 
-fn child(input: ParseStream) -> Result<Child> {
-    fn children(input: ParseStream) -> Result<Vec<Child>> {
+fn child(input: ParseStream, core: &TokenStream) -> Result<Child> {
+    fn children(input: ParseStream, core: &TokenStream) -> Result<Vec<Child>> {
         let body;
         braced!(body in input);
         let mut result = Vec::new();
         while !body.is_empty() {
-            result.push(child(&body)?);
+            result.push(child(&body, core)?);
         }
         Ok(result)
     }
@@ -251,7 +251,7 @@ fn child(input: ParseStream) -> Result<Child> {
         while !body.is_empty() {
             let pat = syn::Pat::parse_multi_with_leading_vert(&body)?;
             body.parse::<Token![=>]>()?;
-            arms.push((pat, children(&body)?));
+            arms.push((pat, children(&body, core)?));
             if body.peek(Token![,]) {
                 body.parse::<Token![,]>()?;
             }
@@ -267,13 +267,13 @@ fn child(input: ParseStream) -> Result<Child> {
     } else if input.peek(Token![if]) {
         input.parse::<Token![if]>()?;
         let condition = Box::new(Expr::parse_without_eager_brace(input)?);
-        let yes = children(input)?;
+        let yes = children(input, core)?;
         let no = if input.peek(Token![else]) {
             input.parse::<Token![else]>()?;
             if input.peek(Token![if]) {
-                vec![child(input)?]
+                vec![child(input, core)?]
             } else {
-                children(input)?
+                children(input, core)?
             }
         } else {
             Vec::new()
@@ -315,7 +315,7 @@ fn child(input: ParseStream) -> Result<Child> {
                 items: Box::new(range),
                 limit: Box::new(limit),
                 sample,
-                children: children(input)?,
+                children: children(input, core)?,
             }));
         }
         let Expr::Range(ExprRange {
@@ -340,7 +340,7 @@ fn child(input: ParseStream) -> Result<Child> {
         Ok(Child::Repeat {
             index,
             end: end.clone(),
-            children: children(input)?,
+            children: children(input, core)?,
         })
     } else {
         let path: Path = input.parse()?;
@@ -365,9 +365,9 @@ fn child(input: ParseStream) -> Result<Child> {
                         | "Custom"
                 ));
         if native {
-            return Ok(Child::Node(Box::new(native_node(input, kind)?)));
+            return Ok(Child::Node(Box::new(native_node(input, kind, core)?)));
         }
-        let node = Box::new(control_body(input, kind, false)?);
+        let node = Box::new(control_body(input, kind, false, Some(&path), core)?);
         let action = if input.peek(Token![=>]) {
             input.parse::<Token![=>]>()?;
             let decoder = input.parse()?;
@@ -405,6 +405,8 @@ fn control_body(
     input: ParseStream,
     kind: Ident,
     container: bool,
+    provider: Option<&Path>,
+    core: &TokenStream,
 ) -> Result<Node<Vec<(Ident, Expr)>>> {
     let key = paren_expr(input)?;
     let body;
@@ -416,8 +418,11 @@ fn control_body(
         handlers: Vec::new(),
         children: Vec::new(),
     };
+    let mut style = crate::style::ControlStyle::default();
     while !body.is_empty() {
-        if body.peek(Ident) && body.peek2(Token![:]) && !body.peek2(Token![::]) {
+        if style.parse_item(&body)? {
+            continue;
+        } else if body.peek(Ident) && body.peek2(Token![:]) && !body.peek2(Token![::]) {
             let prop: Ident = body.parse()?;
             if prop == "key" {
                 return Err(Error::new(
@@ -426,7 +431,17 @@ fn control_body(
                 ));
             }
             body.parse::<Token![:]>()?;
-            let value = body.parse()?;
+            let value = if provider.is_some()
+                && body.peek(syn::token::Brace)
+                && body.fork().parse::<syn::Block>().is_err()
+            {
+                let inner;
+                braced!(inner in body);
+                let tokens: TokenStream = inner.parse()?;
+                syn::parse_quote!(slot! { #tokens })
+            } else {
+                body.parse()?
+            };
             body.parse::<Token![;]>()?;
             if node.props.iter().any(|(name, _)| *name == prop) {
                 return Err(Error::new(prop.span(), "duplicate page property"));
@@ -480,7 +495,7 @@ fn control_body(
                 message,
             });
         } else if container {
-            node.children.push(child(&body)?);
+            node.children.push(child(&body, core)?);
         } else {
             return Err(Error::new(
                 body.span(),
@@ -488,10 +503,11 @@ fn control_body(
             ));
         }
     }
+    style.lower(core, &node.kind, provider, &mut node.props)?;
     Ok(node)
 }
 
-fn native_node(input: ParseStream, kind: Ident) -> Result<Node> {
+fn native_node(input: ParseStream, kind: Ident, core: &TokenStream) -> Result<Node> {
     let container = is_container(&kind);
     let Node {
         kind,
@@ -499,7 +515,7 @@ fn native_node(input: ParseStream, kind: Ident) -> Result<Node> {
         props,
         handlers,
         children,
-    } = control_body(input, kind, container)?;
+    } = control_body(input, kind, container, None, core)?;
     let mut node = Node {
         kind,
         key,
@@ -533,6 +549,24 @@ fn native_node(input: ParseStream, kind: Ident) -> Result<Node> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn invalid_styles_report_the_declaration_that_needs_to_change() {
+        for (body, diagnostic) in [
+            ("state value {}", "numeric property"),
+            ("state checked { knob.size: (8, 8); }", "geometry"),
+            ("state disabled { transition: theme; }", "animation channel"),
+            ("transition: 200 Linear;", "milliseconds"),
+            (
+                "state pressed { transition: { out: 40ms Linear; }; }",
+                "enter",
+            ),
+            ("knob.color: C; knob.fill: F;", "color or fill"),
+        ] {
+            let page = format!("[core] page P {{ Slider {{ {body} }} }}");
+            let error = syn::parse_str::<super::Page>(&page).err().unwrap();
+            assert!(error.to_string().contains(diagnostic), "{body}: {error}");
+        }
+    }
     #[test]
     fn control_declarations_reject_implementation_specific_prefixes() {
         assert!(

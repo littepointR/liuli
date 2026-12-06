@@ -15,6 +15,7 @@ mod dynamic;
 mod emit;
 mod interactions;
 mod native;
+mod style;
 mod syntax;
 mod theme;
 mod widgets;

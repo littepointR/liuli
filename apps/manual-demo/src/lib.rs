@@ -2622,6 +2622,8 @@ fn view_arc_slider(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Bu
                     Slider(Key(110)) {
                         props: t.slider(0);
                         track: SliderTrack::ARC;
+                        track.fill: &PartFill::SPECTRUM;
+                        indicator.fill: &PartFill::Transparent;
                         size: (Px(u32::from(d)), Px(u32::from(d)));
                         range: 0..=100;
                         value: m.knob_gain;
@@ -3449,7 +3451,7 @@ fn view_hmi(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildErro
                 base_key: 240;
                 spec: form_spec;
                 theme: t;
-                trailing: slot! { Toggle(Key(250)) { props: t.toggle(m.form_toggle); } };
+                trailing: { Toggle(Key(250)) { props: t.toggle(m.form_toggle); } };
             }
             liuli_widgets::dsl::AccordionHeader(Key(200)) {
                 title: TextRef::Static(if m.is_micro() { "Diag" } else { "Diagnostics" });

@@ -390,6 +390,19 @@ impl RetainedNode {
             && self.props.state_motion_mask().is_empty()
     }
 
+    pub(crate) fn transition_timing(
+        &self,
+        state: crate::view::MotionState,
+        target: i32,
+        curves: &crate::view::CurvePalette,
+    ) -> crate::view::StateMotion {
+        self.motion.profile(curves).timing(
+            state,
+            target != 0,
+            (self.motion_ms, self.props.anim_easing()),
+        )
+    }
+
     fn direct_value_target(&self, bounds: impl FnOnce() -> NumericRange) -> Option<u16> {
         (crate::capacity::MAX_ANIMATIONS != 0 && self.has_value_motion())
             .then(|| 1 + self.motion_target_with_bounds(false, bounds) as u16)
@@ -684,7 +697,7 @@ pub struct ScenePools {
 
 impl ScenePools {
     pub const ZERO: Self = Self {
-        curves: [None; crate::capacity::MAX_ANIMATIONS],
+        curves: [crate::view::MotionProfile::EMPTY; crate::capacity::MAX_ANIMATIONS],
         effects: crate::effects::Effects::EMPTY,
         part_styles: crate::part_style::PartStyles::EMPTY,
         layout_extras: crate::part_style::LayoutExtras::EMPTY,
@@ -701,7 +714,7 @@ impl ScenePools {
         self.text_len = 0;
         self.sparklines.reset();
         self.effects = crate::effects::Effects::EMPTY;
-        self.curves = [None; crate::capacity::MAX_ANIMATIONS];
+        self.curves = [crate::view::MotionProfile::EMPTY; crate::capacity::MAX_ANIMATIONS];
         self.part_styles = crate::part_style::PartStyles::EMPTY;
         self.layout_extras = crate::part_style::LayoutExtras::EMPTY;
     }
@@ -1232,7 +1245,8 @@ impl RetainedTree {
                         });
                         let direct = state == MotionState::Pressed && scroll_direct;
                         let prev = self.state_bit_target(i, shift);
-                        if n.motion_ms == 0 || prev.is_none() || direct {
+                        let timing = n.transition_timing(state, target, &self.curves);
+                        if timing.duration_ms == 0 || prev.is_none() || direct {
                             anims.clear_property(n.key, prop);
                         } else if let Some(prev_val) = prev
                             && prev_val != target
@@ -1243,10 +1257,10 @@ impl RetainedTree {
                                 prev_val,
                                 target,
                                 now,
-                                n.motion_ms.into(),
+                                timing.duration_ms.into(),
                                 damage,
-                                n.props.anim_easing(),
-                                n.motion.curve(&self.curves),
+                                timing.easing,
+                                timing.curve,
                             );
                         }
                         anims.update_rect(n.key, prop, damage);
@@ -1258,7 +1272,8 @@ impl RetainedTree {
                             || self.numeric_range(i),
                         );
                         let prev_raw = self.state_val_targets[i];
-                        if n.motion_ms == 0 || prev_raw == 0 || slider_direct {
+                        let timing = n.transition_timing(MotionState::Value, target, &self.curves);
+                        if timing.duration_ms == 0 || prev_raw == 0 || slider_direct {
                             anims.clear_property(n.key, AnimProp::StateValue);
                         } else if i32::from(prev_raw) - 1 != target {
                             anims.start_with_curve(
@@ -1267,10 +1282,10 @@ impl RetainedTree {
                                 i32::from(prev_raw) - 1,
                                 target,
                                 now,
-                                n.motion_ms.into(),
+                                timing.duration_ms.into(),
                                 damage,
-                                n.props.anim_easing(),
-                                n.motion.curve(&self.curves),
+                                timing.easing,
+                                timing.curve,
                             );
                         }
                         anims.update_rect(n.key, AnimProp::StateValue, damage);
@@ -1295,7 +1310,8 @@ impl RetainedTree {
         let instant = n.kind == NodeKind::Tab
             && self.part_styles.get(i).indicator_transition
                 == crate::part_style::IndicatorMotion::Instant;
-        if n.motion_ms == 0 || n.style_target == 0 || direct || instant {
+        let timing = n.transition_timing(n.motion.state(), target, &self.curves);
+        if timing.duration_ms == 0 || n.style_target == 0 || direct || instant {
             anims.clear_property(n.key, AnimProp::Style);
         } else if i32::from(n.style_target) - 1 != target {
             anims.start_with_curve(
@@ -1304,10 +1320,10 @@ impl RetainedTree {
                 i32::from(n.style_target) - 1,
                 target,
                 now,
-                n.motion_ms.into(),
+                timing.duration_ms.into(),
                 damage,
-                n.props.anim_easing(),
-                n.motion.curve(&self.curves),
+                timing.easing,
+                timing.curve,
             );
         }
         anims.update_rect(n.key, AnimProp::Style, damage);

@@ -915,14 +915,16 @@ fn build_overview_page(
                     props: NodeProps { overlay_color: theme.on_accent, ..button };
                     bg: theme.accent; fg: theme.on_accent; text: "Primary";
                     radius: if model.system == DesignSystem::Md3 { 20 } else { theme.shape.radius_md };
-                    state_motion_channels: (StateMotionMask::PRESSED, 160, Easing::EaseOutCubic);
+                    state pressed { transition: 160ms EaseOutCubic; }
                 }
                 Button(KEY_SECONDARY_BTN) {
                     props: NodeProps { overlay_color: theme.interaction.ink_color.unwrap_or(theme.text), ..button };
                     bg: theme.surface_alt; fg: theme.text; checked: model.chip_checked;
                     text: TextRef::Static(match model.system { DesignSystem::Ios => "Sheet", DesignSystem::Md3 => "Morph Chip", _ => "Action" });
                     radius: if model.system == DesignSystem::Md3 { 12 } else { theme.shape.radius_md };
-                    state_motion_channels: (StateMotionMask::PRESSED.union(StateMotionMask::CHECKED), 160, Easing::EaseOutCubic);
+                    transition: 160ms EaseOutCubic;
+                    state pressed {}
+                    state checked {}
                     output: &CHIP;
                 }
             }
@@ -1022,7 +1024,10 @@ fn build_forms_page(
                 border: (theme.border, u8::from(mono)); font: model.font; text: "Morph Check";
                 parts: if model.system == DesignSystem::Md3 { md3::morph_chip_parts() } else { Button::parts() };
                 clickable: true; focusable: true; output: &FORM_CHIP;
-                state_motion_channels: (StateMotionMask::PRESSED.union(StateMotionMask::CHECKED), 160, Easing::EaseOutCubic);
+                reduced_motion: theme.motion.reduced;
+                transition: 160ms EaseOutCubic;
+                state pressed {}
+                state checked {}
             }
         }
     }}

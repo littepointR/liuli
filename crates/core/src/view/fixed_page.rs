@@ -158,6 +158,9 @@ impl PageNode {
         if let Some(mut appearance) = self.appearance {
             appearance.apply(self.node.kind(), &mut props, theme);
         }
+        if let Some(transitions) = props.transitions {
+            transitions.apply(self.node.kind(), &mut props, theme.transition_defaults());
+        }
         props
     }
     pub(super) const fn base(&self) -> &NodeProps {
@@ -182,6 +185,9 @@ impl PageNode {
         }[slot];
         if let Some(mut appearance) = declaration {
             appearance.apply(kind, &mut props, theme);
+        }
+        if let Some(transitions) = props.transitions {
+            transitions.apply(kind, &mut props, theme.transition_defaults());
         }
         props
     }

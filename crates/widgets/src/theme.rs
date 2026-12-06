@@ -117,6 +117,14 @@ impl Default for Theme {
 }
 
 impl PageTheme for Theme {
+    fn transition_defaults(&self) -> Option<liuli::core::view::TransitionDefaults> {
+        Some(liuli::core::view::TransitionDefaults {
+            normal: (self.motion.state_ms, self.motion.toggle_easing),
+            pressed: (self.motion.press_depth_ms, self.motion.press_depth_easing),
+            curve: self.motion.state_curve,
+            reduced: self.motion.reduced,
+        })
+    }
     fn native_defaults(&self, kind: NodeKind) -> Option<NodeProps> {
         Some(match kind {
             NodeKind::Row => {

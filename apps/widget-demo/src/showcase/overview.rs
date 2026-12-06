@@ -1,8 +1,8 @@
 use super::{DemoTheme, ShowcaseModel, i18n, sections};
 use liuli::prelude::*;
 use liuli_widgets::{
-    ButtonVariant, ChartAxisSpec, ChartCursor, ChartSeries, DonutSlice, GaugeSpec, RichTextOptions,
-    TextSpan, Theme, ThresholdBand, format_fixed_decimal, paint_bar_chart, paint_donut_chart,
+    ButtonVariant, ChartAxisSpec, ChartCursor, ChartSeries, DonutSlice, RichTextOptions, TextSpan,
+    Theme, ThresholdBand, format_fixed_decimal, paint_bar_chart, paint_donut_chart,
     paint_status_grid, paint_waveform, rgb8, rich_text_with_input, spinner,
 };
 
@@ -198,15 +198,10 @@ pub fn build(
                 Column(Key(109)) {
                     props: Into::<NodeProps>::into(card_props(4)); align_cross: Align::Center;
                     liuli_widgets::dsl::Gauge(Key(110)) {
-                        spec: GaugeSpec {
-                        dial: &const { liuli_widgets::GaugeDial::new(-90, 360) },
-                        min: 0,
-                        max: 100,
-                        value: model.load,
-                        ticks: 6,
-                        diameter: gauge_d,
-                        label: TextRef::Static(c.load_title),
-                    };
+                        dial: &const { liuli_widgets::GaugeDial::new(-90, 360) };
+                        value: model.load;
+                        diameter: gauge_d;
+                        label: TextRef::Static(c.load_title);
                         theme: theme;
                     }
                     Row(Key(113)) {
@@ -228,15 +223,10 @@ pub fn build(
                 Column(Key(114)) {
                     props: Into::<NodeProps>::into(card_props(4)); align_cross: Align::Center;
                     liuli_widgets::dsl::Gauge(Key(115)) {
-                        spec: GaugeSpec {
-                        dial: &liuli_widgets::GaugeDial::DEFAULT,
-                        min: 20,
-                        max: 90,
-                        value: model.temp,
-                        ticks: 6,
-                        diameter: gauge_d,
-                        label: TextRef::Static(c.temp_title),
-                    };
+                        range: 20..=90;
+                        value: model.temp;
+                        diameter: gauge_d;
+                        label: TextRef::Static(c.temp_title);
                         theme: theme;
                     }
                     ProgressBar(Key(117)) {

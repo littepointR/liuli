@@ -91,7 +91,7 @@ def template(stage):
     run(["cargo", "test", "--locked", "--offline", "--release", "--features", "liuli/host-testing",
          "--tests"], consumer, env)
     run(["cargo", "test", "--locked", "--offline", "--release", "--features",
-         "liuli/host-testing,liuli/scene-planner", "--test", "page_dsl"], consumer, env)
+         "liuli/host-testing,liuli/scene-planner,part-fills", "--test", "page_dsl"], consumer, env)
     # Exercise the shipped regression tests as an ordinary version-only consumer.
     widgets = next((stage / "vendor").glob("liuli-widgets-*"))
     version = tomllib.loads((widgets / "Cargo.toml").read_text())["package"]["version"]

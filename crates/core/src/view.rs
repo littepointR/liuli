@@ -1322,7 +1322,168 @@ pub struct StateMotion {
     pub curve: Option<&'static crate::animation::StyleCurve>,
 }
 
+/// Duration in milliseconds and built-in easing.
+pub type TransitionTiming = (u16, Easing);
+
+/// Each direction either names a local timing or requests the theme's.
+/// The DSL folds a control-level override into omitted directions.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct StateTransition {
+    pub state: MotionState,
+    pub enter: Option<TransitionTiming>,
+    pub exit: Option<TransitionTiming>,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct Transitions {
+    pub default: Option<TransitionTiming>,
+    pub states: &'static [StateTransition],
+}
+
+#[derive(Copy, Clone)]
+pub struct TransitionDefaults {
+    pub normal: TransitionTiming,
+    pub pressed: TransitionTiming,
+    pub curve: Option<&'static crate::animation::StyleCurve>,
+    pub reduced: bool,
+}
+
+impl MotionState {
+    const CHANNELS: [Self; 4] = [Self::Pressed, Self::Checked, Self::Focused, Self::Value];
+
+    fn mask(self) -> StateMotionMask {
+        match self {
+            Self::None => StateMotionMask::NONE,
+            Self::Pressed => StateMotionMask::PRESSED,
+            Self::Checked => StateMotionMask::CHECKED,
+            Self::Focused => StateMotionMask::FOCUSED,
+            Self::Value => StateMotionMask::VALUE,
+        }
+    }
+}
+
+impl Transitions {
+    /// Resolve at mount, after theme inheritance, for both ROM and dynamic pages.
+    pub fn apply(
+        &'static self,
+        kind: NodeKind,
+        props: &mut NodeProps,
+        defaults: Option<TransitionDefaults>,
+    ) {
+        let fallback = (props.motion_ms, props.anim_easing);
+        let defaults = defaults.unwrap_or(TransitionDefaults {
+            normal: fallback,
+            pressed: fallback,
+            curve: props.motion_curve,
+            reduced: false,
+        });
+        let mut mask = props.state_motion_mask.union(props.motion_state.mask());
+        for rule in self.states {
+            mask = mask.union(rule.state.mask());
+        }
+        let primary = match kind {
+            NodeKind::Slider | NodeKind::ProgressBar => MotionState::Value,
+            NodeKind::Toggle | NodeKind::Tab => MotionState::Checked,
+            // On single-channel builds an explicit page state gets the channel
+            // before incidental theme feedback (e.g. the default pressed button).
+            _ if !cfg!(feature = "interactions") && !self.states.is_empty() => self.states[0].state,
+            _ if props.motion_state != MotionState::None => props.motion_state,
+            _ if mask.is_empty() && kind == NodeKind::Button => MotionState::Pressed,
+            _ => MotionState::CHANNELS
+                .into_iter()
+                .find(|s| mask.contains(s.mask()))
+                .unwrap_or(MotionState::None),
+        };
+        props.motion_state = primary;
+        mask = mask.union(primary.mask());
+        if !cfg!(feature = "interactions") {
+            mask = primary.mask();
+        }
+        props.state_motion_mask = StateMotionMask(mask.0 & !primary.mask().0);
+        let profile = MotionProfile {
+            rules: Some(self),
+            pressed: defaults.pressed,
+            curve: defaults.curve,
+        };
+        // Uniform controls use the existing inline duration and easing; no palette slot.
+        let first = profile.timing(primary, true, defaults.normal);
+        let uniform = MotionState::CHANNELS
+            .into_iter()
+            .filter(|s| mask.contains(s.mask()))
+            .all(|s| {
+                [true, false]
+                    .into_iter()
+                    .all(|enter| profile.timing(s, enter, defaults.normal).same_timing(first))
+            });
+        if defaults.reduced || props.reduced_motion || uniform {
+            props.transitions = None;
+            props.pressed_timing = (0, Easing::Linear);
+            props.motion_ms = if defaults.reduced || props.reduced_motion {
+                0
+            } else {
+                first.duration_ms
+            };
+            props.anim_easing = first.easing;
+            props.motion_curve = first.curve;
+        } else {
+            props.transitions = Some(self);
+            props.pressed_timing = defaults.pressed;
+            (props.motion_ms, props.anim_easing) = defaults.normal;
+            props.motion_curve = defaults.curve;
+        }
+    }
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]
+pub(crate) struct MotionProfile {
+    rules: Option<&'static Transitions>,
+    pressed: TransitionTiming,
+    curve: Option<&'static crate::animation::StyleCurve>,
+}
+
+impl MotionProfile {
+    // A zero-filled palette keeps statically allocated scene storage in .bss.
+    pub(crate) const EMPTY: Self = Self {
+        rules: None,
+        curve: None,
+        pressed: (0, Easing::Linear),
+    };
+
+    pub(crate) fn timing(
+        self,
+        state: MotionState,
+        entering: bool,
+        normal: TransitionTiming,
+    ) -> StateMotion {
+        let local =
+            self.rules.and_then(
+                |sheet| match sheet.states.iter().find(|r| r.state == state) {
+                    Some(rule) if entering => rule.enter,
+                    Some(rule) => rule.exit,
+                    None => sheet.default,
+                },
+            );
+        let fallback = if self.rules.is_some() && state == MotionState::Pressed {
+            self.pressed
+        } else {
+            normal
+        };
+        let (duration_ms, easing) = local.unwrap_or(fallback);
+        StateMotion {
+            state,
+            duration_ms,
+            easing,
+            curve: if local.is_none() { self.curve } else { None },
+        }
+    }
+}
+
 impl StateMotion {
+    fn same_timing(self, other: Self) -> bool {
+        self.duration_ms == other.duration_ms
+            && self.easing == other.easing
+            && self.curve == other.curve
+    }
     pub const fn new(state: MotionState, duration_ms: u16, easing: Easing) -> Self {
         Self {
             state,
@@ -1354,17 +1515,20 @@ impl MotionBinding {
             _ => MotionState::None,
         }
     }
+    #[cfg(feature = "widget-behaviors")]
     pub(crate) fn curve(
         self,
         curves: &CurvePalette,
     ) -> Option<&'static crate::animation::StyleCurve> {
+        self.profile(curves).curve
+    }
+    pub(crate) fn profile(self, curves: &CurvePalette) -> MotionProfile {
         (self.0 >> 3)
             .checked_sub(1)
-            .and_then(|i| curves[i as usize])
+            .map_or(MotionProfile::EMPTY, |i| curves[i as usize])
     }
 }
-pub(crate) type CurvePalette =
-    [Option<&'static crate::animation::StyleCurve>; crate::capacity::MAX_ANIMATIONS];
+pub(crate) type CurvePalette = [MotionProfile; crate::capacity::MAX_ANIMATIONS];
 const _: () = assert!(crate::capacity::MAX_ANIMATIONS < 32);
 
 /// Interaction policy for a horizontal or vertical viewport, including a scrolling tab bar.
@@ -1491,6 +1655,9 @@ node_props! {
     pub motion_state: MotionState,
     pub motion_ms: u16,
     pub motion_curve: Option<&'static crate::animation::StyleCurve>,
+    pub transitions: Option<&'static Transitions>,
+    #[doc(hidden)]
+    pub pressed_timing: TransitionTiming,
     pub repeatable: bool,
     pub swipeable: bool,
     pub long_press: bool,
@@ -1577,6 +1744,8 @@ impl NodeProps {
             motion_state: MotionState::None,
             motion_ms: 0,
             motion_curve: None,
+            transitions: None,
+            pressed_timing: (0, Easing::Linear),
             repeatable: false,
             swipeable: false,
             long_press: false,
@@ -5273,18 +5442,21 @@ impl<'a> ViewBuilder<'a> {
         let mut curve_slot = 0;
         if crate::capacity::MAX_ANIMATIONS != 0
             && (props.motion_state != MotionState::None || !props.state_motion_mask.is_empty())
-            && props.motion_ms > 0
-            && let Some(curve) = props.motion_curve
+            && (props.transitions.is_some() || props.motion_ms > 0 && props.motion_curve.is_some())
         {
+            let curve = MotionProfile {
+                rules: props.transitions,
+                pressed: props.pressed_timing,
+                curve: props.motion_curve,
+            };
             let curves = &mut self.pools.curves;
             let Some(i) = curves
                 .iter()
-                .position(|c| *c == Some(curve))
-                .or_else(|| curves.iter().position(Option::is_none))
+                .position(|c| *c == curve || c.curve.is_none() && c.rules.is_none())
             else {
                 return Err(self.fail(BuildError::MotionCurves));
             };
-            curves[i] = Some(curve);
+            curves[i] = curve;
             curve_slot = i as u8 + 1;
         }
         self.pools

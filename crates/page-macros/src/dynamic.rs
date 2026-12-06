@@ -725,9 +725,32 @@ impl DynamicPage<'_> {
                     let value = if let Expr::Macro(m) = expr
                         && m.mac.path.is_ident("slot")
                     {
-                        let (callback, routes) = self.slot(m.mac.parse_body()?, &ui)?;
+                        let slot = m.mac.parse_body_with(|input: syn::parse::ParseStream| {
+                            crate::syntax::Slot::parse(input, core)
+                        })?;
+                        let (callback, routes) = self.slot(slot, &ui)?;
                         actions.extend(routes);
                         callback
+                    } else if let Expr::Block(block) = expr
+                        && block.label.is_none()
+                        && let Ok(slot) = syn::parse::Parser::parse2(
+                            |input: syn::parse::ParseStream| {
+                                crate::syntax::Slot::parse(input, core)
+                            },
+                            {
+                                let stmts = &block.block.stmts;
+                                quote!(#(#stmts)*)
+                            },
+                        )
+                    {
+                        // `{}` and `{ Label {} }` are valid Rust expressions too.
+                        // Only the provider knows whether this field takes content.
+                        let (callback, routes) = self.slot(slot, &ui)?;
+                        if !routes.is_empty() {
+                            actions.extend(quote!(#schema!(@block #name [{#routes}] [()]);));
+                        }
+                        let value = self.runtime(expr);
+                        quote!(#schema!(@block #name [#callback] [#value]))
                     } else {
                         let value = self.runtime(expr);
                         if name == "width" || name == "height" {

@@ -78,6 +78,8 @@ pub fn declaration(attr: TokenStream, function: ItemFn) -> Result<TokenStream> {
         Some(function.sig.inputs.iter().position(is_parent).unwrap_or(0))
     };
     let mut fields = Vec::new();
+    let mut optional = Vec::new();
+    let mut slots = Vec::new();
     for (i, arg) in function.sig.inputs.iter().enumerate() {
         let FnArg::Typed(arg) = arg else {
             return Err(Error::new_spanned(arg, "expected a free widget builder"));
@@ -89,6 +91,17 @@ pub fn declaration(attr: TokenStream, function: ItemFn) -> Result<TokenStream> {
             return Err(Error::new_spanned(arg, "widget arguments need names"));
         };
         fields.push(&pat.ident);
+        if let syn::Type::Path(ty) = &*arg.ty
+            && ty.path.segments.last().is_some_and(|s| s.ident == "Option")
+        {
+            optional.push(&pat.ident);
+        }
+        if let syn::Type::ImplTrait(t) = &*arg.ty
+            && t.bounds.iter().any(|b| matches!(b, syn::TypeParamBound::Trait(t)
+                if t.path.segments.last().is_some_and(|s| matches!(s.ident.to_string().as_str(), "Fn" | "FnMut" | "FnOnce"))))
+        {
+            slots.push(&pat.ident);
+        }
     }
     let alias = alias.map(|id| quote!(#visibility use #name as #id;));
     Ok(quote! {
@@ -96,7 +109,9 @@ pub fn declaration(attr: TokenStream, function: ItemFn) -> Result<TokenStream> {
         #[doc(hidden)]
         #export
         macro_rules! #schema {
-            ([$($emit:tt)*] $($args:tt)*) => { $($emit)*!([#adapter] [#parent] #explicit_key [#(#fields),*] $($args)*) };
+            #((@block #slots [$slot:expr] [$expr:expr]) => { $slot };)*
+            (@block $field:ident [$slot:expr] [$expr:expr]) => { $expr };
+            ([$($emit:tt)*] $($args:tt)*) => { $($emit)*!([#adapter] [#parent] #explicit_key [#(#fields),*] [#(#optional),*] $($args)*) };
         }
         #[doc(hidden)]
         #visibility use #schema as #name;
@@ -141,6 +156,13 @@ impl Parse for Call {
         let schema;
         bracketed!(schema in input);
         let names = schema.parse_terminated(Ident::parse, Token![,])?;
+        let optional = if input.peek(syn::token::Bracket) {
+            let group;
+            bracketed!(group in input);
+            group.parse_terminated(Ident::parse, Token![,])?
+        } else {
+            Default::default()
+        };
         let path: Path = input.parse()?;
         input.parse::<Token![,]>()?;
         let parent: Expr = input.parse()?;
@@ -192,9 +214,18 @@ impl Parse for Call {
             }
             let value = fields
                 .remove(&id)
+                .map(|value| {
+                    if optional.iter().any(|field| *field == id) {
+                        syn::parse_quote!(::core::option::Option::from(#value))
+                    } else {
+                        value
+                    }
+                })
                 .or_else(|| match id.to_string().as_str() {
                     "theme" => Some(theme.clone()),
+                    "parts" => Some(syn::parse_quote!(Default::default())),
                     "key" => default_key.take(),
+                    _ if optional.iter().any(|field| *field == id) => Some(syn::parse_quote!(None)),
                     _ => None,
                 })
                 .ok_or_else(|| {

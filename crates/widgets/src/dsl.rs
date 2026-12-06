@@ -3,12 +3,12 @@
 #[cfg(feature = "widget-behaviors")]
 pub use crate::slider_readout as SliderReadout;
 pub use crate::{
-    accordion_header as AccordionHeader, badge_button as BadgeButton,
-    banner as Banner, calendar as Calendar, checkbox as Checkbox,
-    color_temp_slider as ColorTempSlider, data_table as DataTable, date_picker as DatePicker,
-    dialog_component as Dialog, dialog_with_presence as DialogWithPresence, dropdown as Dropdown,
+    accordion_header as AccordionHeader, badge_button as BadgeButton, banner as Banner,
+    calendar as Calendar, checkbox as Checkbox, color_temp_slider as ColorTempSlider,
+    data_table as DataTable, date_picker as DatePicker, dialog_component as Dialog,
+    dialog_with_presence as DialogWithPresence, dropdown as Dropdown,
     duration_picker as DurationPicker, duration_picker_sized as DurationPickerSized,
-    empty_state as EmptyState, form_row as FormRow, gauge as Gauge, hex_input as HexInput,
+    empty_state as EmptyState, form_row as FormRow, hex_input as HexInput,
     inputs::checkbox_enabled as CheckboxEnabled, ipv4_input as Ipv4Input,
     marquee_label as MarqueeLabel, meter as Meter, multi_line_editor as MultiLineEditor,
     number_editor as NumberEditor, pin_input as PinInput, pin_input_sized as PinInputSized,
@@ -29,9 +29,46 @@ pub use crate::{
     dropdown_with_presence as DropdownWithPresence, variable_virtual_list as VariableVirtualList,
     variable_virtual_list_fill as VariableVirtualListFill,
 };
+pub use liuli::core::part_style::Gauge;
 
 use crate::{SurfaceSpec, Theme, ThemedUi, tokens::EffectsConfig};
 use liuli::prelude::*;
+
+/// Dial geometry and colors come from the control and theme unless overridden.
+#[liuli::page_widget(name = Gauge)]
+#[allow(clippy::too_many_arguments)]
+pub fn page_gauge(
+    ui: &mut Children<'_, '_>,
+    key: Key,
+    theme: impl core::borrow::Borrow<Theme>,
+    spec: Option<crate::GaugeSpec<'static>>,
+    value: Option<i16>,
+    range: Option<core::ops::RangeInclusive<i16>>,
+    dial: Option<&'static crate::GaugeDial>,
+    diameter: Option<u16>,
+    ticks: Option<u8>,
+    label: Option<TextRef>,
+    parts: Parts<Gauge>,
+    transitions: Option<&'static liuli::core::view::Transitions>,
+) -> Result<(), BuildError> {
+    let theme = theme.borrow();
+    let base = spec.unwrap_or_default();
+    let (min, max) = range.map_or((base.min, base.max), |r| r.into_inner());
+    let spec = crate::GaugeSpec {
+        min,
+        max,
+        value: value.unwrap_or(base.value),
+        dial: dial.unwrap_or(base.dial),
+        diameter: diameter.unwrap_or(base.diameter),
+        ticks: ticks.unwrap_or(base.ticks),
+        label: label.unwrap_or(base.label),
+    };
+    let mut props = crate::data::gauge_props(spec, theme, parts)?;
+    if let Some(transitions) = transitions {
+        transitions.apply(NodeKind::Custom, &mut props, theme.transition_defaults());
+    }
+    ui.custom(key, props)
+}
 
 #[liuli::page_widget(ThemedUi, name = Card)]
 pub fn card(

@@ -3,7 +3,7 @@
 #![cfg(feature = "output-routing")]
 
 macro_rules! properties {
-    ([$($parent:tt)*] [$($position:tt)*] $explicit_key:literal [$($field:ident),*]) => {
+    ([$($parent:tt)*] [$($position:tt)*] $explicit_key:literal [$($field:ident),*] [$($optional:ident),*]) => {
         [$(match stringify!($field) { "t" => "theme", field => field }),*]
     };
 }
@@ -44,7 +44,7 @@ fn public_widget_properties() {
         Meter(key, range, value, theme);
         TickedSlider(key, range, value, step, ticks, theme);
         BadgeButton(keys, label, badge_text, badge_bg, theme);
-        Gauge(key, spec, theme);
+        Gauge(key, spec, value, range, dial, diameter, ticks, label, theme, parts, transitions);
         Spinner(key, diameter, now, theme);
         RichText(key, width, height, theme);
         RichTextWithInput(key, width, height, input, theme);

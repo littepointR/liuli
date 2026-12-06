@@ -32,18 +32,390 @@ fn badge_action(_: &Model, e: UiAction) -> Option<Msg> {
 }
 
 #[test]
+#[cfg(feature = "part-fills")]
+fn checked_transition_inherits_enter_and_reverses_from_the_visible_radius() {
+    use liuli::core::paint::PaintCmd;
+    const TIMED: Theme = Theme {
+        motion: liuli_widgets::Motion {
+            state_ms: 200,
+            toggle_easing: Easing::Linear,
+            state_curve: None,
+            ..Theme::DARK.motion
+        },
+        ..Theme::DARK
+    };
+    const REDUCED: Theme = Theme {
+        motion: TIMED.motion.with_reduced(true),
+        ..TIMED
+    };
+    fixed_page! { page FAVORITES(ROOT) {
+        inputs: Fields;
+        theme: if level == 0 { TIMED } else { REDUCED };
+        Button(TOGGLE) {
+            size: (Px(80), Px(48));
+            checked: open;
+            background.radius: 4;
+            state checked {
+                background.radius: 20;
+                transition: { exit: 40ms Linear; };
+            }
+            state pressed { background.radius: 8; transition: 80ms Linear; }
+            activated => Msg::Open;
+        }
+    }}
+    struct Screen;
+    impl App for Screen {
+        type Model = Model;
+        type Msg = Msg;
+        FAVORITES!();
+        fn update(model: &mut Model, msg: Msg, _: InstantMs) -> Change {
+            match msg {
+                Msg::Open => Fields::Open.set(model, !model.open),
+                Msg::Level(v) => Fields::Level.set(model, v),
+                _ => Change::Unchanged,
+            }
+        }
+    }
+    let mut storage = Box::new(Storage::new());
+    let mut ui = Engine::<Screen>::new_in_place(
+        &mut storage,
+        Model::default(),
+        liuli::text::misc_fixed::MEDIUM_6X10,
+        Rect::new(0, 0, 100, 60),
+        InstantMs(0),
+    )
+    .unwrap();
+    let radius = |cmds: &[PaintCmd]| {
+        cmds.iter()
+            .find_map(|cmd| match cmd {
+                PaintCmd::SmoothRoundedRect { rect, radii, .. } if rect.w == 80 => Some(radii[0]),
+                PaintCmd::FillRoundedRect { rect, radius, .. } if rect.w == 80 => Some(*radius),
+                _ => None,
+            })
+            .unwrap()
+    };
+    assert_eq!(radius(ui.active_commands().as_slice()), 4);
+    ui.send(Msg::Open, InstantMs(10)).unwrap();
+    assert!(ui.model().open);
+    ui.tick(InstantMs(110)).unwrap();
+    assert_eq!(radius(ui.active_commands().as_slice()), 12);
+    ui.send(Msg::Open, InstantMs(110)).unwrap();
+    assert!(!ui.model().open);
+    ui.tick(InstantMs(130)).unwrap();
+    assert_eq!(radius(ui.active_commands().as_slice()), 8);
+    ui.tick(InstantMs(150)).unwrap();
+    assert_eq!(radius(ui.active_commands().as_slice()), 4);
+    let button = ui.active_tree().node_by_key(TOGGLE).unwrap();
+    if !button.props.state_motion_mask().is_empty() {
+        let pos = Point::new(button.layout_rect.x + 10, button.layout_rect.y + 10);
+        let id = PointerId(1);
+        ui.send(Msg::Open, InstantMs(160)).unwrap();
+        ui.tick(InstantMs(360)).unwrap();
+        assert_eq!(radius(ui.active_commands().as_slice()), 20);
+        ui.handle_input(RawInput::PointerDown { id, pos }, InstantMs(370))
+            .unwrap();
+        ui.tick(InstantMs(410)).unwrap();
+        assert_eq!(radius(ui.active_commands().as_slice()), 14);
+        ui.handle_input(RawInput::PointerCancel { id }, InstantMs(410))
+            .unwrap();
+        ui.tick(InstantMs(490)).unwrap();
+        assert_eq!(radius(ui.active_commands().as_slice()), 20);
+        assert!(ui.model().open);
+        ui.send(Msg::Open, InstantMs(500)).unwrap();
+    }
+    ui.send(Msg::Level(1), InstantMs(550)).unwrap();
+    ui.send(Msg::Open, InstantMs(560)).unwrap();
+    assert_eq!(radius(ui.active_commands().as_slice()), 20);
+    ui.send(Msg::Open, InstantMs(570)).unwrap();
+    assert_eq!(radius(ui.active_commands().as_slice()), 4);
+}
+
+#[test]
+fn shared_theme_defaults_do_not_consume_override_slots() {
+    use liuli_widgets::{ComponentParts, WidgetClass};
+
+    const BASE: ComponentParts = ComponentParts::from_defaults(&[Slider::parts()
+        .track(PartStyle::new().thickness(5))
+        .declaration()]);
+    const LOCAL: Theme = Theme {
+        parts: BASE
+            .merge(Slider::parts().knob(PartStyle::new().diameter(10)))
+            .merge(Slider::parts().track(PartStyle::new().radius(2))),
+        ..Theme::DARK
+    };
+    page! { page TRACKS(ROOT) {
+        inputs: Fields; theme: LOCAL;
+        Slider(Key(4)) { range: 0..=100; value: level; changed(v) => Msg::Level(v); }
+    }}
+    struct Screen;
+    impl App for Screen {
+        type Model = Model;
+        type Msg = Msg;
+        TRACKS!();
+        fn update(_: &mut Model, _: Msg, _: InstantMs) -> Change {
+            Change::Unchanged
+        }
+    }
+
+    assert_eq!(BASE.resolve(WidgetClass::SLIDER).track_thickness(), Some(5));
+    assert_eq!(BASE.resolve(WidgetClass::SLIDER).knob_size(), None);
+    let plan = liuli::scene::capacity_full::<Screen>(&Model::default());
+    if liuli::core::capacity::MAX_THEME_OVERRIDES == 0 {
+        assert_eq!(plan.unwrap_err(), BuildError::PartStyles);
+    } else {
+        assert_eq!(plan.unwrap().aux.theme_overrides, Some(1));
+        let parts = LOCAL.parts.resolve(WidgetClass::SLIDER);
+        assert_eq!(parts.track_thickness(), Some(5));
+        assert_eq!(parts.track_radius(), Some(2));
+        assert_eq!(parts.knob_size(), Some((10, 10)));
+    }
+
+    if liuli::core::capacity::MAX_THEME_OVERRIDES >= 2 {
+        // A product can prepare model values from a theme before calling its scene planner.
+        let prepared = LOCAL
+            .parts
+            .merge(Button::parts().icon(PartStyle::new().size(18, 18)));
+        let model = Model {
+            level: i16::from(prepared.resolve(WidgetClass::BUTTON).icon_size().unwrap()),
+            ..Model::default()
+        };
+        let demand = liuli::scene::capacity_full::<Screen>(&model).unwrap().aux;
+        assert_eq!(demand.theme_overrides, Some(2));
+    }
+}
+
+#[test]
+#[cfg(feature = "part-fills")]
+fn slider_parts_follow_the_track_and_button_fills_follow_the_body() {
+    use liuli::core::paint::PaintCmd;
+    use liuli_widgets::SliderTrack;
+    const SCALE: PartFill = PartFill::SPECTRUM;
+    const PLATE: PartFill =
+        PartFill::vertical(&[(0, Rgb565::new(3, 3, 3)), (255, Rgb565::new(1, 1, 1))]);
+    const COMMON: ScaleParts = ScaleParts::new()
+        .background(PartStyle::new().fill(&PLATE))
+        .track(PartStyle::new().fill(&SCALE).border(DARK, 1))
+        .indicator(PartStyle::new().fill(&PartFill::Transparent));
+    const WHITE: Rgb565 = Rgb565::new(31, 63, 31);
+    const DARK: Rgb565 = Rgb565::new(2, 3, 4);
+    const STYLE: Parts<Slider> = Slider::parts().with(COMMON).knob(
+        PartStyle::new()
+            .solid(WHITE)
+            .border(DARK, 2)
+            .on(VisualState::PRESSED, PartStyle::new().fill(&SCALE)),
+    );
+    const THEME: Theme = Theme {
+        parts: liuli_widgets::ComponentParts::from_defaults(&[
+            STYLE.declaration(),
+            Gauge::parts().with(COMMON).declaration(),
+        ])
+        .merge(Slider::parts().knob(PartStyle::new().diameter(12)))
+        .merge(
+            Button::parts().background(
+                PartStyle::new()
+                    .fill(&PLATE)
+                    .on(VisualState::PRESSED, PartStyle::new().fill(&SCALE)),
+            ),
+        ),
+        ..Theme::DARK
+    };
+    const RING: SliderTrack = SliderTrack::arc(-90, -360);
+    page! { page FILLS(ROOT) {
+        inputs: Fields;
+        theme: THEME;
+        Column {
+            Slider(Key(60)) {
+                track: if open { &RING } else { &SliderTrack::LINEAR };
+                state pressed { knob.border: (WHITE, 1); }
+                size: (Px(64), Px(64)); value: level;
+                changed(v) => Msg::Level(v);
+            }
+            ProgressBar(Key(61)) {
+                size: (Px(64), Px(12)); value: level;
+                indicator.fill: &SCALE;
+            }
+            Button(Key(62)) {
+                size: (Px(60), Px(20)); text: "OK";
+                activated => Msg::Open;
+            }
+        }
+    }}
+    struct Screen;
+    impl App for Screen {
+        type Model = Model;
+        type Msg = Msg;
+        FILLS!();
+        fn update(m: &mut Model, msg: Msg, _: InstantMs) -> Change {
+            match msg {
+                Msg::Level(v) => Fields::Level.set(m, v),
+                _ => Change::Unchanged,
+            }
+        }
+    }
+    let model = Model {
+        level: 50,
+        ..Model::default()
+    };
+    // The page and theme change different paint properties of the same pressed handle.
+    let demand = liuli::scene::capacity_full::<Screen>(&model).unwrap().aux;
+    assert_eq!(demand.part_states, 1);
+    assert_eq!(demand.theme_overrides, Some(2));
+    let mut storage = Box::new(Storage::new());
+    let mut engine = Engine::<Screen>::new_in_place(
+        &mut storage,
+        model,
+        liuli::text::misc_fixed::MEDIUM_6X10,
+        Rect::new(0, 0, 96, 112),
+        InstantMs(0),
+    )
+    .unwrap();
+    let dims = |cmd: &PaintCmd| match cmd {
+        PaintCmd::RampRect {
+            rect,
+            span,
+            gradient,
+            ..
+        } if gradient.direction == GradientDirection::AlongTrack => Some((rect.w, *span)),
+        _ => None,
+    };
+    let commands = engine.active_commands().as_slice();
+    let widths: Vec<_> = commands.iter().filter_map(dims).collect();
+    assert_eq!(widths.len(), 2);
+    assert_eq!(widths[0].0, widths[0].1); // Full spectrum on the slider.
+    assert_eq!(widths[1].0, widths[1].1.div_ceil(2)); // Half of the same scale.
+    for key in [Key(60), Key(62)] {
+        let bounds = engine.active_tree().node_by_key(key).unwrap().layout_rect;
+        assert!(commands.iter().any(|cmd| match cmd {
+            PaintCmd::RampRect { rect, gradient, .. }
+            | PaintCmd::RampCorners { rect, gradient, .. } =>
+                *rect == bounds && gradient.direction == GradientDirection::Vertical,
+            _ => false,
+        }));
+    }
+    assert!(
+        commands
+            .iter()
+            .any(|cmd| matches!(cmd, PaintCmd::FillRoundedRect {
+        rect, color: WHITE, border_color: Some(DARK), border_width: 2, ..
+    } if (rect.w, rect.h) == (12, 12)))
+    );
+    engine.try_with_model(|m| m.open = true).unwrap();
+    engine.commit_view(InstantMs(1)).unwrap();
+    let commands = engine.active_commands().as_slice();
+    assert_eq!(
+        commands
+            .iter()
+            .filter(|cmd| matches!(cmd, PaintCmd::RampArc { sweep: -360, .. }))
+            .count(),
+        1
+    );
+    assert!(
+        commands
+            .iter()
+            .filter(|cmd| matches!(cmd, PaintCmd::Arc { .. }))
+            .count()
+            == 1
+            && commands.iter().any(|cmd| matches!(
+                cmd,
+                PaintCmd::Arc {
+                    color: DARK,
+                    edge_width: 1,
+                    sweep_deg: -360,
+                    ..
+                }
+            ))
+    );
+    assert!(
+        commands
+            .iter()
+            .any(|cmd| matches!(cmd, PaintCmd::FillRoundedRect {
+        rect, color: WHITE, border_color: Some(DARK), border_width: 2, ..
+    } if (rect.w, rect.h) == (12, 12)))
+    );
+    let dial = engine
+        .active_tree()
+        .node_by_key(Key(60))
+        .unwrap()
+        .layout_rect;
+    let button = engine
+        .active_tree()
+        .node_by_key(Key(62))
+        .unwrap()
+        .layout_rect;
+    for (i, (bounds, knob)) in [(dial, true), (button, false)].into_iter().enumerate() {
+        let pos = Point::new(bounds.x + bounds.w as i32 / 2, bounds.y + 5);
+        let id = PointerId(1);
+        engine
+            .try_dispatch(
+                RawInput::PointerDown { id, pos },
+                InstantMs(10 + i as u64 * 2),
+                false,
+            )
+            .unwrap();
+        let commands = engine.active_commands().as_slice();
+        assert!(
+            commands.iter().any(|cmd| match cmd {
+                PaintCmd::RampRect { rect, gradient, .. }
+                | PaintCmd::RampCorners { rect, gradient, .. } =>
+                    gradient.direction == GradientDirection::AlongTrack
+                        && if knob {
+                            rect.w == 12 && rect.h == 12
+                        } else {
+                            *rect == bounds
+                        },
+                _ => false,
+            }),
+            "pressed fill for bounds {bounds:?}"
+        );
+        if knob {
+            assert!(
+                commands
+                    .iter()
+                    .any(|cmd| matches!(cmd, PaintCmd::StrokeRoundedRect {
+                rect, color: WHITE, width: 1, ..
+            } if (rect.w, rect.h) == (12, 12)))
+            );
+        }
+        engine
+            .try_dispatch(
+                RawInput::PointerUp { id, pos },
+                InstantMs(11 + i as u64 * 2),
+                false,
+            )
+            .unwrap();
+    }
+    // A solid and gradient can each override the other.
+    let solid = Slider::parts()
+        .track(PartStyle::new().solid(Rgb565::new(0, 0, 0)))
+        .resolved();
+    assert_eq!(STYLE.resolved().merge(solid).fill(WidgetPart::Track), None);
+    assert_eq!(
+        solid.merge(STYLE.resolved()).fill(WidgetPart::Track),
+        Some(&SCALE)
+    );
+}
+
+#[test]
 fn radial_tracks_share_native_slider_values_and_keep_the_full_turn_seam() {
     use liuli::core::paint::PaintCmd;
-    use liuli_widgets::{GaugeDial, GaugeSpec, SliderTrack};
+    use liuli_widgets::{GaugeDial, SliderTrack};
 
     const ARC: Key = Key(41);
     const LINE: Key = Key(42);
     const GAUGE: Key = Key(43);
+    const TRACK: Rgb565 = Rgb565::new(4, 8, 12);
+    const INDICATOR: Rgb565 = Rgb565::new(30, 56, 8);
+    const DIAL_THEME: Theme = Theme {
+        parts: Theme::DARK
+            .parts
+            .merge(Gauge::parts().track(PartStyle::new().solid(TRACK).thickness(7))),
+        ..Theme::DARK
+    };
     const RING: SliderTrack = SliderTrack::arc(-90, 360);
     struct Screen;
     page! { page DIALS(ROOT) {
         inputs: Fields;
-        theme: Theme::DARK;
+        theme: DIAL_THEME;
         Column {
             Slider(ARC) {
                 track: if open { &SliderTrack::LINEAR } else { &RING };
@@ -55,11 +427,10 @@ fn radial_tracks_share_native_slider_values_and_keep_the_full_turn_seam() {
                 changed(v) => Msg::Level(v);
             }
             liuli_widgets::dsl::Gauge(GAUGE) {
-                spec: GaugeSpec {
-                    dial: &const { GaugeDial::new(45, -360) },
-                    min: 0, max: 100, value: 50, diameter: 64, ticks: 8,
-                    label: TextRef::Static("RPM"),
-                };
+                indicator.color: INDICATOR;
+                dial: &const { GaugeDial::new(45, -360) };
+                value: 50; diameter: 64; ticks: 8; label: TextRef::Static("RPM");
+                transition: 120ms Linear;
             }
         }
     }}
@@ -109,6 +480,8 @@ fn radial_tracks_share_native_slider_values_and_keep_the_full_turn_seam() {
         PaintCmd::Arc {
             start_deg: 45,
             sweep_deg: -360,
+            color: TRACK,
+            width: 7,
             ..
         }
     )));
@@ -117,6 +490,8 @@ fn radial_tracks_share_native_slider_values_and_keep_the_full_turn_seam() {
         PaintCmd::Arc {
             start_deg: 45,
             sweep_deg: -180,
+            color: INDICATOR,
+            width: 7,
             ..
         }
     )));
@@ -226,7 +601,7 @@ fn widget_slots_and_reusable_fragments_share_keys_values_and_actions() {
             inputs: Fields;
             theme: Theme::DARK;
             Accessories {
-                trailing: slot! {
+                trailing: {
                     if open {
                         let level = ui.text_fmt(format_args!("{}", model.level))?;
                         let selected = model.selected;
@@ -241,10 +616,10 @@ fn widget_slots_and_reusable_fragments_share_keys_values_and_actions() {
             liuli_widgets::dsl::VirtualList {
                 keys: [Key(70), Key(71), Key(72)]; count: 1000;
                 viewport: 48; offset: 0; row_height: core::num::NonZeroU16::new(16).unwrap();
-                row: slot! { |index| from |key: Key| key.0.checked_sub(row_key(0).0).map(|v| v / 8).filter(|i| *i < 1000);
+                row: { |index| from |key: Key| key.0.checked_sub(row_key(0).0).map(|v| v / 8).filter(|i| *i < 1000);
                     Accessories(row_key(index)) {
                         leading: slot! { Button { height: Px(16); text: "Row {index}"; activated => Msg::Select(index); } };
-                        trailing: slot! {};
+                        trailing: {};
                     }
                 };
             }
@@ -822,7 +1197,10 @@ fn named_native_nodes_use_fixed_tables_and_share_the_input_contract() {
     assert!(find(NodeKind::Toggle).props.checked());
     assert_eq!(find(NodeKind::Toggle).props.accent, Theme::DARK.accent);
     assert_eq!(find(NodeKind::ProgressBar).props.value, 45);
-    assert_eq!(find(NodeKind::Slider).props.pointer_capture(), PointerCaptureMode::Free);
+    assert_eq!(
+        find(NodeKind::Slider).props.pointer_capture(),
+        PointerCaptureMode::Free
+    );
     assert_eq!(find(NodeKind::Slider).props.value, 45);
     assert_eq!(find(NodeKind::Custom).props.value, 45);
     let action = |k, kind| {

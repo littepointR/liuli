@@ -760,7 +760,7 @@ fn reconcile_prepare<M: TextMeasurer>(
             && active.sparklines.slice(op.series) != candidate.sparklines.slice(np.series);
 
         let timing_changed = old.motion_ms != node.motion_ms
-            || old.motion.curve(&active.curves) != node.motion.curve(&candidate.curves)
+            || old.motion.profile(&active.curves) != node.motion.profile(&candidate.curves)
             || op.anim_easing() != np.anim_easing()
             || {
                 #[cfg(feature = "interactions")]
@@ -938,40 +938,48 @@ fn reconcile_prepare<M: TextMeasurer>(
         }
         if !binding_changed
             && timing_changed
-            && c_node.motion_ms > 0
             && let Some(target) = anims.active_target(node_key, AnimProp::Style)
+            && old.transition_timing(old.motion.state(), target, &active.curves)
+                != c_node.transition_timing(c_node.motion.state(), target, &candidate.pools.curves)
         {
+            let timing =
+                c_node.transition_timing(c_node.motion.state(), target, &candidate.pools.curves);
             anims.start_with_curve(
                 node_key,
                 AnimProp::Style,
                 target,
                 target,
                 now,
-                c_node.motion_ms.into(),
+                timing.duration_ms.into(),
                 old_vis_rect,
-                anim_easing,
-                c_node.motion.curve(&candidate.pools.curves),
+                timing.easing,
+                timing.curve,
             );
         }
         #[cfg(feature = "interactions")]
-        if timing_changed && c_node.motion_ms > 0 && !new_mask.is_empty() {
-            for prop in [
-                AnimProp::StatePressed,
-                AnimProp::StateChecked,
-                AnimProp::StateFocused,
-                AnimProp::StateValue,
+        if timing_changed && !new_mask.is_empty() {
+            use crate::view::MotionState;
+            for (prop, state) in [
+                (AnimProp::StatePressed, MotionState::Pressed),
+                (AnimProp::StateChecked, MotionState::Checked),
+                (AnimProp::StateFocused, MotionState::Focused),
+                (AnimProp::StateValue, MotionState::Value),
             ] {
-                if let Some(target) = anims.active_target(node_key, prop) {
+                if let Some(target) = anims.active_target(node_key, prop)
+                    && old.transition_timing(state, target, &active.curves)
+                        != c_node.transition_timing(state, target, &candidate.pools.curves)
+                {
+                    let timing = c_node.transition_timing(state, target, &candidate.pools.curves);
                     anims.start_with_curve(
                         node_key,
                         prop,
                         target,
                         target,
                         now,
-                        c_node.motion_ms.into(),
+                        timing.duration_ms.into(),
                         old_vis_rect,
-                        anim_easing,
-                        c_node.motion.curve(&candidate.pools.curves),
+                        timing.easing,
+                        timing.curve,
                     );
                 }
             }
