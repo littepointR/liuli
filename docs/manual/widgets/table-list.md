@@ -67,7 +67,7 @@ page! { interactions(m) {
 ```
 @tab 自适应高度与变高虚化
 ```rust
-// 1. 静态传入固定视口高度的 virtual_list（搭配 VirtualRows 静态规划最大容量）
+// 1. 静态传入固定视口高度的 VirtualList（搭配 VirtualRows 静态规划最大容量）
 VirtualList {
     keys: [Key(500), Key(501), Key(502)];
     count: 1000; row_height: NonZeroU16::new(36).unwrap();
@@ -141,7 +141,7 @@ DataTable {
 
 | 接口或类型 | 职责 | 参数与约束 |
 |---|---|---|
-| `virtual_list` / `virtual_list_with_policy` / `virtual_list_fill` / `VirtualListState` | 固定行高千条列表虚化与滚动/焦点状态器 | `virtual_list_fill` 配合 `VirtualListState::sync_layout` 自适应父容器高度；静态容量由 `VirtualRows::<RECORDS, HEIGHT, VIEWPORT>` 推导 |
+| `VirtualList` / `virtual_list_fill` / `VirtualListState` | 固定行高千条列表虚化（可选 `.policy(...)` / `policy:`）与滚动/焦点状态器 | `virtual_list_fill` 配合 `VirtualListState::sync_layout` 自适应父容器高度；静态容量由 `VirtualRows::<RECORDS, HEIGHT, VIEWPORT>` 推导 |
 | `variable_virtual_list` / `variable_virtual_list_fill` / `HeightCache` | 支持不等高条目的 `O(log N)` Fenwick 树虚化 | `variable_virtual_list_fill` 配合 `VirtualListState::sync_layout` 自适应父容器高度，配合 `App::on_scroll` 与 `App::on_scroll_update` (`ScrollPhysics`) |
 | `data_table` / `TableColumn` / `data_table_row_action` | 多列表头、斑马行表格与行激活解码 | 为表头和各行保留连续 `base_key + stride * row` 区间，`data_table_row_action` 解码行索引 |
 | `SelectableTable` / `selectable_table!` (`output-routing`) | 将整张表的行与单元格绑定到同一选中字段 | 换选时通过 `Output::when_key_changes` 仅重算旧行与新行输出 |

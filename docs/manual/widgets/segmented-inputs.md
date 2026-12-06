@@ -40,7 +40,7 @@ page! { page NETWORK(Key(1)) {
     theme: Theme::DARK;
     Column {
         gap: 6;
-        PinInputSized(Key(110)) {
+        PinInput(Key(110)) {
             state: &model.pin; width: Fill; height: 28;
             output: &PIN_OUT;
         }
@@ -69,7 +69,7 @@ page! { interactions(m) {
 ```
 @tab Rust 构建器
 ```rust
-pin_input(ui.raw(), Key(110), &model.pin, Length::Fill(1), theme)?;
+PinInput::new(&model.pin, Length::Fill(1)).show(ui.raw(), Key(110), theme)?;
 ipv4_input(ui.raw(), Key(111), model.ip, Length::Fill(1), theme)?;
 hex_input(ui.raw(), Key(112), model.reg, Length::Fill(1), theme)?;
 
@@ -105,14 +105,14 @@ fn paint_model(m: &Model, k: Key, p: &StoredProps, c: &mut WidgetCanvas<'_>) -> 
 ### 特殊属性与语义约束
 
 - **多段复合输入角色 (`segments`)**：三类控件底层均设置多段 `InputSpec`（`segments` 分别对应 PIN 候选与格位、`Ipv4` 4 段、`Hex` 2/4/8 半字节），使旋钮确认键自动推进分段并在末段退出编辑态、五向键支持左右换段与上下改值；做字段级局部刷新时可通过 `LeafUpdate::new().revision(...).segment(...)` 只重算并高亮变更分段。
-- **`PinInputState::<N>` 与窄屏字号**：泛型 `N` 控制 `4..=8` 位密码长度，构造参数决定是否掩码隐藏；`pin_input_sized` 显式指定总高度；`128 px` 窄屏建议配合 `paint_pin_input_with_caption` 传入 `FontId::Small12` 防止数字键盘标签溢出；`back(Some(KEY))` 可优先拦截返回键实现退格清空。
+- **`PinInputState::<N>` 与窄屏字号**：泛型 `N` 控制 `4..=8` 位密码长度，构造参数决定是否掩码隐藏；`PinInput` 可通过 `.height(h)` / `height:` 显式指定总高度；`128 px` 窄屏建议配合 `paint_pin_input_with_caption` 传入 `FontId::Small12` 防止数字键盘标签溢出；`back(Some(KEY))` 可优先拦截返回键实现退格清空。
 - **协议数值钳位**：`Ipv4InputState` 自动保证每段处于 `0..=255`；`HexInputState` 通过 `step_active_nibble(delta)` 按 `0x0..=0xF` 半字节回绕调整。
 
 ### 页面 DSL 语法
 
 ```rust
 PinInput(Key(110)) { state: &model.pin; width: Fill; }
-PinInputSized(Key(110)) { state: &model.pin; width: Fill; height: 28; }
+PinInput(Key(110)) { state: &model.pin; width: Fill; height: 28; }
 Ipv4Input(Key(111)) { state: model.ip; width: Fill; }
 HexInput(Key(112)) { state: model.reg; width: Fill; }
 ```
@@ -121,7 +121,7 @@ HexInput(Key(112)) { state: model.reg; width: Fill; }
 
 | 接口或类型 | 职责 | 参数与约束 |
 |---|---|---|
-| `PinInputState::<N>` / `pin_input` / `pin_input_sized` / `paint_pin_input` / `paint_pin_input_with_caption` | `4..=8` 位密码与掩码录入 | `PinInputState::<6>::new(true)` 开启脱敏掩码；`pin_input_sized` 显式指定高度；`_with_caption` 指定按键区字号 |
+| `PinInput` / `PinInputState::<N>` / `paint_pin_input` / `paint_pin_input_with_caption` | `4..=8` 位密码与掩码录入 | `PinInputState::<6>::new(true)` 开启脱敏掩码；`.height(h)` 显式指定高度；`_with_caption` 指定按键区字号 |
 | `Ipv4InputState` / `ipv4_input` / `paint_ipv4_input` | 四组 `0..=255` 网段录入 | 内置 `on_action` 与 `on_pointer` |
 | `HexInputState` / `hex_input` / `paint_hex_input` | `2`/`4`/`8` 位十六进制调试 | 额外提供 `step_active_nibble(delta)` |
 | `App::local_back` / `FontId::Small12` | 局部退格拦截与微屏小字号 | `128 px` 窄屏建议选用 `FontId::Small12` |

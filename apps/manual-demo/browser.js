@@ -103,8 +103,10 @@
     "Point", "Rgb565", "QrCode", "QrEcc", "FixedTextEditor", "ImeState", "WaveformBuffer",
     "SpinBoxState", "DatePickerState", "CalendarState", "TimePickerState",
     "DurationPickerState", "WeekdayRepeatState", "ChartAxisSpec", "ChartSeries",
-    "ThresholdBand", "ChartCursor", "DonutSlice", "HBarItem", "GaugeSpec", "Navigator",
-    "Tabs", "TabPage", "TabLayout", "Menu", "MenuState", "BottomSheet", "NavigationDrawer",
+    "ThresholdBand", "ChartCursor", "DonutSlice", "HBarItem", "Gauge", "Dialog", "FormRow",
+    "TreeRow", "Card", "SurfaceColumn", "Checkbox", "Dropdown", "PinInput", "DurationPicker",
+    "TextBox", "RichText", "SoftKeyboard", "VirtualList", "AnchoredPopover", "Navigator",
+    "Tabs", "TabController", "TabPage", "TabLayout", "Menu", "MenuState", "BottomSheet", "NavigationDrawer",
     "OverlayPresence", "PageTransition", "TransitionKind", "SurfaceSpec", "Material",
     "Compositor", "Projection", "FontId", "TextField", "RichTextOptions", "ScrollPolicy",
     "InitialFocusRing"
@@ -1724,7 +1726,7 @@
       scene: SCENES.SWITCH_CHECK,
       title: "滑动开关、复选与单选组",
       subtitle: "直接点按实屏内控件行或切换物理单色液晶对比",
-      code: 'ui.toggle_row(Key(11), Key(201), Key(101), TextRef::Static("自动同步"), m.toggle_a)?;\ncheckbox(ui.raw(), Key(103), TextRef::Static("锁定关键参数"), m.chk_a, theme)?;',
+      code: 'ui.toggle_row(Key(11), Key(201), Key(101), TextRef::Static("自动同步"), m.toggle_a)?;\nCheckbox::new("锁定关键参数", m.chk_a).show(ui.raw(), Key(103), theme)?;',
       buildControls: function (pane, api) {
         addPillGroup(pane, "快速键盘操作", [
           { label: "下移焦点", k: 0, active: true },
@@ -1766,7 +1768,7 @@
       scene: SCENES.DROPDOWN_ROLLER,
       title: "下拉菜单与居中放大滚筒",
       subtitle: "点击实屏左侧下拉或上下拨动右侧采样率滚筒",
-      code: 'dropdown(ui.raw(), [Key(102), Key(103), Key(104)], 110, &opts, m.dropdown, theme)?;\nroller(ui.raw(), Key(120), Length::Fill(1), 116, m.roller, theme)?;',
+      code: 'Dropdown::new(&opts, m.dropdown).show(ui.raw(), [Key(102), Key(103), Key(104)], 110, theme)?;\nroller(ui.raw(), Key(120), Length::Fill(1), 116, m.roller, theme)?;',
       buildControls: function (pane, api) {
         addPillGroup(pane, "焦点与滚轮调节", [
           { label: "切至下项", k: 0, active: true },
@@ -1798,7 +1800,7 @@
       scene: SCENES.SEGMENTED,
       title: "安全码、点分地址与十六进制输入",
       subtitle: "支持 PIN / IPv4 / Hex 三段格式直接点按选段与增量",
-      code: 'pin_input(ui.raw(), Key(101), &m.pin, Length::Fill(1), theme)?;\nipv4_input(ui.raw(), Key(102), m.ipv4, Length::Fill(1), theme)?;',
+      code: 'PinInput::new(&m.pin, Length::Fill(1)).show(ui.raw(), Key(101), theme)?;\nipv4_input(ui.raw(), Key(102), m.ipv4, Length::Fill(1), theme)?;',
       buildControls: function (pane, api) {
         addPillGroup(pane, "切换目标分段", [
           { label: "下一分段 / 字段", k: 0, active: true },
@@ -1847,7 +1849,7 @@
       scene: SCENES.TEXTBOX_IME,
       title: "文本编辑与中文拼音 / T9 软键盘",
       subtitle: "点击实屏软键盘拼写中文候选，或通过 liuli-web TextInput 文本桥直接写入",
-      code: 'text_box_with_focus(r.raw(), Key(101), &m.ime_ctrl.editor, "input...", true, t)?;\nsoft_keyboard(c.raw(), Key(102), &m.ime_ctrl.ime, 132, t)?;',
+      code: 'TextBox::new(&m.ime_ctrl.editor, "input...").active(true).show(r.raw(), Key(101), t)?;\nSoftKeyboard::new(&m.ime_ctrl.ime, 132).show(c.raw(), Key(102), t)?;',
       buildControls: function (pane, api) {
         addPillGroup(pane, "liuli-web 文本桥注入 (TextInput)", [
           { label: "提交 \"OK\"", kind: "commit", val: "OK", active: true },
@@ -1873,7 +1875,7 @@
       scene: SCENES.GAUGE,
       title: "表盘、报警分段弧与无重排加载圈",
       subtitle: "由 Real Timer Tick 按帧驱动指针扫动与加载旋转",
-      code: 'ui.gauge(Key(101), spec)?;\npaint_segmented_arc_gauge(segs, 10, 6, 8, "LOAD", props, canvas)?;',
+      code: 'ui.gauge(Key(101), Gauge::new(m.gauge_val).diameter(86).label("RPM"))?;\npaint_segmented_arc_gauge(segs, 10, 6, 8, "LOAD", props, canvas)?;',
       buildControls: null
     });
   }
@@ -1917,7 +1919,7 @@
       scene: SCENES.TABLE_LIST,
       title: "千条虚化列表与多列表格",
       subtitle: "千行虚化模式保持固定视口槽位计数，节点永远低位锁定",
-      code: 'virtual_list_with_policy(c.raw(), keys, 1000, rh, offset, vp, ScrollPolicy::FREE, |list, idx| ...)?;',
+      code: 'VirtualList::new(1000, rh, offset, vp).policy(ScrollPolicy::FREE).show(c.raw(), keys, |list, idx| ...)?;',
       buildControls: function (pane, api) {
         addPillGroup(pane, "展示形态", [
           { label: "千行虚化列表", a: 1, active: true },
@@ -1935,7 +1937,7 @@
       scene: SCENES.TABS_NAV,
       title: "多页标签栏与页面路由栈",
       subtitle: "点击实屏顶部页签切换视图，触发压栈详情或出栈归位",
-      code: 'tab_strip(c.raw(), Key(100), &items, active_key, TabLayout::Scroll, theme)?;',
+      code: 'Tabs::new(&items, active_key).layout(TabLayout::Scroll).show(c.raw(), Key(100), theme)?;',
       buildControls: null
     });
   }
@@ -1956,7 +1958,7 @@
       scene: SCENES.HMI,
       title: "工业表单、树形视图、向导与硬键栏",
       subtitle: "直接点击实屏表单开关、树折叠节与步进向导触发局部重绘",
-      code: 'form_row(...)?; accordion_header(...)?; tree_row(...)?; softkey_bar(...)?;',
+      code: 'FormRow::new("Sample").show(...)?; accordion_header(...)?; TreeRow::new("Bus").show(...)?; softkey_bar(...)?;',
       buildControls: null
     });
   }

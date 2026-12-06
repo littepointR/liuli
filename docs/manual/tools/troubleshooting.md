@@ -26,7 +26,7 @@
 
 | 错误枚举与变体 | 触发原因 | 修复对策 |
 |---|---|---|
-| `BuildError::Nodes` / `ItemLimit` | 建树节点超出 `LIULI_MAX_NODES` 或列表限制 | 改用 `virtual_list`；互斥页用 `ui.variant`；重跑 `--plan-only` |
+| `BuildError::Nodes` / `ItemLimit` | 建树节点超出 `LIULI_MAX_NODES` 或列表限制 | 改用 `VirtualList`；互斥页用 `ui.variant`；重跑 `--plan-only` |
 | `BuildError::Depth` / `CustomChildren` | 嵌套超过 `LIULI_MAX_DEPTH` 或自定义子项过多 | 减少无效包裹容器并扁平化层级 |
 | `BuildError::TextBytes` / `TextSlots` | 动态文字缓冲超出 `LIULI_MAX_TEXT_BYTES` | 固定文案改传 `TextRef::Static("...")` |
 | `BuildError::Commands` | 绘制队列命令超过 `LIULI_MAX_COMMANDS` | 减少高频碎点描画或放大 `LIULI_MAX_COMMANDS` |

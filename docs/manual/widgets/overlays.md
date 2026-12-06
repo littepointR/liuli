@@ -63,14 +63,18 @@ page! { page WORKSPACE(Key(1)) {
                 portal_key: Key(720);
                 anchor: AnchorSpec::new(Key(11), AnchorPlacement::BottomStart);
                 max_width: 220;
-                f: slot! { Label { text: "边缘自动翻转提示"; } };
+                content: slot! { Label { text: "边缘自动翻转提示"; } };
             }
         }
 
         // 4. 退场动画托管模态确认框与自动消失 Toast（Modal + apply）
         if model.overlay_slot.is_mounted() {
-            DialogWithPresence {
-                keys: DLG_KEYS; spec: DialogSpec::confirm("重启", "取消").with_title("恢复设置").destructive(true);
+            Dialog {
+                keys: DLG_KEYS;
+                title: "恢复设置";
+                confirm: "重启";
+                cancel: "取消";
+                destructive: true;
                 presence: model.overlay_slot.presence();
             } => |ev| DLG_KEYS.resolve(ev).map(|o| match o {
                 DialogOutcome::Confirm => Msg::Reset,
@@ -121,18 +125,15 @@ model.sheet.view_responsive(ui.raw(), [Key(700), Key(701), Key(702)], theme, |pa
     ThemedUi::new(panel, theme).title(Key(703), TextRef::Static("高级参数面板"))
 })?;
 
-anchored_popover(ui.raw(), Key(720), AnchorSpec::new(Key(10), AnchorPlacement::BottomStart), 220, theme, |p| ...)?;
-// 自定义关闭策略：anchored_popover_with_policy(..., OverlayPolicy::Modal, ...)
+AnchoredPopover::new(AnchorSpec::new(Key(10), AnchorPlacement::BottomStart), 220)
+    .show(ui.raw(), Key(720), theme, |p| ...)?;
+// 自定义关闭策略：.policy(OverlayPolicy::Modal)
 if let Some(modal) = model.overlay_slot.rendered() {
-    dialog_with_presence(
-        ui.raw(),
-        DLG_KEYS,
-        DialogSpec::confirm("重启", "取消")
-            .with_title("恢复设置")
-            .destructive(true),
-        model.overlay_slot.presence(),
-        theme,
-    )?;
+    Dialog::confirm("重启", "取消")
+        .title("恢复设置")
+        .destructive(true)
+        .presence(model.overlay_slot.presence())
+        .show(ui.raw(), DLG_KEYS, theme)?;
 }
 if let Some(txt) = model.toast.current() {
     ui.raw().overlay(
@@ -149,7 +150,7 @@ if let Some(txt) = model.toast.current() {
         },
     )?;
 }
-// 另提供：dialog / SwipeDismiss / apply_modal_backdrop_scale
+// 另提供：Dialog::component / SwipeDismiss / apply_modal_backdrop_scale
 ```
 :::
 
@@ -184,14 +185,14 @@ fn resolve_layout(m: &mut Model, cx: &mut LayoutContext<'_>) -> bool {
 ```rust
 Modal(K_MODAL) { overlay_policy: OverlayPolicy::LightDismiss; dismissed => Msg::Close; ... }
 
-Dialog { keys: DLG_KEYS; spec: spec; }
-DialogWithPresence { keys: DLG_KEYS; spec: spec; presence: p; }
+Dialog { keys: DLG_KEYS; title: "恢复设置"; confirm: "重启"; cancel: "取消"; }
+Dialog { keys: DLG_KEYS; title: "恢复设置"; confirm: "重启"; cancel: "取消"; presence: p; }
 Toast(K_TOAST) { text: txt; }
 AnchoredPopover {
-    portal_key: K_POP; anchor: spec; max_width: 220; f: slot! { ... };
+    portal_key: K_POP; anchor: spec; max_width: 220; content: slot! { ... };
 }
-AnchoredPopoverWithPolicy {
-    portal_key: K_POP; policy: OverlayPolicy::Modal; anchor: spec; max_width: 220; f: slot! { ... };
+AnchoredPopover {
+    portal_key: K_POP; policy: OverlayPolicy::Modal; anchor: spec; max_width: 220; content: slot! { ... };
 }
 Column(K_BODY) {
     apply: liuli_widgets::apply_modal_backdrop_scale(perm, 920);
@@ -204,6 +205,6 @@ Column(K_BODY) {
 |---|---|---|
 | `BottomSheet::<DETENTS>` / `SpringDetents` / `apply_modal_backdrop_scale` | 弹簧多停驻底部抽屉与背景缩放 | 支持 `from_permille` / `with_relative_detents` / `with_max_width` / `with_backdrop_scale` / `apply_backdrop_scale` / `view_responsive`，手柄支持 `LockY` 拖拽与 `Adjust` |
 | `NavigationDrawer` / `DrawerSide` / `SwipeDismiss` / `SwipeDirection` / `SwipeMode` / `SwipeBack` | 断点侧栏、滑动消除/露卡与边缘滑返控制器 | `responsive_width` 宽于断点自动切换为固定侧栏；`SwipeBack` 支持 LTR/RTL 边缘抢占、比例阈值与未达标弹簧回弹 |
-| `anchored_popover` / `anchored_popover_with_policy` / `AnchorSpec` | 防裁切自动翻转浮窗 | 可配 `Modal` / `LightDismiss` / `Modeless` 策略 |
-| `dialog` / `dialog_with_presence` / `dialog_component` / `DialogSpec` / `DialogKeys` / `DialogOutcome` | 统一居中对话框（标题/正文/危险确认）与动作解码 | 自动夹紧至视口，声明式树使用 `dialog_component` |
+| `AnchoredPopover` / `AnchorSpec` | 防裁切自动翻转浮窗 | 默认 `LightDismiss`，可通过 `.policy(...)` / `policy:` 指定 `Modal` / `Modeless` |
+| `Dialog` / `Dialog::component` / `DialogKeys` / `DialogOutcome` | 统一居中对话框（标题/正文/危险确认/可选退场 `presence`）与动作解码 | 自动夹紧至视口，声明式树使用 `Dialog::component` |
 | `OverlayPresence` / `OverlaySlot::<K>` / `ToastController` / `toast` | 互斥模态排队切换与定时自动消失提示 | `OverlaySlot` 在退出过渡完成后再激活下一个模态，防 `NestedModal` |

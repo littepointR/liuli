@@ -53,14 +53,14 @@ page! { page SETTINGS(Key(1)) {
         // 2. 整行开关、复选框、单选钮与互斥选择器
         ToggleRow {
             row_key: Key(20); label_key: Key(200); toggle_key: Key(21);
-            label: TextRef::Static("蜂鸣提示"); checked: model.beep;
+            label: "蜂鸣提示"; checked: model.beep;
         } => |ev| (ev.key == Key(21) && matches!(ev.kind, ActionKind::Activate | ActionKind::Toggle)).then_some(Msg::ToggleBeep);
-        CheckboxEnabled(Key(22)) {
-            label: TextRef::Static("记住校准参数"); checked: model.remember; enabled: model.unlocked;
+        Checkbox(Key(22)) {
+            label: "记住校准参数"; checked: model.remember; enabled: model.unlocked;
             activated => Msg::ToggleRemember;
         }
         Radio(Key(23)) {
-            label: TextRef::Static("自动量程"); selected: model.mode == 0;
+            label: "自动量程"; selected: model.mode == 0;
             activated => Msg::SetMode(0);
         }
         Selector(Key(24)) {
@@ -75,7 +75,7 @@ page! { page SETTINGS(Key(1)) {
 let mut ui = ThemedUi::new(root, theme);
 ui.toggle_row(Key(20), Key(200), Key(21), TextRef::Static("蜂鸣提示"), model.beep)?;
 ui.toggle(Key(25), model.fast_mode)?;
-checkbox(ui.raw(), Key(22), TextRef::Static("记住校准参数"), model.remember, theme)?;
+Checkbox::new("记住校准参数", model.remember).show(ui.raw(), Key(22), theme)?;
 radio(ui.raw(), Key(23), TextRef::Static("自动量程"), model.mode == 0, theme)?;
 selector(
     ui.raw(),
@@ -107,7 +107,7 @@ fn paint_model(_m: &Model, key: Key, props: &StoredProps, canvas: &mut WidgetCan
 ### 特殊属性与语义约束
 
 - **原生 Toggle 语义**：默认携带 `InputSpec::TOGGLE`，点击或按确认触发 `ActionKind::Toggle`；由模型字段更新 `checked` 时绝不反向派发 `toggled`。静态开关支持局部属性提交，带 `state_motion` 的开关在切换时通过完整提交启动滑块过渡；可用 `ComponentParts::with_toggle` 定制轨道/滑块部件。
-- **自绘单双选与互斥权责**：`checkbox`、`inputs::checkbox_enabled` 与 `radio` 在默认 `widget-behaviors` 下自完备绘制；`radio` 与 `selector` 的单选互斥均由应用模型保证（按激活键更新选中项）。`inputs::checkbox_enabled` 在 `enabled: false` 时自动降低对比并跳过焦点环。
+- **自绘单双选与互斥权责**：`Checkbox` 与 `radio` 在默认 `widget-behaviors` 下自完备绘制；`radio` 与 `selector` 的单选互斥均由应用模型保证（按激活键更新选中项）。`Checkbox` 传入 `.enabled(false)` / `enabled: false;` 时自动降低对比并跳过焦点环。
 - **键区预留**：`toggle_row` 需分别传入行容器 `row_key`、说明标签 `label_key` 与内部开关 `toggle_key`；`selector` 的事件来自选项自身的 `Key`。
 
 ### 页面 DSL 语法
@@ -117,11 +117,9 @@ fn paint_model(_m: &Model, key: Key, props: &StoredProps, canvas: &mut WidgetCan
 Toggle(KEY) { checked: armed; toggled => Msg::Toggle; } // 或 output: &ARM_SWITCH;
 
 // 命名参数组合控件
-Checkbox(K) { label: TextRef::Static("启用"); checked: flag; }
-CheckboxEnabled(K) {
-    label: TextRef::Static("锁定"); checked: flag; enabled: can_edit;
-}
-Radio(K) { label: TextRef::Static("选项"); selected: on; }
+Checkbox(K) { label: "启用"; checked: flag; }
+Checkbox(K) { label: "锁定"; checked: flag; enabled: can_edit; }
+Radio(K) { label: "选项"; selected: on; }
 Selector(K_GRP) { items: ITEMS; selected: cur_key; } => decode;
 ```
 
@@ -130,6 +128,6 @@ Selector(K_GRP) { items: ITEMS; selected: cur_key; } => decode;
 | 接口或类型 | 职责 | 参数与约束 |
 |---|---|---|
 | `ThemedUi::toggle_row` / `toggle` | 声明整行或独立滑动开关 | 响应 `ActionKind::Toggle` 与 `Activate` |
-| `checkbox` / `inputs::checkbox_enabled` / `ThemedUi::checkbox` | 声明带文本或带启用受控的复选框 | 默认 `widget-behaviors` 自动绘制；无该特性时在 `paint_model` 调用 `paint_checkbox` |
+| `Checkbox` / `ThemedUi::checkbox` | 声明带文本与可选禁用态（`.enabled(bool)`）的复选框 | 默认 `widget-behaviors` 自动绘制；无该特性时在 `paint_model` 调用 `paint_checkbox` |
 | `radio` / `paint_radio` | 声明并绘制互斥单选圆钮 | 多选一互斥逻辑由应用层状态保证 |
 | `selector` | 声明一组垂直互斥选择按钮 | `(ui, key, items, selected_key, theme)` |

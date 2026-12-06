@@ -32,7 +32,7 @@
 
 页面示例使用 `use liuli_widgets::dsl::*;` 导入控件名。
 
-`RichText` 和 `RichTextWithInput` 的 `height: 0` 表示按内容测量。默认的 `widget-behaviors` 提供测量函数；关闭它时，传入显式像素高度，或在应用中实现 `measure_custom`。
+`RichText` 省略 `height:`（或 `height: 0`）表示按内容测量。默认的 `widget-behaviors` 提供测量函数；关闭它时，传入显式像素高度，或在应用中实现 `measure_custom`。
 
 :::tabs
 @tab 页面 DSL
@@ -54,8 +54,8 @@ page! { page STATUS_TEXT(Key(1)) {
             ellipsis: EllipsisMode::End;
             fg: if overload { theme.danger } else { theme.text };
         }
-        // 2. 富文本（含超链接点击）：使用 rich_text_with_input 声明 InputSpec::TAP
-        RichTextWithInput(Key(300)) {
+        // 2. 富文本（含超链接点击）：通过 input: 声明 InputSpec::TAP
+        RichText(Key(300)) {
             width: Fill; height: 44; input: InputSpec::TAP;
         }
         // 3. 溢出跑马灯标签
@@ -100,7 +100,10 @@ if let Some(link) = m.link_press.on_pointer(
 ```
 @tab 跑马灯与 Rust 构建器
 ```rust
-rich_text_with_input(ui.raw(), Key(300), Length::Fill(1), 44, InputSpec::TAP, theme)?;
+RichText::new(Length::Fill(1))
+    .height(44)
+    .input(InputSpec::TAP)
+    .show(ui.raw(), Key(300), theme)?;
 
 let mut marquee = Marquee::new().with_mode(MarqueeMode::OnFocus).with_pause_ms(600);
 marquee.set_focused(true, now);
@@ -115,7 +118,7 @@ marquee_label(ui.raw(), Key(301), theme.caption().text(long_text), &marquee)?;
 ### 特殊属性与语义约束
 
 - **原生 `Label` 与文本排版属性**：支持 `text`（`"{field:>3}"` 订阅及 `{{`/`}}` 字面转义）、`font`、`text_align`、`wrap`（`WrapMode`）、`ellipsis`（`EllipsisMode`）、`max_lines`、`fit_font`（单行自动降字号防裁切）、`line_spacing`、`letter_spacing`、`underline`、`strikethrough`、`text_gamma`、`subpixel`；单行且不含结构改变时自动走局部属性提交。
-- **富文本输入权限与零重建命中**：`rich_text` 默认 `InputSpec::READ_ONLY`；带 `with_link(id)` 超链接时必须使用 `rich_text_with_input(..., InputSpec::TAP)`（附加 `.with_focusable(true)` 后可同时响应按键/旋钮 `Activate`）。推荐在模型中持有 `RichTextInteraction<LINKS>`，在绘制阶段同步缓存全部分段链接矩形并在指针回调中直接命中，无需重复构造 `TextSpan` 与 `FontSet`。
+- **富文本输入权限与零重建命中**：`RichText` 默认 `InputSpec::READ_ONLY`；带 `with_link(id)` 超链接时需指定 `.input(InputSpec::TAP)` / `input: InputSpec::TAP;`（附加 `.with_focusable(true)` 后可同时响应按键/旋钮 `Activate`）。推荐在模型中持有 `RichTextInteraction<LINKS>`，在绘制阶段同步缓存全部分段链接矩形并在指针回调中直接命中，无需重复构造 `TextSpan` 与 `FontSet`。
 - **跑马灯休眠守则**：`marquee_label` 强制锁定 `max_lines = 1`；文本未溢出视口或处于静止/减弱动效模式时不会安排定时器，保持零唤醒功耗。
 
 ### 页面 DSL 语法
@@ -126,7 +129,7 @@ Label(KEY) {
     ellipsis: EllipsisMode::End; wrap: WrapMode::Word; fit_font: true;
 }
 RichText(Key(300)) { width: Fill; height: 44; }
-RichTextWithInput(Key(300)) { width: Fill; height: 44; input: InputSpec::TAP; }
+RichText(Key(300)) { width: Fill; height: 44; input: InputSpec::TAP; }
 MarqueeLabel(Key(301)) { props: caption_props; marquee: &m.marquee; }
 ```
 
@@ -136,7 +139,7 @@ MarqueeLabel(Key(301)) { props: caption_props; marquee: &m.marquee; }
 |---|---|---|
 | `TextSpan` | 富文本片段构造与样式链 | `new`/`badge`/`icon`；`with_font`/`with_color`/`with_bold`/`with_underline`/`with_strikethrough`/`with_bg`/`with_border`/`with_icon`/`with_link` |
 | `RichTextOptions` | 折行、对齐与省略号策略 | `with_max_lines` / `with_line_gap` / `with_align` / `with_wrap` / `with_rtl`（单色自动继承） |
-| `rich_text` / `rich_text_with_input` | 挂载纯展示文本或显式指定输入角色 | 触摸链接使用 `InputSpec::TAP`。加上 `.with_focusable(true)` 可同时接收键盘或旋钮的 `Activate`；应用选择默认链接。整块确认可用 `InputSpec::TRIGGER` |
+| `RichText` | 挂载纯展示文本或通过 `.input(...)` 指定输入角色（`.height(h)` 可选，默认 0 按内容测量） | 触摸链接使用 `InputSpec::TAP`。加上 `.with_focusable(true)` 可同时接收键盘或旋钮的 `Activate`；应用选择默认链接。整块确认可用 `InputSpec::TRIGGER` |
 | `RichTextLinkPress::on_pointer` | 接收按下、移动、释放及取消，在同一链接完成点击时返回编号 | 每个控件保存独立状态，按事件携带的方向和实际尺寸命中当前排版 |
 | `RichTextInteraction` | 绘制时缓存所有链接矩形并在点击时直接命中（支持 `WidgetParts`） | 无需在指针回调中重建 `TextSpan` 与 `FontSet` |
 | `paint_rich_text` / `paint_rich_text_with` | 片段绘制 | 动态变化时调 `ui.set_custom_rev` 触发增量脏区 |

@@ -71,17 +71,17 @@ page! { interactions(m) {
 ```
 @tab 组合 Tabs 与路由栈
 ```rust
-// 在页面 DSL 中挂载组合 Tabs（只构建当前活动页，容量规划自动取全部分支最大需求）：
+// 在页面 DSL 中挂载组合 TabController（只构建当前活动页，容量规划自动取全部分支最大需求）：
 TabbedPages {
     keys: [Key(1), Key(2)]; model: model;
-    tabs: &liuli_widgets::Tabs::new(PAGES, model.active_tab)?
+    tabs: &liuli_widgets::TabController::new(PAGES, model.active_tab)?
         .with_policy(TabsPolicy::CYCLIC_PANEL.with_activation(TabActivation::OnConfirm));
 } => |ev| {
-        liuli_widgets::Tabs::new(PAGES, model.active_tab).ok().and_then(|t| t.selection(ev)).map(Msg::SelectTab)
+        liuli_widgets::TabController::new(PAGES, model.active_tab).ok().and_then(|t| t.selection(ev)).map(Msg::SelectTab)
     };
 
-// 或者单独挂载页签条（tabs / tab_strip）：
-TabStrip(Key(5)) {
+// 或者单独挂载页签条（Tabs，可选 layout 默认 Scroll）：
+Tabs(Key(5)) {
     items: &[(Key(10), TextRef::Static("总览")), (Key(11), TextRef::Static("参数"))];
     selected: model.selected_key;
     layout: TabLayout::Wrap { max_rows: 2 };
@@ -95,10 +95,10 @@ model.local_state.retain(|page, _k| page == cur_page_id);
 ```
 @tab Rust 构建器
 ```rust
-let tabs = Tabs::new(PAGES, model.active_tab)?
+let tabs = TabController::new(PAGES, model.active_tab)?
     .with_policy(TabsPolicy::CYCLIC_PANEL.with_activation(TabActivation::OnConfirm));
 tabs.view(ui.raw(), [Key(1), Key(2)], model, theme)?;
-// 亦提供快捷函数：tab_strip(...) / tabs(...) / Children::tab_panel(...)（或 liuli_widgets::components::tab_panel）
+// 亦提供独立页签条 Tabs::new(items, selected).layout(...).show(...) 与静态容量组件 components::tabs / components::tab_panel
 ```
 :::
 
@@ -109,7 +109,7 @@ tabs.view(ui.raw(), [Key(1), Key(2)], model, theme)?;
 ### 特殊属性与语义约束
 
 - **原生 `TabBar` / `Tab` / `TabPanel` 语义**：`TabBar` 默认使用 `FocusScope::GroupImmediateWrap`（整组页签在顺序焦点导航中作为单一停靠点，组内左右键切换）并接受 `tab_layout: TabLayout::{Scroll, Wrap { max_rows }, Columns(n)}`；`Tab` 默认 `InputSpec::TRIGGER` 并接受 `text`/`icon`/`checked`（通过 `ComponentParts::with_tab` + `IndicatorLayout`/`IndicatorShape`/`IndicatorMotion` 定制指示条）；`TabPanel` 通过 `active_tab: Key` 关联活动页签并承载跨页焦点/滚动记忆。
-- **`Tabs` 唯一性与懒建造**：`Tabs::new(PAGES, active)` 检查组内业务 ID 与控件 `Key` 唯一性，重复时原子返回 `BuildError::DuplicateKey`。`TabLayout::Columns(n)` 均分栏宽，`Wrap { max_rows }` 超出后自动退回单行横滚。
+- **`TabController` 唯一性与懒建造**：`TabController::new(PAGES, active)` 检查组内业务 ID 与控件 `Key` 唯一性，重复时原子返回 `BuildError::DuplicateKey`。`TabLayout::Columns(n)` 均分栏宽，`Wrap { max_rows }` 超出后自动退回单行横滚。
 - **零堆栈与页局部状态回收**：`Navigator<R, N>` 始终保留根页；`KeyedState<T, N>` 超容量返回 `StateCapacity`，在销毁或退栈后应及时调用 `retain` 清理条目。
 
 ### 页面 DSL 语法
@@ -122,14 +122,14 @@ TabBar(K_BAR) {
 TabPanel(K_PANEL) { active_tab: active_key; /* 当前内容页 */ }
 
 Tabs(K_TABS) { items: ITEMS; selected: sel; }
-TabStrip(K_TABS) { items: ITEMS; selected: sel; layout: TabLayout::Wrap { max_rows: 2 }; }
+Tabs(K_TABS) { items: ITEMS; selected: sel; layout: TabLayout::Wrap { max_rows: 2 }; }
 ```
 
 ### 接口与状态速查
 
 | 接口或类型 | 职责 | 参数与约束 |
 |---|---|---|
-| `Tabs::new` / `.with_policy` / `.view` / `.selection` | 统一声明页签表头与惰性面板 | 不同页签共享 `id` 或 `key` 返回 `BuildError::DuplicateKey` |
+| `TabController::new` / `.with_policy` / `.view` / `.selection` | 统一声明页签表头与惰性面板 | 不同页签共享 `id` 或 `key` 返回 `BuildError::DuplicateKey` |
 | `TabsPolicy` / `TabActivation` / `FocusScope` | 页签激活时机（`Immediate`/`OnConfirm`）、边界夹紧与面板焦点域 | `CYCLIC_PANEL`、`DIRECTIONAL_PANEL` 等由产品策略显式选定 |
-| `TabPage` / `TabLayout` / `tab_strip` / `tabs` / `components::tab_panel` | 三模式自适应页签构建函数 | `Scroll` / `Wrap` / `Columns(n)` 布局及静态容量辅助（面板容器亦可在 `Children::tab_panel` 挂载） |
+| `Tabs` / `TabPage` / `TabLayout` / `components::tabs` / `components::tab_panel` | 三模式自适应页签条构建器与静态容量辅助 | `Scroll` / `Wrap` / `Columns(n)` 布局（默认 `Scroll`）；面板容器亦可在 `Children::tab_panel` 挂载 |
 | `Navigator::<R, N>` / `RouteReturn` / `KeyedState` / `StateCapacity` | 定长零堆页面栈与页局部缓存 | 与 `App::page_id` / `is_tab_key` / `page_restore` / `on_page_committed` 联动；`KeyedState` 满时返回 `StateCapacity` |

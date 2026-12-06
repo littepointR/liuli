@@ -40,7 +40,7 @@ ui.variant(model.page, &[PageId::Dash, PageId::Settings, PageId::Diag]);
 
 // 并存弹层使用 ui.optional，纳入叠加并发上限：
 if ui.optional(model.confirm_open) {
-    dialog(ui, keys, spec, theme)?;
+    Dialog::confirm("确认", "取消").show(ui, keys, theme)?;
 }
 ```
 @tab 离线自动规划编译常量
@@ -64,7 +64,7 @@ page! { page PLANNED(ROOT) {
         }
         // 2. if / else 纳入叠加并发上限；bounded 列表按样本与 MAX 推导容量
         if confirm_open {
-            Dialog { keys: DLG_KEYS; spec: spec; }
+            Dialog { keys: DLG_KEYS; confirm: "确认"; cancel: "取消"; }
         }
         for id in rows.iter().copied() bounded(8, |i| SAMPLES[i]) {
             Label(Key(200 + id)) { text: "行 {id}"; }

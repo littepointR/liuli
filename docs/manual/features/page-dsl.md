@@ -189,7 +189,7 @@ page! { page PANEL(Key(1)) {
                 Button(Key(1000 + index)) { height: Px(24); text: "Row {index}"; activated => Msg::Select(index); }
             };
         }
-        Dialog { keys: DLG_KEYS; spec: spec; } => decode_dlg;
+        Dialog { keys: DLG_KEYS; title: "保存"; confirm: "确认"; cancel: "取消"; } => decode_dlg;
     }
 }}
 ```
@@ -252,7 +252,7 @@ ProgressBar(K_DOWNLOAD) {
 
 每个控件只接受它公开的部件：`Slider` 有 `track`、`indicator`、`knob`，`ProgressBar` 没有 `knob`。库或应用控件可以像 `liuli_widgets::dsl::Gauge` 那样公开同名的 `parts()` 类型入口及 `parts` 参数；页面仍写 `indicator.color: …;`。Rust 主题可以继续用类型化的 `parts()` 声明可复用的样式。
 
-仪表盘的最小用法是 `liuli_widgets::dsl::Gauge { value: load; }`。需要偏离默认的 `0..=100` 量程时加 `range: 20..=90;`；还可单独指定 `dial`、`diameter`、`ticks`、`label` 或 `transition`。`#[page_widget]` 的 `Option<T>` 参数允许省略，页面提供具体值时不用包 `Some(…)`。
+仪表盘的最小用法是 `liuli_widgets::dsl::Gauge { value: load; }`。需要偏离默认的 `0..=100` 量程时加 `range: 20..=90;`；还可单独指定 `dial`、`diameter`、`ticks`、`label` 或 `transition`。`#[page_widget]` 的 `Option<T>` 参数允许省略，页面提供具体值时不用包 `Some(…)`；`TextRef` 与 `Option<TextRef>` 参数可直接传字符串字面量（如 `title: "保存";`），不必手动包装 `TextRef::Static(…)`。
 
 `checked`、`pressed`、`focused` 可以声明过渡；`disabled`、`hovered`、`editing` 可以覆盖绘制属性。控件上的 `transition:` 给出默认节奏，状态块里的单行设置同时覆盖进入和退出，`{ enter: …; exit: …; }` 可以只覆盖一个方向。省略的方向继承控件设置，再继承主题；`theme` 显式选择主题。减少动画时直接呈现目标。`value` 是数值属性，平滑显示它时把 `transition:` 写在控件上。
 
@@ -320,4 +320,4 @@ ProgressBar(K_DOWNLOAD) {
 | 动画与定时器 | `animate(key) => &mut m.anim;`、`animate_with(visitor);`、`paint_only(key)`、`animation_change(key)`、`deadline(now)`、`timer(now)` | `paint_only`（`animation_paints_only`）可跳过动画布局重排；`animate_with` 适于委托多个子控制器批量注册 |
 
 > [!TIP]
-> 完整可运行参考：[设备应用模板](../../../templates/device-ui/src/lib.rs) · [页面 DSL 全特性消费者测试](../../../checks/capacity-consumer/tests/page_dsl.rs) · [75 个控件参数契约测试](../../../crates/widgets/tests/page_widgets.rs) · [SDK 页面 DSL 专节](../../sdk.md#页面-dsl节点绑定和动作)
+> 完整可运行参考：[设备应用模板](../../../templates/device-ui/src/lib.rs) · [页面 DSL 全特性消费者测试](../../../checks/capacity-consumer/tests/page_dsl.rs) · [页面控件参数契约测试](../../../crates/widgets/tests/page_widgets.rs) · [SDK 页面 DSL 专节](../../sdk.md#页面-dsl节点绑定和动作)

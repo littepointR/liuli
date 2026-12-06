@@ -44,8 +44,8 @@ page! { page PICKERS(Key(1)) {
     theme: Theme::DARK;
     Column {
         gap: 8;
-        // 1. 下拉选择（带退场存在状态时改用 dropdown_with_presence）
-        DropdownWithPresence {
+        // 1. 下拉选择（可选传入 presence 接入退场动画）
+        Dropdown {
             keys: [Key(50), Key(51), Key(52)];
             item_base_key: 1000;
             options: OPTS;
@@ -74,10 +74,8 @@ page! { interactions(m) {
 @tab Rust 构建器
 ```rust
 // Model: DropdownState::new(0), RollerState::new(&["115200", "921600", "2000000"], 1, true)
-dropdown(
-    ui.raw(), [Key(50), Key(51), Key(52)], 1000,
-    &["ST7789", "ILI9341", "SSD1306"], model.dd, theme,
-)?;
+Dropdown::new(&["ST7789", "ILI9341", "SSD1306"], model.dd)
+    .show(ui.raw(), [Key(50), Key(51), Key(52)], 1000, theme)?;
 
 roller(
     ui.raw(), Key(60), Length::Fill(1), 84,
@@ -101,7 +99,7 @@ fn paint_model(m: &Model, key: Key, props: &StoredProps, canvas: &mut WidgetCanv
 
 ### 特殊属性与语义约束
 
-- **`dropdown` 键规划与宽度自适应**：`keys` 必须依次传入 `[触发按钮键, 浮层键, 选项列表键]`，且所有选项从 `Key(item_base_key + idx)` 连续编号；触发器窄于 `136 px` 时自动隐藏右端箭头以完整展示文本；列表过长时自动开启内部 `ScrollY`；微视口（`Micro`）下自动降级为内联滚筒而不弹出遮罩；使用 `dropdown_with_presence`（需开启 `interactive-overlays`）可在退场渐变期间立即交出触摸拦截权。
+- **`Dropdown` 键规划与宽度自适应**：`keys` 必须依次传入 `[触发按钮键, 浮层键, 选项列表键]`，且所有选项从 `Key(item_base_key + idx)` 连续编号；触发器窄于 `136 px` 时自动隐藏右端箭头以完整展示文本；列表过长时自动开启内部 `ScrollY`；微视口（`Micro`）下自动降级为内联滚筒而不弹出遮罩；传入可选 `.presence(&p)` / `presence:`（需开启 `interactive-overlays`）可在退场渐变期间立即交出触摸拦截权。
 - **`RollerState` 统一滚轮物理**：基于 `wheel` 共享滚轮求解器构造，`new(options, selected, wrap)` 中的 `wrap: bool` 控制首尾循环或边界夹紧；`on_pointer(ev.size, ev)` 处理竖向触摸拖拽与邻行点拨，`handle_action(ev.kind)` 处理编码器/方向键步进；`revision()` 可用于 `LeafUpdate` 驱动局部重绘。
 
 ### 页面 DSL 语法
@@ -112,14 +110,7 @@ Dropdown {
     item_base_key: 1000;
     options: OPTS;
     state: model.dd;
-} => decoder;
-
-DropdownWithPresence {
-    keys: [K_TRIG, K_OV, K_LIST];
-    item_base_key: 1000;
-    options: OPTS;
-    state: model.dd;
-    presence: &model.dd_presence;
+    presence: &model.dd_presence; // 可选
 } => decoder;
 
 Roller(K_ROLLER) {
@@ -133,6 +124,6 @@ Roller(K_ROLLER) {
 
 | 接口或类型 | 职责 | 参数与约束 |
 |---|---|---|
-| `dropdown` / `dropdown_with_presence` | 统一悬浮式可滚动下拉（长列表自动启用 `ScrollY`） | `keys: [trigger, overlay, list]`，微屏自动降级内联滚筒 |
+| `Dropdown` | 统一悬浮式可滚动下拉（长列表自动启用 `ScrollY`，可选 `.presence(&p)`） | `keys: [trigger, overlay, list]`，微屏自动降级内联滚筒 |
 | `DropdownState::on_action` / `DropdownState::on_base_action` | 下拉统一事件解码 | 返回 `(Change, Option<usize>)`，同时响应 `Adjust` 与返回键收起 |
 | `RollerState` / `roller` / `paint_roller` | 垂直滚筒状态与绘制 | `.step` / `.handle_action` / `.on_pointer` 支持边界夹紧或首尾循环 |

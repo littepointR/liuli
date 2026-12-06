@@ -68,14 +68,18 @@ page! { page WORKSPACE(<span class="tok-ty">Key</span>(<span class="tok-num">1</
                 portal_key: <span class="tok-ty">Key</span>(<span class="tok-num">720</span>);
                 anchor: <span class="tok-ty">AnchorSpec</span>::new(<span class="tok-ty">Key</span>(<span class="tok-num">11</span>), <span class="tok-ty">AnchorPlacement</span>::<span class="tok-ty">BottomStart</span>);
                 max_width: <span class="tok-num">220</span>;
-                f: slot! { <span class="tok-ty">Label</span> { text: <span class="tok-str">&quot;边缘自动翻转提示&quot;</span>; } };
+                content: slot! { <span class="tok-ty">Label</span> { text: <span class="tok-str">&quot;边缘自动翻转提示&quot;</span>; } };
             }
         }
 
         <span class="tok-com">// 4. 退场动画托管模态确认框与自动消失 Toast（Modal + apply）</span>
         <span class="tok-kw">if</span> model.overlay_slot.is_mounted() {
-            <span class="tok-ty">DialogWithPresence</span> {
-                keys: DLG_KEYS; spec: <span class="tok-ty">DialogSpec</span>::confirm(<span class="tok-str">&quot;重启&quot;</span>, <span class="tok-str">&quot;取消&quot;</span>).with_title(<span class="tok-str">&quot;恢复设置&quot;</span>).destructive(<span class="tok-kw">true</span>);
+            <span class="tok-ty">Dialog</span> {
+                keys: DLG_KEYS;
+                title: <span class="tok-str">&quot;恢复设置&quot;</span>;
+                confirm: <span class="tok-str">&quot;重启&quot;</span>;
+                cancel: <span class="tok-str">&quot;取消&quot;</span>;
+                destructive: <span class="tok-kw">true</span>;
                 presence: model.overlay_slot.presence();
             } =&gt; |ev| DLG_KEYS.resolve(ev).map(|o| <span class="tok-kw">match</span> o {
                 <span class="tok-ty">DialogOutcome</span>::<span class="tok-ty">Confirm</span> =&gt; <span class="tok-ty">Msg</span>::<span class="tok-ty">Reset</span>,
@@ -118,18 +122,15 @@ model.sheet.view_responsive(ui.raw(), [<span class="tok-ty">Key</span>(<span cla
     <span class="tok-ty">ThemedUi</span>::new(panel, theme).title(<span class="tok-ty">Key</span>(<span class="tok-num">703</span>), <span class="tok-ty">TextRef</span>::<span class="tok-ty">Static</span>(<span class="tok-str">&quot;高级参数面板&quot;</span>))
 })?;
 
-anchored_popover(ui.raw(), <span class="tok-ty">Key</span>(<span class="tok-num">720</span>), <span class="tok-ty">AnchorSpec</span>::new(<span class="tok-ty">Key</span>(<span class="tok-num">10</span>), <span class="tok-ty">AnchorPlacement</span>::<span class="tok-ty">BottomStart</span>), <span class="tok-num">220</span>, theme, |p| ...)?;
-<span class="tok-com">// 自定义关闭策略：anchored_popover_with_policy(..., OverlayPolicy::Modal, ...)</span>
+<span class="tok-ty">AnchoredPopover</span>::new(<span class="tok-ty">AnchorSpec</span>::new(<span class="tok-ty">Key</span>(<span class="tok-num">10</span>), <span class="tok-ty">AnchorPlacement</span>::<span class="tok-ty">BottomStart</span>), <span class="tok-num">220</span>)
+    .show(ui.raw(), <span class="tok-ty">Key</span>(<span class="tok-num">720</span>), theme, |p| ...)?;
+<span class="tok-com">// 自定义关闭策略：.policy(OverlayPolicy::Modal)</span>
 <span class="tok-kw">if</span> <span class="tok-kw">let</span> <span class="tok-ty">Some</span>(modal) = model.overlay_slot.rendered() {
-    dialog_with_presence(
-        ui.raw(),
-        DLG_KEYS,
-        <span class="tok-ty">DialogSpec</span>::confirm(<span class="tok-str">&quot;重启&quot;</span>, <span class="tok-str">&quot;取消&quot;</span>)
-            .with_title(<span class="tok-str">&quot;恢复设置&quot;</span>)
-            .destructive(<span class="tok-kw">true</span>),
-        model.overlay_slot.presence(),
-        theme,
-    )?;
+    <span class="tok-ty">Dialog</span>::confirm(<span class="tok-str">&quot;重启&quot;</span>, <span class="tok-str">&quot;取消&quot;</span>)
+        .title(<span class="tok-str">&quot;恢复设置&quot;</span>)
+        .destructive(<span class="tok-kw">true</span>)
+        .presence(model.overlay_slot.presence())
+        .show(ui.raw(), DLG_KEYS, theme)?;
 }
 <span class="tok-kw">if</span> <span class="tok-kw">let</span> <span class="tok-ty">Some</span>(txt) = model.toast.current() {
     ui.raw().overlay(
@@ -146,7 +147,7 @@ anchored_popover(ui.raw(), <span class="tok-ty">Key</span>(<span class="tok-num"
         },
     )?;
 }
-<span class="tok-com">// 另提供：dialog / SwipeDismiss / apply_modal_backdrop_scale</span></code></pre></div></div></div>
+<span class="tok-com">// 另提供：Dialog::component / SwipeDismiss / apply_modal_backdrop_scale</span></code></pre></div></div></div>
 <h3 id="分栏内的导航抽屉"><a class="anchor-link" href="#分栏内的导航抽屉" title="复制小节链接">#</a>分栏内的导航抽屉</h3>
 <p>全屏导航可以给 <code>NavigationDrawer::view</code> 的宽度参数传 <code>0</code>（或使用 <code>NavigationDrawer::responsive_width</code> 判断是否进入固定侧栏模式）。放在侧窗或分栏时，传入抽屉最外层节点（<code>keys[0]</code>）获得的宽度。该节点填满分配的空间，因此侧窗伸缩时，宽度可以跨过断点，而整个屏幕的尺寸保持相同。将这段观察逻辑放在 <code>App</code> 实现或 <code>interactions { layout(cx) =&gt; ...; }</code> 中，并在页面中把 <code>m.drawer_width</code> 传给抽屉。</p>
 <div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">const</span> ADAPTIVE_LAYOUT: <span class="tok-ty">bool</span> = <span class="tok-kw">true</span>;
@@ -165,20 +166,20 @@ anchored_popover(ui.raw(), <span class="tok-ty">Key</span>(<span class="tok-num"
 <h3 id="页面-dsl-语法"><a class="anchor-link" href="#页面-dsl-语法" title="复制小节链接">#</a>页面 DSL 语法</h3>
 <div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-ty">Modal</span>(K_MODAL) { overlay_policy: <span class="tok-ty">OverlayPolicy</span>::<span class="tok-ty">LightDismiss</span>; dismissed =&gt; <span class="tok-ty">Msg</span>::<span class="tok-ty">Close</span>; ... }
 
-<span class="tok-ty">Dialog</span> { keys: DLG_KEYS; spec: spec; }
-<span class="tok-ty">DialogWithPresence</span> { keys: DLG_KEYS; spec: spec; presence: p; }
+<span class="tok-ty">Dialog</span> { keys: DLG_KEYS; title: <span class="tok-str">&quot;恢复设置&quot;</span>; confirm: <span class="tok-str">&quot;重启&quot;</span>; cancel: <span class="tok-str">&quot;取消&quot;</span>; }
+<span class="tok-ty">Dialog</span> { keys: DLG_KEYS; title: <span class="tok-str">&quot;恢复设置&quot;</span>; confirm: <span class="tok-str">&quot;重启&quot;</span>; cancel: <span class="tok-str">&quot;取消&quot;</span>; presence: p; }
 <span class="tok-ty">Toast</span>(K_TOAST) { text: txt; }
 <span class="tok-ty">AnchoredPopover</span> {
-    portal_key: K_POP; anchor: spec; max_width: <span class="tok-num">220</span>; f: slot! { ... };
+    portal_key: K_POP; anchor: spec; max_width: <span class="tok-num">220</span>; content: slot! { ... };
 }
-<span class="tok-ty">AnchoredPopoverWithPolicy</span> {
-    portal_key: K_POP; policy: <span class="tok-ty">OverlayPolicy</span>::<span class="tok-ty">Modal</span>; anchor: spec; max_width: <span class="tok-num">220</span>; f: slot! { ... };
+<span class="tok-ty">AnchoredPopover</span> {
+    portal_key: K_POP; policy: <span class="tok-ty">OverlayPolicy</span>::<span class="tok-ty">Modal</span>; anchor: spec; max_width: <span class="tok-num">220</span>; content: slot! { ... };
 }
 <span class="tok-ty">Column</span>(K_BODY) {
     apply: liuli_widgets::apply_modal_backdrop_scale(perm, <span class="tok-num">920</span>);
 }</code></pre></div>
 <h3 id="接口与状态速查"><a class="anchor-link" href="#接口与状态速查" title="复制小节链接">#</a>接口与状态速查</h3>
-<div class="table-wrap"><table><thead><tr><th>接口或类型</th><th>职责</th><th>参数与约束</th></tr></thead><tbody><tr data-filterable><td><code>BottomSheet::&lt;DETENTS&gt;</code> / <code>SpringDetents</code> / <code>apply_modal_backdrop_scale</code></td><td>弹簧多停驻底部抽屉与背景缩放</td><td>支持 <code>from_permille</code> / <code>with_relative_detents</code> / <code>with_max_width</code> / <code>with_backdrop_scale</code> / <code>apply_backdrop_scale</code> / <code>view_responsive</code>，手柄支持 <code>LockY</code> 拖拽与 <code>Adjust</code></td></tr><tr data-filterable><td><code>NavigationDrawer</code> / <code>DrawerSide</code> / <code>SwipeDismiss</code> / <code>SwipeDirection</code> / <code>SwipeMode</code> / <code>SwipeBack</code></td><td>断点侧栏、滑动消除/露卡与边缘滑返控制器</td><td><code>responsive_width</code> 宽于断点自动切换为固定侧栏；<code>SwipeBack</code> 支持 LTR/RTL 边缘抢占、比例阈值与未达标弹簧回弹</td></tr><tr data-filterable><td><code>anchored_popover</code> / <code>anchored_popover_with_policy</code> / <code>AnchorSpec</code></td><td>防裁切自动翻转浮窗</td><td>可配 <code>Modal</code> / <code>LightDismiss</code> / <code>Modeless</code> 策略</td></tr><tr data-filterable><td><code>dialog</code> / <code>dialog_with_presence</code> / <code>dialog_component</code> / <code>DialogSpec</code> / <code>DialogKeys</code> / <code>DialogOutcome</code></td><td>统一居中对话框（标题/正文/危险确认）与动作解码</td><td>自动夹紧至视口，声明式树使用 <code>dialog_component</code></td></tr><tr data-filterable><td><code>OverlayPresence</code> / <code>OverlaySlot::&lt;K&gt;</code> / <code>ToastController</code> / <code>toast</code></td><td>互斥模态排队切换与定时自动消失提示</td><td><code>OverlaySlot</code> 在退出过渡完成后再激活下一个模态，防 <code>NestedModal</code></td></tr></tbody></table></div>
+<div class="table-wrap"><table><thead><tr><th>接口或类型</th><th>职责</th><th>参数与约束</th></tr></thead><tbody><tr data-filterable><td><code>BottomSheet::&lt;DETENTS&gt;</code> / <code>SpringDetents</code> / <code>apply_modal_backdrop_scale</code></td><td>弹簧多停驻底部抽屉与背景缩放</td><td>支持 <code>from_permille</code> / <code>with_relative_detents</code> / <code>with_max_width</code> / <code>with_backdrop_scale</code> / <code>apply_backdrop_scale</code> / <code>view_responsive</code>，手柄支持 <code>LockY</code> 拖拽与 <code>Adjust</code></td></tr><tr data-filterable><td><code>NavigationDrawer</code> / <code>DrawerSide</code> / <code>SwipeDismiss</code> / <code>SwipeDirection</code> / <code>SwipeMode</code> / <code>SwipeBack</code></td><td>断点侧栏、滑动消除/露卡与边缘滑返控制器</td><td><code>responsive_width</code> 宽于断点自动切换为固定侧栏；<code>SwipeBack</code> 支持 LTR/RTL 边缘抢占、比例阈值与未达标弹簧回弹</td></tr><tr data-filterable><td><code>AnchoredPopover</code> / <code>AnchorSpec</code></td><td>防裁切自动翻转浮窗</td><td>默认 <code>LightDismiss</code>，可通过 <code>.policy(...)</code> / <code>policy:</code> 指定 <code>Modal</code> / <code>Modeless</code></td></tr><tr data-filterable><td><code>Dialog</code> / <code>Dialog::component</code> / <code>DialogKeys</code> / <code>DialogOutcome</code></td><td>统一居中对话框（标题/正文/危险确认/可选退场 <code>presence</code>）与动作解码</td><td>自动夹紧至视口，声明式树使用 <code>Dialog::component</code></td></tr><tr data-filterable><td><code>OverlayPresence</code> / <code>OverlaySlot::&lt;K&gt;</code> / <code>ToastController</code> / <code>toast</code></td><td>互斥模态排队切换与定时自动消失提示</td><td><code>OverlaySlot</code> 在退出过渡完成后再激活下一个模态，防 <code>NestedModal</code></td></tr></tbody></table></div>
       <div class="pager"><a data-dir="prev" href="../widgets/hmi.html"><small>← 上一篇</small><div>HMI 表单与树</div></a><a data-dir="next" style="text-align:right" href="../widgets/qrcode.html"><small>下一篇 →</small><div>QrCode 离线码</div></a></div>
     </main>
     <aside class="toc"><div class="toc-title">本页速查</div><a class="toc-l2" href="#视觉表现">视觉表现</a><a class="toc-l2" href="#交互方式">交互方式</a><a class="toc-l2" href="#接入示例">接入示例</a><a class="toc-l3" href="#分栏内的导航抽屉">分栏内的导航抽屉</a><a class="toc-l2" href="#接口速查">接口速查</a><a class="toc-l3" href="#特殊属性与语义约束">特殊属性与语义约束</a><a class="toc-l3" href="#页面-dsl-语法">页面 DSL 语法</a><a class="toc-l3" href="#接口与状态速查">接口与状态速查</a><span class="toc-top" onclick="window.scrollTo({top:0,behavior:'smooth'})">↑ 回到顶部</span></aside>

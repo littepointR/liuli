@@ -48,8 +48,8 @@ page! { page PICKERS(<span class="tok-ty">Key</span>(<span class="tok-num">1</sp
     theme: <span class="tok-ty">Theme</span>::DARK;
     <span class="tok-ty">Column</span> {
         gap: <span class="tok-num">8</span>;
-        <span class="tok-com">// 1. 下拉选择（带退场存在状态时改用 dropdown_with_presence）</span>
-        <span class="tok-ty">DropdownWithPresence</span> {
+        <span class="tok-com">// 1. 下拉选择（可选传入 presence 接入退场动画）</span>
+        <span class="tok-ty">Dropdown</span> {
             keys: [<span class="tok-ty">Key</span>(<span class="tok-num">50</span>), <span class="tok-ty">Key</span>(<span class="tok-num">51</span>), <span class="tok-ty">Key</span>(<span class="tok-num">52</span>)];
             item_base_key: <span class="tok-num">1000</span>;
             options: OPTS;
@@ -74,10 +74,8 @@ page! { interactions(m) {
     animate(<span class="tok-ty">Key</span>(<span class="tok-num">51</span>)) =&gt; &amp;<span class="tok-kw">mut</span> m.dd_presence;
     paint(<span class="tok-ty">Key</span>(<span class="tok-num">60</span>), props, canvas) =&gt; paint_roller(m.roller, props, canvas.state, canvas);
 }}</code></pre></div></div><div class="tab-panel" data-pidx="1" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-com">// Model: DropdownState::new(0), RollerState::new(&amp;[&quot;115200&quot;, &quot;921600&quot;, &quot;2000000&quot;], 1, true)</span>
-dropdown(
-    ui.raw(), [<span class="tok-ty">Key</span>(<span class="tok-num">50</span>), <span class="tok-ty">Key</span>(<span class="tok-num">51</span>), <span class="tok-ty">Key</span>(<span class="tok-num">52</span>)], <span class="tok-num">1000</span>,
-    &amp;[<span class="tok-str">&quot;ST7789&quot;</span>, <span class="tok-str">&quot;ILI9341&quot;</span>, <span class="tok-str">&quot;SSD1306&quot;</span>], model.dd, theme,
-)?;
+<span class="tok-ty">Dropdown</span>::new(&amp;[<span class="tok-str">&quot;ST7789&quot;</span>, <span class="tok-str">&quot;ILI9341&quot;</span>, <span class="tok-str">&quot;SSD1306&quot;</span>], model.dd)
+    .show(ui.raw(), [<span class="tok-ty">Key</span>(<span class="tok-num">50</span>), <span class="tok-ty">Key</span>(<span class="tok-num">51</span>), <span class="tok-ty">Key</span>(<span class="tok-num">52</span>)], <span class="tok-num">1000</span>, theme)?;
 
 roller(
     ui.raw(), <span class="tok-ty">Key</span>(<span class="tok-num">60</span>), <span class="tok-ty">Length</span>::<span class="tok-ty">Fill</span>(<span class="tok-num">1</span>), <span class="tok-num">84</span>,
@@ -91,21 +89,14 @@ roller(
 <p>真实工程实例：<a href="../../../apps/widget-demo/src/showcase/inputs.rs">Widget Demo 选择器页</a> · <a href="../../../apps/lvgl-widgets/src/pages.rs">LVGL Profile 下拉框</a> · <a href="../../../apps/mono-demo/src/pages.rs">单色滚筒与下拉</a></p>
 <h2 id="接口速查"><a class="anchor-link" href="#接口速查" title="复制小节链接">#</a>接口速查</h2>
 <h3 id="特殊属性与语义约束"><a class="anchor-link" href="#特殊属性与语义约束" title="复制小节链接">#</a>特殊属性与语义约束</h3>
-<ul><li><strong><code>dropdown</code> 键规划与宽度自适应</strong>：<code>keys</code> 必须依次传入 <code>[触发按钮键, 浮层键, 选项列表键]</code>，且所有选项从 <code>Key(item_base_key + idx)</code> 连续编号；触发器窄于 <code>136 px</code> 时自动隐藏右端箭头以完整展示文本；列表过长时自动开启内部 <code>ScrollY</code>；微视口（<code>Micro</code>）下自动降级为内联滚筒而不弹出遮罩；使用 <code>dropdown_with_presence</code>（需开启 <code>interactive-overlays</code>）可在退场渐变期间立即交出触摸拦截权。</li><li><strong><code>RollerState</code> 统一滚轮物理</strong>：基于 <code>wheel</code> 共享滚轮求解器构造，<code>new(options, selected, wrap)</code> 中的 <code>wrap: bool</code> 控制首尾循环或边界夹紧；<code>on_pointer(ev.size, ev)</code> 处理竖向触摸拖拽与邻行点拨，<code>handle_action(ev.kind)</code> 处理编码器/方向键步进；<code>revision()</code> 可用于 <code>LeafUpdate</code> 驱动局部重绘。</li></ul>
+<ul><li><strong><code>Dropdown</code> 键规划与宽度自适应</strong>：<code>keys</code> 必须依次传入 <code>[触发按钮键, 浮层键, 选项列表键]</code>，且所有选项从 <code>Key(item_base_key + idx)</code> 连续编号；触发器窄于 <code>136 px</code> 时自动隐藏右端箭头以完整展示文本；列表过长时自动开启内部 <code>ScrollY</code>；微视口（<code>Micro</code>）下自动降级为内联滚筒而不弹出遮罩；传入可选 <code>.presence(&amp;p)</code> / <code>presence:</code>（需开启 <code>interactive-overlays</code>）可在退场渐变期间立即交出触摸拦截权。</li><li><strong><code>RollerState</code> 统一滚轮物理</strong>：基于 <code>wheel</code> 共享滚轮求解器构造，<code>new(options, selected, wrap)</code> 中的 <code>wrap: bool</code> 控制首尾循环或边界夹紧；<code>on_pointer(ev.size, ev)</code> 处理竖向触摸拖拽与邻行点拨，<code>handle_action(ev.kind)</code> 处理编码器/方向键步进；<code>revision()</code> 可用于 <code>LeafUpdate</code> 驱动局部重绘。</li></ul>
 <h3 id="页面-dsl-语法"><a class="anchor-link" href="#页面-dsl-语法" title="复制小节链接">#</a>页面 DSL 语法</h3>
 <div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-ty">Dropdown</span> {
     keys: [K_TRIG, K_OV, K_LIST];
     item_base_key: <span class="tok-num">1000</span>;
     options: OPTS;
     state: model.dd;
-} =&gt; decoder;
-
-<span class="tok-ty">DropdownWithPresence</span> {
-    keys: [K_TRIG, K_OV, K_LIST];
-    item_base_key: <span class="tok-num">1000</span>;
-    options: OPTS;
-    state: model.dd;
-    presence: &amp;model.dd_presence;
+    presence: &amp;model.dd_presence; <span class="tok-com">// 可选</span>
 } =&gt; decoder;
 
 <span class="tok-ty">Roller</span>(K_ROLLER) {
@@ -114,7 +105,7 @@ roller(
     state: model.roller;
 }</code></pre></div>
 <h3 id="接口与状态速查"><a class="anchor-link" href="#接口与状态速查" title="复制小节链接">#</a>接口与状态速查</h3>
-<div class="table-wrap"><table><thead><tr><th>接口或类型</th><th>职责</th><th>参数与约束</th></tr></thead><tbody><tr data-filterable><td><code>dropdown</code> / <code>dropdown_with_presence</code></td><td>统一悬浮式可滚动下拉（长列表自动启用 <code>ScrollY</code>）</td><td><code>keys: [trigger, overlay, list]</code>，微屏自动降级内联滚筒</td></tr><tr data-filterable><td><code>DropdownState::on_action</code> / <code>DropdownState::on_base_action</code></td><td>下拉统一事件解码</td><td>返回 <code>(Change, Option&lt;usize&gt;)</code>，同时响应 <code>Adjust</code> 与返回键收起</td></tr><tr data-filterable><td><code>RollerState</code> / <code>roller</code> / <code>paint_roller</code></td><td>垂直滚筒状态与绘制</td><td><code>.step</code> / <code>.handle_action</code> / <code>.on_pointer</code> 支持边界夹紧或首尾循环</td></tr></tbody></table></div>
+<div class="table-wrap"><table><thead><tr><th>接口或类型</th><th>职责</th><th>参数与约束</th></tr></thead><tbody><tr data-filterable><td><code>Dropdown</code></td><td>统一悬浮式可滚动下拉（长列表自动启用 <code>ScrollY</code>，可选 <code>.presence(&amp;p)</code>）</td><td><code>keys: [trigger, overlay, list]</code>，微屏自动降级内联滚筒</td></tr><tr data-filterable><td><code>DropdownState::on_action</code> / <code>DropdownState::on_base_action</code></td><td>下拉统一事件解码</td><td>返回 <code>(Change, Option&lt;usize&gt;)</code>，同时响应 <code>Adjust</code> 与返回键收起</td></tr><tr data-filterable><td><code>RollerState</code> / <code>roller</code> / <code>paint_roller</code></td><td>垂直滚筒状态与绘制</td><td><code>.step</code> / <code>.handle_action</code> / <code>.on_pointer</code> 支持边界夹紧或首尾循环</td></tr></tbody></table></div>
       <div class="pager"><a data-dir="prev" href="../widgets/arc-knob.html"><small>← 上一篇</small><div>Slider 圆弧轨道</div></a><a data-dir="next" style="text-align:right" href="../widgets/spinbox.html"><small>下一篇 →</small><div>SpinBox 定点数字</div></a></div>
     </main>
     <aside class="toc"><div class="toc-title">本页速查</div><a class="toc-l2" href="#视觉表现">视觉表现</a><a class="toc-l2" href="#交互方式">交互方式</a><a class="toc-l2" href="#接入示例">接入示例</a><a class="toc-l2" href="#接口速查">接口速查</a><a class="toc-l3" href="#特殊属性与语义约束">特殊属性与语义约束</a><a class="toc-l3" href="#页面-dsl-语法">页面 DSL 语法</a><a class="toc-l3" href="#接口与状态速查">接口与状态速查</a><span class="toc-top" onclick="window.scrollTo({top:0,behavior:'smooth'})">↑ 回到顶部</span></aside>

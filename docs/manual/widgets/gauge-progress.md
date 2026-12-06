@@ -49,7 +49,7 @@ page! { page TELEMETRY(Key(1)) {
         ProgressBar(Key(401)) { width: Fill; height: Px(8); value: load; }
         // 2. 仪表盘、极简指示条与加载旋转圈
         Gauge(Key(400)) {
-            spec: GaugeSpec { dial: &CPU_RING, min: 0, max: 100, value: model.load, ticks: 6, diameter: 88, label: TextRef::Static("CPU") };
+            dial: &CPU_RING; range: 0..=100; value: model.load; ticks: 6; diameter: 88; label: "CPU";
         }
         Meter(Key(404)) { range: 0..=100; value: model.load; output: &METER_OUT; }
         Spinner(Key(402)) { diameter: 28; now: model.now; }
@@ -66,10 +66,14 @@ page! { interactions(m) {
 @tab Rust 构建器
 ```rust
 let mut ui = ThemedUi::new(root, theme);
-ui.gauge(Key(400), GaugeSpec {
-    dial: &GaugeDial::DEFAULT,
-    min: 0, max: 100, value: model.load, ticks: 6, diameter: 88, label: TextRef::Static("CPU"),
-})?;
+ui.gauge(
+    Key(400),
+    Gauge::new(model.load)
+        .range(0..=100)
+        .ticks(6)
+        .diameter(88)
+        .label("CPU"),
+)?;
 ui.progress_bar(Key(401), model.load)?;
 ui.spinner(Key(402), 28, now)?;
 ```
@@ -96,14 +100,14 @@ fn paint_model(_m: &Model, k: Key, props: &StoredProps, canvas: &mut WidgetCanva
 ### 特殊属性与语义约束
 
 - **原生 `ProgressBar`**：通过 `value: field;` 自动编译为 `Output::progress` 局部更新（也可使用 `range: min..=max;` 归一化比例），并用 `ComponentParts::with_progress` / `ThemedUi::progress_bar_styled` 定制轨道与填充圆角。
-- **`GaugeSpec`、`meter` 与 `spinner` 约束**：`gauge` 在 `spec.min > spec.max` 时返回 `BuildError::InvalidRange`；`meter` 与 `meter_component` 默认在开启 `widget-behaviors` 下自完备绘制（支持 `output: &METER_OUT;` 局部更新数值）；`spinner` 依赖 `now: InstantMs` 推算相位，强烈建议在 `interactions` 中配置 `paint_only(KEY) => true;` 跳过无意义的 Flexbox 重排。
+- **`Gauge`、`meter` 与 `spinner` 约束**：`Gauge` 在 `min > max` 时返回 `BuildError::InvalidRange`；`meter` 与 `meter_component` 默认在开启 `widget-behaviors` 下自完备绘制（支持 `output: &METER_OUT;` 局部更新数值）；`spinner` 依赖 `now: InstantMs` 推算相位，强烈建议在 `interactions` 中配置 `paint_only(KEY) => true;` 跳过无意义的 Flexbox 重排。
 - **分段告警弧**：`paint_segmented_arc_gauge` 根据 `warn_from` 与 `danger_from` 自动着色并在单色屏下调用 `canvas.is_monochrome()` 切换加长高对比弧段。
 
 ### 页面 DSL 语法
 
 ```rust
 ProgressBar(KEY) { value: load; height: Px(8); }
-Gauge(Key(400)) { spec: spec; }
+Gauge(Key(400)) { value: model.load; range: 0..=100; diameter: 88; label: "CPU"; }
 Meter(Key(404)) { range: 0..=100; value: v; }
 Spinner(Key(402)) { diameter: 28; now: now; }
 ```
@@ -112,7 +116,7 @@ Spinner(Key(402)) { diameter: 28; now: now; }
 
 | 接口或类型 | 职责 | 参数与约束 |
 |---|---|---|
-| `GaugeSpec` / `gauge` / `paint_gauge` | 定点 `sin_cos_q12` 指针仪表 | `dial`/`min`/`max`/`value`/`ticks`/`diameter`/`label` |
+| `Gauge` / `Gauge::parts` / `paint_gauge` | 定点 `sin_cos_q12` 指针仪表 | `value`/`range`/`dial`/`ticks`/`diameter`/`label`/`with_parts`/`transitions` |
 | `GaugeDial::new(start_deg, sweep_deg)` | 右侧为 0°，正扫角顺时针，负扫角逆时针 | 默认 `GaugeDial::DEFAULT` 从 135° 扫过 270°。扫角可取 ±1° 到 ±360°；整环刻度均布，接缝不重复画刻度。 |
 | `meter` / `meter_component` / `paint_meter` | 自完备极简数值条/指示表与绘制函数 | `range` 与 `value`，自动响应单色继承；含声明式组件封装 |
 | `radial::{RadialScale, DialFace}` | 可配置角度扫角、主次刻度与指针的圆形仪表基础几何 | 用于定制刻度密度、多弧轨或位图指针仪表 |

@@ -199,13 +199,13 @@ Column {
 
 | 类别 | 页面控件 |
 |---|---|
-| 选择、输入和数值 | `Checkbox`、`CheckboxEnabled`、`Radio`、`Dropdown`、`Roller`、`MultiLineEditor`、`Selector`、`NumberEditor`、`SpinBox`、`PinInput`、`PinInputSized`、`Ipv4Input`、`HexInput`、`RangeSlider`、`ColorTempSlider` |
-| 读数和文字 | `Meter`、`TickedSlider`、`SliderReadout`、`BadgeButton`、`Gauge`、`Spinner`、`RichText`、`RichTextWithInput`、`MarqueeLabel`、`QrCode` |
-| 日期和输入法 | `Calendar`、`DatePicker`、`TimePicker`、`DurationPicker`、`DurationPickerSized`、`WeekdayRepeat`、`TextBox`、`TextBoxWithFocus`、`SoftKeyboard`、`SoftKeyboardMeasured`、`SoftKeyboardNodes` |
-| 列表、表格和导航 | `VirtualList`、`VirtualListWithPolicy`、`VirtualListFill`、`VariableVirtualList`、`VariableVirtualListFill`、`DataTable`、`Tabs`、`TabStrip` |
+| 选择、输入和数值 | `Checkbox`、`Radio`、`Dropdown`、`Roller`、`MultiLineEditor`、`Selector`、`NumberEditor`、`SpinBox`、`PinInput`、`Ipv4Input`、`HexInput`、`RangeSlider`、`ColorTempSlider` |
+| 读数和文字 | `Meter`、`TickedSlider`、`SliderReadout`、`BadgeButton`、`Gauge`、`Spinner`、`RichText`、`MarqueeLabel`、`QrCode` |
+| 日期和输入法 | `Calendar`、`DatePicker`、`TimePicker`、`DurationPicker`、`WeekdayRepeat`、`TextBox`、`SoftKeyboard`、`SoftKeyboardNodes` |
+| 列表、表格和导航 | `VirtualList`、`VirtualListFill`、`VariableVirtualList`、`VariableVirtualListFill`、`DataTable`、`Tabs` |
 | 表单和 HMI | `FormRow`、`AccordionHeader`、`TreeRow`、`WizardSteps`、`WizardStepsRow`、`Banner`、`EmptyState`、`SoftkeyBar` |
 | 容器、控制器和作用域 | `Card`、`SurfaceColumn`、`ThemeScope`、`EffectsScope`、`ToggleRow`、`DateField`、`DateFieldOverlay`、`SelectableTable`、`TabsPanel`、`TabbedPages`、`Menu`、`NavigationDrawer`、`BottomSheet`、`RefreshIndicator`、`CollapsingHeader`、`SwipeDismiss`、`OverscrollGlow` |
-| 浮层 | `Dialog`、`DialogWithPresence`、`Toast`、`AnchoredPopover`、`AnchoredPopoverWithPolicy`、`DropdownWithPresence` |
+| 浮层 | `Dialog`、`Toast`、`AnchoredPopover` |
 
 ```rust
 VirtualList {
@@ -322,15 +322,15 @@ cargo test --offline --manifest-path liuli-alarms/Cargo.toml --release
 | 控件 | 应用接入方式 |
 |---|---|
 | 按钮、开关、滑块、进度条、曲线 | 调用 Children 或 ThemedUi 上的对应构建方法。通过 UiAction 处理激活、切换和数值变化。 |
-| 页签 | 用 `TabPage` 声明页面，`Tabs` 统一生成页签栏、选择事件和当前内容页。`ThemedUi::tab_view` 提供常用布局。 |
-| 虚拟列表 | virtual_list 接收非零行高、记录数、偏移和视口高度。为每个数据 ID 提供稳定 Key，在 App::on_scroll 中更新偏移。 |
-| 数值编辑、选择器、页签 | number_editor 产生 SetValue。selector 和 tabs 使用调用方提供的选项键。应用保存选中项。 |
-| 对话框、提示条 | dialog / dialog_with_presence 使用模态焦点域和 Dismiss 动作。toast / ToastController 使用无焦点标签，显示时长由应用的时钟控制。 |
+| 页签 | 用 `TabPage` 声明页面，`TabController` 统一生成页签栏、选择事件和当前内容页。`ThemedUi::tab_view` 提供常用布局。 |
+| 虚拟列表 | `VirtualList` 接收非零行高、记录数、偏移和视口高度（可选 `.policy(...)`）。为每个数据 ID 提供稳定 Key，在 App::on_scroll 中更新偏移。 |
+| 数值编辑、选择器、页签 | number_editor 产生 SetValue。selector 和 `Tabs` 使用调用方提供的选项键。应用保存选中项。 |
+| 对话框、提示条 | `Dialog`（可选 `.presence(&p)`）使用模态焦点域和 Dismiss 动作。toast / ToastController 使用无焦点标签，显示时长由应用的时钟控制。 |
 | 自绘 | Children::custom 建立节点，App::measure_custom 给出内容尺寸，App::paint_custom 可调用 WidgetCanvas::fill 或 bitmap。绘制使用相对坐标，框架负责裁剪。 |
 
 组件本地状态可放在模型的 KeyedState<T, N> 中，按页面和稳定控件键查找。超容量返回 StateCapacity，保留旧条目。由组件在退出页面或删除数据后调用 retain 释放对应条目。
 
-复合组件可以是接收 Children、键和主题的普通 Rust 函数。liuli-widgets 中的 paint_meter、dialog 和 virtual_list 是可运行范例。为复合组件的每个子节点提供稳定键。将决定自绘内容的值保存在 NodeProps 中，框架依据提交前后的属性差异决定损伤区域。
+复合组件可以是接收 Children、键和主题的普通 Rust 函数或构建器结构体。liuli-widgets 中的 paint_meter、`Dialog` 和 `VirtualList` 是可运行范例。为复合组件的每个子节点提供稳定键。将决定自绘内容的值保存在 NodeProps 中，框架依据提交前后的属性差异决定损伤区域。
 
 ### 页签与内容页
 
@@ -341,13 +341,13 @@ let pages = [
     TabPage::new(Page::Live, Key(11), TextRef::Static("实时"), live_view),
     TabPage::new(Page::History, Key(12), TextRef::Static("历史记录"), history_view),
 ];
-let tabs = Tabs::new(&pages, model.page)?;
+let tabs = TabController::new(&pages, model.page)?;
 tabs.view(column, [Key(10), Key(20)], model, theme)?;
 ```
 
 在 `App::on_action` 中调用 `tabs.selection(action).map(Msg::SelectPage)`，并在更新函数中保存选中的页面。分离布局可用 `header_with` 放置标题和工具，配合 `panel` 把活动页放入裁剪视口或转场容器。检查器会显示 `TabBar`、`Tab` 和 `TabPanel`，以及内容区对应的页签键。
 
-默认策略按字形、内边距、图标和触摸尺寸求宽；放不下时页签栏可以横滚。`TabLayout::Wrap { max_rows: 2 }` 按可用宽度换行，超过行数上限时回退为单行横滚。工具会按内容测量，空间紧张时页签另起一行。`tabs` 和 `tab_strip(..., TabLayout::Columns(n), ...)` 是单独构建页签栏的入口。
+默认策略按字形、内边距、图标和触摸尺寸求宽；放不下时页签栏可以横滚。`TabLayout::Wrap { max_rows: 2 }` 按可用宽度换行，超过行数上限时回退为单行横滚。工具会按内容测量，空间紧张时页签另起一行。`Tabs::new(items, selected)`（可选 `.layout(TabLayout::Columns(n))`）是单独构建页签栏的入口。
 
 左右键直接选择页签，顺序导航将一组页签作为一个焦点停靠点。旋钮按下后旋转预选，再按确认，返回键取消。焦点系统记住最近八个面板的子控件键，重新进入时恢复仍然有效的目标。记录和编辑值由模型保存。虚拟列表复用模型中的偏移，普通滚动视口可以用 `NodeProps::initial_scroll_offset` 恢复挂载位置。指示器使用作用域主题中的状态动效，支持本地覆盖和减少动态效果。
 
@@ -666,15 +666,15 @@ try_message、try_dispatch 和 try_advance 提供事务结果。Busy 会交还�
 
 `scroll_x`、`scroll_y` 和可横滚的 Tabs 默认支持跟手拖动与抬手惯性。引擎在拖动超过阈值时按方向选择一个视口，从带单调时间的输入估算速度。停住手指后再松开会消除旧速度，新的触摸可以截停滑行。按键或旋钮移动焦点时，布局优先保证焦点可见。
 
-容器可以用 `NodeProps::scroll_policy(ScrollPolicy::snap(158))` 按 158 像素间隔吸附，也可以用 `ScrollPolicy::DIRECT` 仅跟手滚动。主题化容器和 Tabs 继承减少动态效果偏好。自定义控件可用 `theme.scroll_policy(local)` 解析同一偏好。配置吸附的容器在减少动态效果时直接对齐最近的停靠点。虚拟列表通过 `App::on_scroll` 接收拖动和滑行的偏移，按需构建可见行；`virtual_list_with_policy` 支持局部策略。
+容器可以用 `NodeProps::scroll_policy(ScrollPolicy::snap(158))` 按 158 像素间隔吸附，也可以用 `ScrollPolicy::DIRECT` 仅跟手滚动。主题化容器和 Tabs 继承减少动态效果偏好。自定义控件可用 `theme.scroll_policy(local)` 解析同一偏好。配置吸附的容器在减少动态效果时直接对齐最近的停靠点。虚拟列表通过 `App::on_scroll` 接收拖动和滑行的偏移，按需构建可见行；`VirtualList::policy` 支持局部策略。
 
 需要按钮控制时，通过 `App::scroll_controller` 按容器键返回一个模型中的 `ScrollPhysics`。按钮可调用 `scroll_by_stop(1, now, true)` 前往下一项，或用 `scroll_to(offset, now, true)` 前往指定内容坐标。引擎提供测量边界、输入、动画时钟和唤醒调度。旧应用可移除这个控制器在 `App::animations` 或应用定时器中的重复注册。
 
 ### 3. 扩展控件、表单、图表与转场
 `liuli_widgets` 提供高阶组件，全部保持 `#![no_std]` 与有界内存：
-- **表单与数值日时**（`inputs`、`numeric`、`datetime`、`date_field`）：`checkbox` / `paint_checkbox`、`radio` / `paint_radio`、`dropdown`（`DropdownState`）、`roller`（`RollerState`）、多行文本编辑器 `multi_line_editor` / `paint_multi_line_editor`（`MultiLineState`）、`SpinBox`、`PinInput`、`Ipv4Input`、`HexInput`、`RangeSlider`、`color_temp_slider`、`slider_readout`、`DatePicker`、`Calendar`、`TimePicker`、`DurationPicker`、`WeekdayRepeat` 与 `date_field::DateField`。
-- **数据展示与仪表**（`data`、`charts`、`radial`）：`data_table`、`SelectableTable`（`output-routing`）、`gauge` / `paint_gauge`（`GaugeSpec`、`GaugeDial`）、`spinner`、`radial::{RadialScale, DialFace}`、`rich_text` / `paint_rich_text`（`TextSpan`）、`Marquee`、`QrCode`、`CartesianChart` 以及 `paint_area_chart` / `paint_bar_chart` / `paint_stacked_bar_chart` / `paint_horizontal_bar_chart` / `paint_multi_line_chart` / `paint_donut_chart` / `paint_waveform` / `paint_status_grid` / `paint_telemetry_chart`（`ChartSeries`）。
-- **HMI 与弹层**（`hmi`、`overlays`）：`form_row`、`accordion_header`、`tree_row`、`wizard_steps`、`banner`、`empty_state`、`softkey_bar`、`BottomSheet`、`NavigationDrawer` 与 `anchored_popover`。
+- **表单与数值日时**（`inputs`、`numeric`、`datetime`、`date_field`）：`Checkbox` / `paint_checkbox`、`radio` / `paint_radio`、`Dropdown`（`DropdownState`）、`roller`（`RollerState`）、多行文本编辑器 `multi_line_editor` / `paint_multi_line_editor`（`MultiLineState`）、`SpinBox`、`PinInput`、`Ipv4Input`、`HexInput`、`RangeSlider`、`color_temp_slider`、`slider_readout`、`DatePicker`、`Calendar`、`TimePicker`、`DurationPicker`、`WeekdayRepeat` 与 `date_field::DateField`。
+- **数据展示与仪表**（`data`、`charts`、`radial`）：`data_table`、`SelectableTable`（`output-routing`）、`Gauge` / `paint_gauge`（`GaugeDial`）、`spinner`、`radial::{RadialScale, DialFace}`、`RichText` / `paint_rich_text`（`TextSpan`）、`Marquee`、`QrCode`、`CartesianChart` 以及 `paint_area_chart` / `paint_bar_chart` / `paint_stacked_bar_chart` / `paint_horizontal_bar_chart` / `paint_multi_line_chart` / `paint_donut_chart` / `paint_waveform` / `paint_status_grid` / `paint_telemetry_chart`（`ChartSeries`）。
+- **HMI 与弹层**（`hmi`、`overlays`）：`FormRow`、`accordion_header`、`TreeRow`、`wizard_steps`、`banner`、`empty_state`、`softkey_bar`、`BottomSheet`、`NavigationDrawer` 与 `AnchoredPopover`。
 - **页面转场**使用 `PageTransition` 和 `TransitionFrame`。预设、组合与自定义用法见本页“控件状态动画与主题”与“模型持有的动画”。
 
 ### 4. L565 v1/v2 压缩纹理、渐变、旋转与硬件 2D 加速

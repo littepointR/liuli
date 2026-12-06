@@ -63,12 +63,12 @@ page! { page WIFI_AUTH(Key(1)) {
     theme: Theme::DARK;
     Column {
         gap: 6;
-        TextBoxWithFocus(Key(310)) {
+        TextBox(Key(310)) {
             editor: &model.ssid; placeholder: "输入 Wi-Fi 名称"; active: model.editing;
             output: &EDITOR;
         }
-        SoftKeyboardMeasured(Key(320)) {
-            state: &model.ime; max_height: 146; fonts: model.fonts();
+        SoftKeyboard(Key(320)) {
+            state: &model.ime; height: 146; fonts: model.fonts();
             output: &KEYBOARD;
         }
         MultiLineEditor(Key(330)) {
@@ -90,9 +90,11 @@ page! { interactions(m) {
 ```
 @tab Rust 构建器与节点式键盘
 ```rust
-// 1. 直接函数构建单节点软键盘 / 文本框 / 多行编辑器
-text_box_with_focus(ui.raw(), Key(310), &m.ssid, "输入 Wi-Fi 名称", m.focus_ssid, theme)?;
-soft_keyboard(ui.raw(), Key(320), &m.ime, 136, theme)?;
+// 1. 直接构建单节点软键盘 / 文本框 / 多行编辑器
+TextBox::new(&m.ssid, "输入 Wi-Fi 名称")
+    .active(m.focus_ssid)
+    .show(ui.raw(), Key(310), theme)?;
+SoftKeyboard::new(&m.ime, 136).show(ui.raw(), Key(320), theme)?;
 multi_line_editor(ui.raw(), Key(330), Length::Fill(1), 88, &m.notes, theme)?;
 
 // 2. 或使用原生子节点树软键盘（按键占用 base_key.sub(16 + i)，由引擎原生处理焦点环与触摸捕获）
@@ -126,16 +128,16 @@ let _ = field.place_caret_from_pointer(ev, 0);
 
 - **焦点归属与预编辑防泄漏**：`Engine::text_owner()` 返回当前激活框的 `TextOwner` 身份（重新挂载的新框或模态层即使复用同一 `Key` 也有新代际标识）；当焦点落在软键盘时可用 `interactions { text_target(KBD_KEY) => INPUT_KEY; }`（`App::text_target_for_focus`）维持原框输入法归属，并在 `focus_lost`（`App::on_focus_lost`）及时提交/清除未决预编辑。
 - **单行与多行测量一致性**：`FixedTextEditor<CAP>` 与 `MultiLineState<CAP>` 共同接入引擎 `TextMeasurer::{caret_x, hit_byte_index}` 接口，确保长字符串横滚、`text_box_on_pointer_measured` 点击落标与真实字宽严格对齐；密码模式通过 `with_password(true)` 与 `with_password_preedit(PasswordPreedit::{Visible, Masked})` 控制组字回显策略。
-- **两类软键盘与字典裁剪**：`soft_keyboard` / `soft_keyboard_measured`（单节点自绘，通过 `SoftKeyboardParts` 无截断排布按键，可用 `with_labels(SoftKeyLabels)` 本地化功能键，空间小于 `soft_keyboard_min_height(fonts)` 时自动分页）；`soft_keyboard_nodes` 直接挂载原生 `Row` + `Button` 子节点（按键占用 `base_key.sub(16 + i)`，由 `soft_keyboard_nodes_on_action` 解码）。默认 `AsciiImeDict` 不引入汉字词表；引用 `DEFAULT_PINYIN_DICT` 或 `ime-zh-font` (`ZH_BODY16`, 204 KiB `.rodata`) 时才参与链接。
+- **两类软键盘与字典裁剪**：`SoftKeyboard`（单节点自绘，通过 `SoftKeyboardParts` 无截断排布按键，可用 `with_labels(SoftKeyLabels)` 本地化功能键，传入 `.fonts(fonts)` / `fonts:` 后空间小于 `soft_keyboard_min_height(fonts)` 时自动分页）；`soft_keyboard_nodes` 直接挂载原生 `Row` + `Button` 子节点（按键占用 `base_key.sub(16 + i)`，由 `soft_keyboard_nodes_on_action` 解码）。默认 `AsciiImeDict` 不引入汉字词表；引用 `DEFAULT_PINYIN_DICT` 或 `ime-zh-font` (`ZH_BODY16`, 204 KiB `.rodata`) 时才参与链接。
 
 ### 页面 DSL 语法
 
 ```rust
 TextBox(K) { editor: &m.ed; placeholder: "提示"; }
-TextBoxWithFocus(K) { editor: &m.ed; placeholder: "提示"; active: m.focused; }
+TextBox(K) { editor: &m.ed; placeholder: "提示"; active: m.focused; }
 MultiLineEditor(K) { width: Fill; height: 88; state: &m.notes; }
 SoftKeyboard(K_KBD) { state: &m.ime; height: 136; }
-SoftKeyboardMeasured(K_KBD) { state: &m.ime; max_height: 146; fonts: m.fonts(); }
+SoftKeyboard(K_KBD) { state: &m.ime; height: 146; fonts: m.fonts(); }
 SoftKeyboardNodes { base_key: K_KBD; state: &m.ime; dict: &DEFAULT_PINYIN_DICT; height: 146; }
 ```
 
@@ -150,10 +152,10 @@ SoftKeyboardNodes { base_key: K_KBD; state: &m.ime; dict: &DEFAULT_PINYIN_DICT; 
 | `PasswordPreedit` | 控制密码框组字时的显示方式 | `Visible` 显示未提交文本，`Masked` 对组字也使用掩码 |
 | `ImeController` / `ImeState` / `InputMode` / `ImeEvent` / `SoftKeyLabels` | 输入控制器、软键盘状态与可定制功能键标签 | 模式：`ZhPinyin`/`ZhT9`/`EnLower`/`EnUpper`/`Numeric`/`Symbols`；`ImeController` 同步取消 preedit |
 | `StaticPinyinDict` / `DEFAULT_PINYIN_DICT` / `AsciiImeDict` / `ImeDict` | 内置静态词典与定制词表特性 | 不引用即零 `.rodata` 占用 |
-| `text_box` / `text_box_with_focus` / `text_box_on_pointer` / `text_box_on_pointer_measured` / `paint_text_box` | 单行焦点框、真实点击定位与绘制 | 点击定位支持字体或 `TextMeasurer` 对齐中英混排 |
-| `soft_keyboard` / `soft_keyboard_on_pointer` / `soft_keyboard_on_nav` / `soft_keyboard_on_action` / `paint_soft_keyboard` / `SoftKeyboardParts` | 单节点软键盘布局、按键部件几何、触摸/二维方向导航/编码器旋钮分发与绘制 | `App::accepts_text` / `App::update_text` / `App::local_back` 协同 |
+| `TextBox` / `text_box_on_pointer` / `text_box_on_pointer_measured` / `paint_text_box` | 单行焦点框（可选 `.active(bool)`）、真实点击定位与绘制 | 点击定位支持字体或 `TextMeasurer` 对齐中英混排 |
+| `SoftKeyboard` / `soft_keyboard_on_pointer` / `soft_keyboard_on_nav` / `soft_keyboard_on_action` / `paint_soft_keyboard` / `SoftKeyboardParts` | 单节点软键盘布局、按键部件几何、触摸/二维方向导航/编码器旋钮分发与绘制 | `App::accepts_text` / `App::update_text` / `App::local_back` 协同 |
 | `soft_keyboard_nodes` / `soft_keyboard_nodes_on_action` | 原生 `Row` + `Button` 子节点树软键盘与子按键动作解码 | 由引擎原生处理布局、焦点环、触摸捕获、键盘与编码器导航；按键占用 `base_key.sub(16 + i)` |
-| `soft_keyboard_min_height` / `soft_keyboard_measured` | 用实际 `Small12` 字体计算完整键盘高度，并按可用高度布局 | 空间不足时键盘分页，触摸、按键和旋钮都可翻页 |
+| `soft_keyboard_min_height` / `SoftKeyboard::fonts` | 用实际 `Small12` 字体计算完整键盘高度，并按可用高度布局 | 空间不足时键盘分页，触摸、按键和旋钮都可翻页 |
 | `multi_line_editor` / `paint_multi_line_editor` | 多行编辑声明与绘制 | `(ui, key, width, height, state, theme)` |
 
 ![多语种混排与光标编辑实拍](../../hardware/widget-text.png)

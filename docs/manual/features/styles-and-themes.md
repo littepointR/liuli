@@ -129,7 +129,7 @@ const NIGHT: Theme = Theme {
 | 关键类型 | 用途 | 裁剪说明 |
 |---|---|---|
 | `PageTheme` / `PageControl` / `Control` / `LeafProps` | 稳定公开的主题继承、类型安全构建与属性接口（含 `apply_appearance`） | 不依赖 `liuli-widgets` 的第三方库亦可实现完全一致的主题化控件 |
-| `ThemePreset` / `SurfaceSpec` / `ResolvedSurface` | 风格预设与表面高度、材质合成规范 | 关闭 `surfaces`/`layers` 后自动退化成实色圆角框 |
+| `ThemePreset` / `SurfaceSpec` / `ResolvedSurface` / `Card` / `SurfaceColumn` | 风格预设、表面高度材质规范与主题化表面容器（默认 `SurfaceSpec::CARD`，可选覆写 `surface:`） | 关闭 `surfaces`/`layers` 后自动退化成实色圆角框 |
 | `Material` / `EffectTier` / `ElevationLevel` | 控制实色、毛玻璃透视与阴影层级 | `liuli_themes` 还额外附带 MD1 / MD2 / MD3 / iOS / Fluent / Mono (`liuli_themes::mono` / `DesignSystem::Mono`) |
 | `ComponentParts` / `WidgetPart` / `WidgetClass` / `IconPainter` / `WidgetParts` / `PartMap` | 按部件或类别覆写轨道色、图标画法（`PartStyle::painter`）、描边与零分配局部几何 | 受 `MAX_PART_STYLES` 限制，未定制节点零开销；`Theme` 颜色通过 `Deref<Target = ColorScheme>` 与标量只读方法保持单源同步 |
 | `contrast_ratio_x10` / `Typography` / `Theme::min_control_height_measured` / `row_height_measured` / `font_min_line_height` / `Shape` / `InteractionStyle` | 对比度测量（`10..=210`）、字体度量控件/行高计算、`Small12..=Display28` 基准、平滑超椭圆圆角（`with_smooth_corners`）、邻近照明半径与双影参数 | 与 Figma 设计令牌离线校检规则一致；`Theme::with_reduced_motion` 独立保护无障碍降动效 |
