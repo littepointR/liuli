@@ -1445,7 +1445,7 @@ node_props! {
     pub scroll: Option<ScrollPolicy>,
     pub style_source: crate::style_source::StyleSource,
     /// Declarative part defaults and local overrides, interned by the scene builder.
-    pub parts: crate::part_style::WidgetPartStyle,
+    pub parts: crate::part_style::ResolvedParts,
     pub width: Length,
     pub height: Length,
     pub padding: EdgeInsets,
@@ -1531,7 +1531,7 @@ impl NodeProps {
             geometry: None,
             scroll: None,
             style_source: crate::style_source::StyleSource::named("NodeProps").declared(),
-            parts: crate::part_style::WidgetPartStyle::ZERO,
+            parts: crate::part_style::ResolvedParts::ZERO,
             width: Length::Content,
             height: Length::Content,
             padding: EdgeInsets::ZERO,
@@ -1606,7 +1606,7 @@ impl NodeProps {
     }
 
     /// Merge a local override over the declaration's theme defaults.
-    pub const fn with_parts(mut self, style: crate::part_style::WidgetPartStyle) -> Self {
+    pub const fn with_parts(mut self, style: crate::part_style::ResolvedParts) -> Self {
         self.parts = self.parts.merge(style);
         self
     }
@@ -3348,11 +3348,11 @@ impl DraftTree {
         &self,
         pools: &'p crate::node::ScenePools,
         key: Key,
-    ) -> &'p crate::part_style::WidgetPartStyle {
+    ) -> &'p crate::part_style::ResolvedParts {
         self.nodes[..usize::from(self.count)]
             .iter()
             .position(|n| n.key == key)
-            .map_or(&crate::part_style::WidgetPartStyle::ZERO, |i| {
+            .map_or(&crate::part_style::ResolvedParts::ZERO, |i| {
                 pools.part_styles.get(i)
             })
     }
@@ -3691,6 +3691,7 @@ impl<'a, 'b> Children<'a, 'b> {
             extra_aux.output_widget_kinds |= aux.output_widget_kinds;
             extra_aux.output_selectors |= aux.output_selectors;
             extra_aux.animation_tail |= aux.animation_tail;
+            extra_aux.part_states = extra_aux.part_states.max(aux.part_states);
             extra_aux.node_kinds_mask |= aux.node_kinds_mask;
             extra_aux.content_icon_kinds |= aux.content_icon_kinds;
             extra_aux.effects += aux.effects.saturating_sub(added_eff);
@@ -3890,13 +3891,13 @@ impl<'a, 'b> Children<'a, 'b> {
     pub fn style_parts(
         &mut self,
         key: Key,
-        style: crate::part_style::WidgetPartStyle,
+        style: impl Into<crate::part_style::ResolvedParts>,
     ) -> Result<(), BuildError> {
         let slot = self.resolve_slot(key)?;
         self.builder
             .pools
             .part_styles
-            .merge(slot, style)
+            .merge(slot, style.into())
             .map_err(|e| self.builder.fail(e))?;
         #[cfg(feature = "inspector")]
         if let Some(insp) = self.builder.draft.inspection.as_mut() {

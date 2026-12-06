@@ -5,8 +5,7 @@ use crate::{ThemeVariant, mix_rgb565, rgb565_to_rgb8, with_font_id};
 use liuli::core::style_source::StyleSource;
 use liuli::prelude::*;
 use liuli_widgets::{
-    ColorScheme, ComponentParts, InteractionStyle, Motion, PartRule, Shape, Theme, WidgetClass,
-    rgb8,
+    ColorScheme, InteractionStyle, Motion, PartRule, Shape, Theme, WidgetClass, rgb8,
 };
 
 /// Generated Material You color roles derived deterministically from an arbitrary RGB565 seed.
@@ -300,94 +299,119 @@ pub static MD3_INPUT_PAINTER: PartPainter = PartPainter(paint_md3_filled_input);
 
 /// MD3 expressive pill button part style: morphs `radius: 20 -> 8` on press + soft radial ripple.
 #[inline]
-pub const fn pill_button_parts() -> WidgetPartStyle {
-    let s = WidgetPartStyle::new().with_painter(Some(&MD3_SOFT_RIPPLE_PAINTER));
+pub const fn pill_button_parts() -> Parts<Button> {
+    let s = Button::parts().paint_with(&MD3_SOFT_RIPPLE_PAINTER);
     #[cfg(feature = "surfaces")]
-    let s = s.with_pressed_radius(8);
+    let s = s.background(PartStyle::new().on(VisualState::PRESSED, PartStyle::new().radius(8)));
     s
 }
 
 /// MD3 expressive filter/toggle chip part style: morphs `12 -> 20` on check, `12 -> 6` on press.
 #[inline]
-pub const fn morph_chip_parts() -> WidgetPartStyle {
-    let s = WidgetPartStyle::new().with_painter(Some(&MD3_SOFT_RIPPLE_PAINTER));
+pub const fn morph_chip_parts() -> Parts<Button> {
+    let s = Button::parts().paint_with(&MD3_SOFT_RIPPLE_PAINTER);
     #[cfg(feature = "surfaces")]
-    let s = s.with_pressed_radius(6).with_checked_radius(20);
+    let s = s.background(
+        PartStyle::new()
+            .on(VisualState::PRESSED, PartStyle::new().radius(6))
+            .on(VisualState::CHECKED, PartStyle::new().radius(20)),
+    );
     s
 }
 
 /// MD3 filled text input part style (`1px` resting / `2px` active primary indicator line).
 #[inline]
-pub const fn filled_input_parts() -> WidgetPartStyle {
-    WidgetPartStyle::new().with_painter(Some(&MD3_INPUT_PAINTER))
+pub const fn filled_input_parts() -> Parts<TextField> {
+    TextField::parts().paint_with(&MD3_INPUT_PAINTER)
 }
 
 /// High-contrast MD3 slider part style (primary active track & thumb with contrasting border).
 #[inline]
-pub const fn slider_parts(scheme: Md3Scheme, variant: ThemeVariant) -> WidgetPartStyle {
+pub const fn slider_parts(scheme: Md3Scheme, variant: ThemeVariant) -> Parts<Slider> {
     if variant.is_dark() {
-        WidgetPartStyle::new()
-            .with_track_color(scheme.surface_container_highest)
-            .with_knob_color(scheme.primary)
-            .with_knob_border(scheme.on_primary, 2)
-            .with_focused_border(scheme.surface)
+        Slider::parts()
+            .track(PartStyle::new().solid(scheme.surface_container_highest))
+            .knob(
+                PartStyle::new()
+                    .solid(scheme.primary)
+                    .border(scheme.on_primary, 2),
+            )
+            .focus_ring(PartStyle::new().solid(scheme.surface))
     } else {
-        WidgetPartStyle::new()
-            .with_track_color(scheme.surface_container_highest)
-            .with_knob_color(scheme.on_primary)
-            .with_knob_border(scheme.primary, 2)
-            .with_focused_border(scheme.on_primary_container)
+        Slider::parts()
+            .track(PartStyle::new().solid(scheme.surface_container_highest))
+            .knob(
+                PartStyle::new()
+                    .solid(scheme.on_primary)
+                    .border(scheme.primary, 2),
+            )
+            .focus_ring(PartStyle::new().solid(scheme.on_primary_container))
     }
 }
 
 /// High-contrast MD3 toggle part style across Light & Dark tonal themes.
 #[inline]
-pub const fn toggle_parts(variant: ThemeVariant) -> WidgetPartStyle {
+pub const fn toggle_parts(variant: ThemeVariant) -> Parts<Toggle> {
     if variant.is_dark() {
-        WidgetPartStyle::new()
-            .with_track_color(rgb8(136, 134, 144))
-            .with_track_border(rgb8(168, 166, 176), 1)
-            .with_knob_color(rgb8(24, 20, 32))
-            .with_knob_border(rgb8(80, 76, 92), 1)
+        Toggle::parts()
+            .track(
+                PartStyle::new()
+                    .solid(rgb8(136, 134, 144))
+                    .border(rgb8(168, 166, 176), 1),
+            )
+            .knob(
+                PartStyle::new()
+                    .solid(rgb8(24, 20, 32))
+                    .border(rgb8(80, 76, 92), 1),
+            )
     } else {
-        WidgetPartStyle::new()
-            .with_track_color(rgb8(128, 128, 136))
-            .with_track_border(rgb8(102, 102, 110), 1)
-            .with_knob_color(rgb8(255, 255, 255))
-            .with_knob_border(rgb8(116, 116, 124), 1)
+        Toggle::parts()
+            .track(
+                PartStyle::new()
+                    .solid(rgb8(128, 128, 136))
+                    .border(rgb8(102, 102, 110), 1),
+            )
+            .knob(
+                PartStyle::new()
+                    .solid(rgb8(255, 255, 255))
+                    .border(rgb8(116, 116, 124), 1),
+            )
     }
 }
 
 #[inline]
-pub const fn nav_item_parts() -> WidgetPartStyle {
-    WidgetPartStyle::new().with_painter(Some(&MD3_SOFT_RIPPLE_PAINTER))
+pub const fn nav_item_parts() -> Parts<Button> {
+    Button::parts().paint_with(&MD3_SOFT_RIPPLE_PAINTER)
 }
 
 const MD3_RULES: &[PartRule] = &[
     PartRule {
         class: WidgetClass::NAV_ITEM,
-        parts: nav_item_parts(),
+        parts: nav_item_parts().resolved(),
     },
     PartRule {
         class: WidgetClass::MENU_ITEM,
-        parts: nav_item_parts(),
+        parts: nav_item_parts().resolved(),
     },
 ];
 
 /// MD3 3px content-width pill tab indicator with soft radial ripple.
 #[inline]
-pub const fn tab_parts(scheme: Md3Scheme) -> WidgetPartStyle {
-    WidgetPartStyle::new()
-        .with_indicator_layout(IndicatorLayout {
-            shape: IndicatorShape::Bottom,
-            span: IndicatorSpan::Content,
-            thickness: 3,
-            edge_offset: 0,
-        })
-        .with_indicator_radius(3)
-        .with_indicator_motion(IndicatorMotion::Slide)
-        .with_indicator_color(scheme.primary)
-        .with_painter(Some(&MD3_SOFT_RIPPLE_PAINTER))
+pub const fn tab_parts(scheme: Md3Scheme) -> Parts<Tab> {
+    Tab::parts()
+        .indicator(
+            PartStyle::new()
+                .layout(IndicatorLayout {
+                    shape: IndicatorShape::Bottom,
+                    span: IndicatorSpan::Content,
+                    thickness: 3,
+                    edge_offset: 0,
+                })
+                .radius(3)
+                .motion(IndicatorMotion::Slide)
+                .solid(scheme.primary),
+        )
+        .paint_with(&MD3_SOFT_RIPPLE_PAINTER)
 }
 
 const MD3_SHAPE: Shape = Shape {
@@ -407,16 +431,16 @@ pub fn theme(seed_rgb: Rgb565, variant: ThemeVariant, font: FontId) -> Theme {
     } else {
         Theme::LIGHT.with_colors(scheme.to_color_scheme(variant))
     };
-    let parts = ComponentParts {
-        rules: MD3_RULES,
-        button: pill_button_parts(),
-        slider: slider_parts(scheme, variant),
-        toggle: toggle_parts(variant),
-        tab: tab_parts(scheme),
-        text_input: filled_input_parts(),
-        ..ComponentParts::DEFAULT
-    };
-    let mut t = base
+    let parts = variant_defaults!(
+        variant,
+        |variant| pill_button_parts(),
+        toggle_parts(variant),
+        filled_input_parts(),
+    )
+    .with_rules(MD3_RULES)
+    .merge(slider_parts(scheme, variant))
+    .merge(tab_parts(scheme));
+    let mut t = Theme { parts, ..base }
         .with_shape(MD3_SHAPE)
         .with_shadows(false)
         .with_press_depth(false)
@@ -434,8 +458,7 @@ pub fn theme(seed_rgb: Rgb565, variant: ThemeVariant, font: FontId) -> Theme {
         .with_motion(Motion {
             state_ms: 180,
             ..Motion::STANDARD
-        })
-        .with_parts(parts);
+        });
     t = with_font_id(t, font);
     t.source = StyleSource::with_schema("md3::theme", &Theme::TOKENS);
     t

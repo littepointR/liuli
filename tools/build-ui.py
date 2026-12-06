@@ -89,6 +89,8 @@ def main():
         LIULI_MAX_DEPTH="250",
         LIULI_TEXT_SLOTS_LIMIT=scratch_nodes,
         LIULI_MAX_MODALS="16",
+        LIULI_MAX_PART_STATES="54",
+        LIULI_MAX_THEME_OVERRIDES="13",
         LIULI_MAX_PART_STYLES="254",
         LIULI_MAX_LAYOUT_EXTRAS="254",
         LIULI_MAX_EFFECTS="254",

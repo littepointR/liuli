@@ -716,13 +716,21 @@ impl App for InteractionApp {
     }
 
     fn view(model: &Self::Model) -> impl Scene {
-        let mut style = WidgetPartStyle::new()
-            .with_painter(Some(&TEST_PAINTER))
-            .with_hovered_bg(Rgb565::new(12, 24, 30));
+        let mut style = Button::parts()
+            .paint_with(&TEST_PAINTER)
+            .background(PartStyle::new().on(
+                VisualState::HOVERED,
+                PartStyle::new().solid(Rgb565::new(12, 24, 30)),
+            ))
+            .resolved();
         style = style.with_behavior(Some(&TEST_BEHAVIOR));
-        let btn_style = WidgetPartStyle::new()
-            .with_painter(Some(&TEST_PAINTER))
-            .with_hovered_bg(Rgb565::new(12, 32, 30));
+        let btn_style = Button::parts()
+            .paint_with(&TEST_PAINTER)
+            .background(PartStyle::new().on(
+                VisualState::HOVERED,
+                PartStyle::new().solid(Rgb565::new(12, 32, 30)),
+            ))
+            .resolved();
         layout(
             Key(1),
             Props::new()
@@ -1481,7 +1489,7 @@ impl App for Seam5App {
                                 )?;
                                 p.style_parts(
                                     Key(50),
-                                    WidgetPartStyle::new().with_painter(Some(&SEAM5_GRAD_PAINTER)),
+                                    Button::parts().paint_with(&SEAM5_GRAD_PAINTER).resolved(),
                                 )
                             },
                         )?;
@@ -1511,9 +1519,13 @@ impl App for Seam5App {
                         )?;
                         c.style_parts(
                             Key(21),
-                            WidgetPartStyle::new()
-                                .with_pressed_radius(6)
-                                .with_checked_radius(4),
+                            Button::parts()
+                                .background(
+                                    PartStyle::new()
+                                        .on(VisualState::PRESSED, PartStyle::new().radius(6))
+                                        .on(VisualState::CHECKED, PartStyle::new().radius(4)),
+                                )
+                                .resolved(),
                         )?;
 
                         // Proximity hover sibling row
@@ -1539,7 +1551,7 @@ impl App for Seam5App {
                                 )?;
                                 row.style_parts(
                                     Key(61),
-                                    WidgetPartStyle::new().with_painter(Some(&SEAM5_PROX_PAINTER)),
+                                    Button::parts().paint_with(&SEAM5_PROX_PAINTER).resolved(),
                                 )?;
                                 row.set_proximity_hover(Key(61), 40)?;
 
@@ -1556,7 +1568,7 @@ impl App for Seam5App {
                                 )?;
                                 row.style_parts(
                                     Key(62),
-                                    WidgetPartStyle::new().with_painter(Some(&SEAM5_PROX_PAINTER)),
+                                    Button::parts().paint_with(&SEAM5_PROX_PAINTER).resolved(),
                                 )?;
                                 row.set_proximity_hover(Key(62), 40)
                             },
@@ -1993,11 +2005,13 @@ fn custom_icon_painter_renders_inside_button_slot_alongside_builtin_icons() {
         type Msg = ();
 
         fn view(_: &()) -> impl Scene {
-            let custom_parts = WidgetPartStyle::new()
-                .with_icon_size(14)
-                .with_icon_gap(4)
-                .with_icon_color(Rgb565::new(0, 63, 0))
-                .with_icon_painter(IconPainter(paint_custom_diamond));
+            let custom_parts = Button::parts().icon(
+                PartStyle::new()
+                    .size(14, 14)
+                    .gap(4)
+                    .solid(Rgb565::new(0, 63, 0))
+                    .painter(IconPainter(paint_custom_diamond)),
+            );
             layout(
                 Key(1),
                 Props::new()
@@ -2029,8 +2043,8 @@ fn custom_icon_painter_renders_inside_button_slot_alongside_builtin_icons() {
                                     .fg(Rgb565::new(31, 63, 31))
                                     .icon(IconKind::Plus)
                                     .with_parts(
-                                        WidgetPartStyle::new()
-                                            .with_icon_color(Rgb565::new(31, 0, 0)),
+                                        Button::parts()
+                                            .icon(PartStyle::new().solid(Rgb565::new(31, 0, 0))),
                                     )
                                     .text(TextRef::Static("Add")),
                             )

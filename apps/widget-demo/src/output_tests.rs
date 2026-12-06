@@ -277,6 +277,18 @@ fn controls_dial_and_slider_publish_one_level_to_four_readers() {
         let mut scratch = vec![0; size.width as usize * 8];
         live.present(&mut screen, &mut scratch).unwrap();
         full.present(&mut expected, &mut scratch).unwrap();
+        let dial = live.active_tree().node_by_key(Key(710)).unwrap().layout_rect;
+        let mut seen = [false; 3];
+        for y in dial.top64()..dial.bottom64() {
+            for x in dial.left64()..dial.right64() {
+                let px = screen.pixel(x as u32, y as u32);
+                let (r, g, b) = (px >> 11, (px >> 6) & 31, px & 31);
+                seen[0] |= r > 24 && g < 8 && b < 8;
+                seen[1] |= g > 24 && r < 8 && b < 8;
+                seen[2] |= b > 24 && r < 8 && g < 8;
+            }
+        }
+        assert_eq!(seen, [true; 3], "the dial must display the whole spectrum");
         let id = PointerId(1);
         let mut local = [0; 2];
         let mut time = 0;
@@ -314,6 +326,12 @@ fn controls_dial_and_slider_publish_one_level_to_four_readers() {
                 assert_eq!(tree.text_str(tree.node_by_key(Key(710)).unwrap().props.text()), std::format!("{level}"));
                 assert_eq!(screen.diff_first_mismatch(&expected), None);
                 assert_eq!(live.active_commands().as_slice(), full.active_commands().as_slice());
+                if key == Key(710) {
+                    let gold_handle = live.active_commands().as_slice().iter().any(|command| matches!(command,
+                        liuli::core::paint::PaintCmd::FillRoundedRect { rect, color, .. }
+                        if rect.w == 10 && rect.h == 10 && *color == liuli_widgets::rgb8(255,190,56)));
+                    assert_eq!(gold_handle, !matches!(events[0], RawInput::PointerUp { .. }));
+                }
                 let is_move = matches!(events[0], RawInput::PointerMove { .. });
                 if is_move && level != previous && builds == 0 { local[index] += 1; }
                 let raw: std::vec::Vec<_> = events.iter().copied().map(format_raw_input).collect();

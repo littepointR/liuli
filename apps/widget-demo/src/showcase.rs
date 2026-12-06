@@ -1377,23 +1377,27 @@ pub(crate) fn subtab_theme(theme: Theme) -> Theme {
     if theme.is_monochrome() {
         return base;
     }
-    base.map_parts(|parts| {
-        parts.with_tab(
-            parts
-                .tab
-                .with_indicator_layout(IndicatorLayout {
-                    shape: IndicatorShape::Fill,
-                    edge_offset: 2,
-                    ..IndicatorLayout::UNDERLINE
-                })
-                .with_indicator_color(theme.surface_alt)
-                .with_checked_fg(theme.accent)
-                .with_indicator_inset(2)
-                .with_indicator_radius(6)
-                .with_track_size(0)
-                .with_indicator_motion(IndicatorMotion::Slide),
-        )
-    })
+    Theme {
+        parts: base.parts.merge(
+            Tab::parts()
+                .indicator(
+                    PartStyle::new()
+                        .layout(IndicatorLayout {
+                            shape: IndicatorShape::Fill,
+                            edge_offset: 2,
+                            ..IndicatorLayout::UNDERLINE
+                        })
+                        .solid(theme.surface_alt),
+                )
+                .content(
+                    PartStyle::new().on(VisualState::CHECKED, PartStyle::new().solid(theme.accent)),
+                )
+                .indicator(PartStyle::new().inset(2).radius(6))
+                .track(PartStyle::new().thickness(0))
+                .indicator(PartStyle::new().motion(IndicatorMotion::Slide)),
+        ),
+        ..base
+    }
 }
 
 fn tab_theme(theme: Theme, height: u16) -> Theme {
@@ -1487,9 +1491,12 @@ pub(crate) fn menu_theme(t: Theme, inverted: bool) -> Theme {
             } else {
                 Theme::MONO_COMPACT_DARK
             };
-            t.with_colors(flipped.colors)
-                .with_parts(flipped.parts)
-                .with_elevations(flipped.elevations)
+            Theme {
+                parts: flipped.parts,
+                ..t
+            }
+            .with_colors(flipped.colors)
+            .with_elevations(flipped.elevations)
         } else {
             t.with_colors(if t.is_dark {
                 Theme::LIGHT.colors
@@ -1630,38 +1637,44 @@ fn build_topbar(
     let mut t = if theme.is_monochrome() {
         base
     } else {
-        base.map_parts(|parts| {
-            if model.theme_style == DemoTheme::Ios {
-                parts.with_tab(
-                    parts
-                        .tab
-                        .with_indicator_layout(IndicatorLayout {
-                            shape: IndicatorShape::Fill,
-                            edge_offset: 2,
-                            ..IndicatorLayout::UNDERLINE
-                        })
-                        .with_indicator_color(theme.surface_alt)
-                        .with_checked_fg(theme.accent)
-                        .with_indicator_inset(2)
-                        .with_indicator_radius(7)
-                        .with_track_size(0)
-                        .with_indicator_motion(IndicatorMotion::Fade),
+        Theme {
+            parts: if model.theme_style == DemoTheme::Ios {
+                base.parts.merge(
+                    Tab::parts()
+                        .indicator(
+                            PartStyle::new()
+                                .layout(IndicatorLayout {
+                                    shape: IndicatorShape::Fill,
+                                    edge_offset: 2,
+                                    ..IndicatorLayout::UNDERLINE
+                                })
+                                .solid(theme.surface_alt),
+                        )
+                        .content(
+                            PartStyle::new()
+                                .on(VisualState::CHECKED, PartStyle::new().solid(theme.accent)),
+                        )
+                        .indicator(PartStyle::new().inset(2).radius(7))
+                        .track(PartStyle::new().thickness(0))
+                        .indicator(PartStyle::new().motion(IndicatorMotion::Fade)),
                 )
             } else {
-                parts.with_tab(
-                    parts
-                        .tab
-                        .with_indicator_layout(IndicatorLayout {
-                            span: IndicatorSpan::Content,
-                            thickness: 3,
-                            edge_offset: 2,
-                            ..IndicatorLayout::UNDERLINE
-                        })
-                        .with_indicator_radius(2)
-                        .with_indicator_motion(IndicatorMotion::Slide),
+                base.parts.merge(
+                    Tab::parts().indicator(
+                        PartStyle::new()
+                            .layout(IndicatorLayout {
+                                span: IndicatorSpan::Content,
+                                thickness: 3,
+                                edge_offset: 2,
+                                ..IndicatorLayout::UNDERLINE
+                            })
+                            .radius(2)
+                            .motion(IndicatorMotion::Slide),
+                    ),
                 )
-            }
-        })
+            },
+            ..base
+        }
     };
     if model.viewport.width < 520 || model.viewport.height < 400 {
         t.typography.body = FontId::Small12;

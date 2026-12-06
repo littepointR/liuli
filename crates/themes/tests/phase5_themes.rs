@@ -717,7 +717,7 @@ fn r1_all_six_design_systems_scrim_toggle_contrast_ios_tab_and_rules_contracts()
 fn r2_themes_regressions_toggle_override_md3_emerald_dark_knob() {
     use liuli_widgets::contrast_ratio_x10;
 
-    // 1. All 5 design systems place TOGGLE in ComponentParts::toggle so map_parts().with_toggle() overrides cleanly.
+    // 1. All 5 design systems place TOGGLE in ComponentParts::toggle so the typed toggle override overrides cleanly.
     let custom_knob = rgb8(255, 0, 0);
     for sys in [
         DesignSystem::Md1,
@@ -727,12 +727,17 @@ fn r2_themes_regressions_toggle_override_md3_emerald_dark_knob() {
         DesignSystem::Fluent,
     ] {
         for variant in [ThemeVariant::Light, ThemeVariant::Dark] {
-            let t = build_theme(sys, variant, TEST_SEEDS[0].1, FontId::Body16)
-                .map_parts(|p| p.with_toggle(WidgetPartStyle::new().with_knob_color(custom_knob)));
+            let base = build_theme(sys, variant, TEST_SEEDS[0].1, FontId::Body16);
+            let t = Theme {
+                parts: base
+                    .parts
+                    .merge(Toggle::parts().knob(PartStyle::new().solid(custom_knob))),
+                ..base
+            };
             assert_eq!(
                 t.toggle(true).parts.knob_color(),
                 Some(custom_knob),
-                "{sys:?} {variant:?} must allow map_parts().with_toggle() override"
+                "{sys:?} {variant:?} must allow the typed toggle override override"
             );
         }
     }

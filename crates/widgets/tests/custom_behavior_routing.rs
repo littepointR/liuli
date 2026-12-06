@@ -96,6 +96,23 @@ impl App for CustomBehaviorApp {
                             .padding(EdgeInsets::all(4))
                             .gap(4),
                         |col| {
+                            #[cfg(feature = "interactive-overlays")]
+                            {
+                                const BADGE: Key = Key(12);
+                                static BADGE_PAINT: PartPainter =
+                                    PartPainter(|part, props, canvas| {
+                                        if part.role == WidgetPart::Main {
+                                            canvas.fill(part.bounds, props.fg)?;
+                                            return Ok(PaintOverride::Handled);
+                                        }
+                                        Ok(PaintOverride::Default)
+                                    });
+                                col.button(
+                                    BADGE,
+                                    Props::new().size(Length::Px(16), Length::Px(8)),
+                                )?;
+                                col.style_parts(BADGE, Button::parts().paint_with(&BADGE_PAINT))?;
+                            }
                             col.output(
                                 KEY_CUSTOM_VALUE,
                                 NodeProps::new()
@@ -127,8 +144,13 @@ impl App for CustomBehaviorApp {
         },
     ));
 
-    fn custom_view_sources(_: &Model, _: Key) -> u32 {
-        0
+    fn custom_view_sources(_: &Model, key: Key) -> u32 {
+        // Only the two custom nodes are known to the app. Adding a themed
+        // sibling must not make an unrelated value output rebuild this scene.
+        match key {
+            KEY_CUSTOM_VALUE | KEY_CUSTOM_WIDGET => 0,
+            _ => u32::MAX,
+        }
     }
 
     fn on_action(_: &Model, _: UiAction) -> Option<Model> {

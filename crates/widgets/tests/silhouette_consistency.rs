@@ -102,7 +102,11 @@ impl App for SilhouetteConsumer {
                         ),
                     )?;
                     // Key(4): Segmented left button (`Corners::left(12)` + `pressed_radius(6)`)
-                    let seg_parts = WidgetPartStyle::new().with_pressed_radius(6);
+                    let seg_parts = Button::parts()
+                        .background(
+                            PartStyle::new().on(VisualState::PRESSED, PartStyle::new().radius(6)),
+                        )
+                        .resolved();
                     ui.leaf(
                         Key(4),
                         NodeKind::Button,

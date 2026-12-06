@@ -54,7 +54,9 @@ const RAW_STYLE: NodeProps = NodeProps {
     style_source: liuli::core::style_source::StyleSource::named("control panel")
         .with_variant("meter")
         .declared(),
-    parts: WidgetPartStyle::new().with_indicator_color(QUIET),
+    parts: ProgressBar::parts()
+        .indicator(PartStyle::new().solid(QUIET))
+        .resolved(),
     text: TextRef::Static("Meter"),
     letter_spacing: -1,
     smooth_corners: true,

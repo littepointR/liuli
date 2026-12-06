@@ -6,8 +6,7 @@ use crate::{ThemeVariant, with_font_id};
 use liuli::core::style_source::StyleSource;
 use liuli::prelude::*;
 use liuli_widgets::{
-    ColorScheme, ComponentParts, GlassStyle, InteractionStyle, Motion, PartRule, Shape, Theme,
-    WidgetClass, rgb8,
+    ColorScheme, GlassStyle, InteractionStyle, Motion, PartRule, Shape, Theme, WidgetClass, rgb8,
 };
 
 pub const IOS_BLUE_LIGHT: Rgb565 = rgb8(0, 122, 255);
@@ -125,61 +124,76 @@ pub static IOS_INPUT_PAINTER: PartPainter = PartPainter(paint_ios_search_input);
 
 /// Bordered Cupertino squircle input with subtle hairline resting border and `1px` accent ring when active.
 #[inline]
-pub const fn input_parts() -> WidgetPartStyle {
-    WidgetPartStyle::new().with_painter(Some(&IOS_INPUT_PAINTER))
+pub const fn input_parts() -> Parts<TextField> {
+    TextField::parts().paint_with(&IOS_INPUT_PAINTER)
 }
 
 /// High-contrast Cupertino toggle part style across Light & Dark themes.
 #[inline]
-pub const fn toggle_parts(variant: ThemeVariant) -> WidgetPartStyle {
+pub const fn toggle_parts(variant: ThemeVariant) -> Parts<Toggle> {
     if variant.is_dark() {
-        WidgetPartStyle::new()
-            .with_track_color(rgb8(56, 56, 60))
-            .with_track_border(rgb8(136, 136, 144), 1)
-            .with_knob_color(rgb8(255, 255, 255))
-            .with_knob_border(rgb8(180, 180, 188), 1)
-            .with_indicator_color(rgb8(28, 144, 60))
+        Toggle::parts()
+            .track(
+                PartStyle::new()
+                    .solid(rgb8(56, 56, 60))
+                    .border(rgb8(136, 136, 144), 1),
+            )
+            .knob(
+                PartStyle::new()
+                    .solid(rgb8(255, 255, 255))
+                    .border(rgb8(180, 180, 188), 1),
+            )
+            .indicator(PartStyle::new().solid(rgb8(28, 144, 60)))
     } else {
-        WidgetPartStyle::new()
-            .with_track_color(rgb8(132, 132, 138))
-            .with_track_border(rgb8(108, 108, 114), 1)
-            .with_knob_color(rgb8(255, 255, 255))
-            .with_knob_border(rgb8(120, 120, 126), 1)
-            .with_indicator_color(rgb8(30, 146, 62))
+        Toggle::parts()
+            .track(
+                PartStyle::new()
+                    .solid(rgb8(132, 132, 138))
+                    .border(rgb8(108, 108, 114), 1),
+            )
+            .knob(
+                PartStyle::new()
+                    .solid(rgb8(255, 255, 255))
+                    .border(rgb8(120, 120, 126), 1),
+            )
+            .indicator(PartStyle::new().solid(rgb8(30, 146, 62)))
     }
 }
 
 const IOS_RULES: &[PartRule] = &[
     PartRule {
         class: WidgetClass::NAV_ITEM,
-        parts: vibrant_bar_parts(),
+        parts: vibrant_bar_parts().resolved(),
     },
     PartRule {
         class: WidgetClass::MENU_ITEM,
-        parts: vibrant_bar_parts(),
+        parts: vibrant_bar_parts().resolved(),
     },
 ];
 
 /// Cupertino sliding segmented capsule tab style.
 #[inline]
-pub const fn tab_parts(variant: ThemeVariant) -> WidgetPartStyle {
+pub const fn tab_parts(variant: ThemeVariant) -> Parts<Tab> {
     let (ind_col, track_col) = if variant.is_dark() {
         (rgb8(99, 99, 102), DARK_COLORS.surface_alt)
     } else {
         (rgb8(255, 255, 255), LIGHT_COLORS.surface_alt)
     };
-    WidgetPartStyle::new()
-        .with_indicator_layout(IndicatorLayout {
-            shape: IndicatorShape::Fill,
-            span: IndicatorSpan::Control,
-            thickness: 0,
-            edge_offset: 2,
-        })
-        .with_indicator_inset(2)
-        .with_indicator_radius(7)
-        .with_indicator_motion(IndicatorMotion::Slide)
-        .with_indicator_color(ind_col)
-        .with_track_color(track_col)
+    Tab::parts()
+        .indicator(
+            PartStyle::new()
+                .layout(IndicatorLayout {
+                    shape: IndicatorShape::Fill,
+                    span: IndicatorSpan::Control,
+                    thickness: 0,
+                    edge_offset: 2,
+                })
+                .inset(2)
+                .radius(7)
+                .motion(IndicatorMotion::Slide)
+                .solid(ind_col),
+        )
+        .track(PartStyle::new().solid(track_col))
 }
 
 /// Continuous squircle card surface with smooth corners (`smooth_corners: true`).
@@ -214,8 +228,8 @@ pub const fn vibrant_bar_surface(variant: ThemeVariant) -> SurfaceStyle {
 }
 
 #[inline]
-pub const fn vibrant_bar_parts() -> WidgetPartStyle {
-    WidgetPartStyle::new().with_painter(Some(&IOS_BAR_PAINTER))
+pub const fn vibrant_bar_parts() -> Parts<Column> {
+    Column::parts().paint_with(&IOS_BAR_PAINTER)
 }
 
 const IOS_SHAPE: Shape = Shape {
@@ -252,14 +266,14 @@ pub fn theme(variant: ThemeVariant, font: FontId) -> Theme {
     } else {
         rgb8(0, 0, 0)
     };
-    let parts = ComponentParts {
-        rules: IOS_RULES,
-        toggle: toggle_parts(variant),
-        tab: tab_parts(variant),
-        text_input: input_parts(),
-        ..ComponentParts::DEFAULT
-    };
-    let mut t = base
+    let parts = variant_defaults!(
+        variant,
+        |variant| toggle_parts(variant),
+        tab_parts(variant),
+        input_parts(),
+    )
+    .with_rules(IOS_RULES);
+    let mut t = Theme { parts, ..base }
         .with_shape(IOS_SHAPE)
         .with_shadows(false)
         .with_press_depth(false)
@@ -275,8 +289,7 @@ pub fn theme(variant: ThemeVariant, font: FontId) -> Theme {
         .with_motion(Motion {
             state_ms: 170,
             ..Motion::STANDARD
-        })
-        .with_parts(parts);
+        });
     t = with_font_id(t, font);
     t.source = StyleSource::with_schema("ios::theme", &Theme::TOKENS);
     t

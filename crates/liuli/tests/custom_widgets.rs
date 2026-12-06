@@ -121,12 +121,16 @@ impl App for PartsApp {
                         )?;
                         col.style_parts(
                             Key(10),
-                            WidgetPartStyle::new()
-                                .with_track_color(Rgb565::new(4, 8, 12))
-                                .with_indicator_color(model.slider_ind)
-                                .with_knob_color(Rgb565::new(31, 56, 0))
-                                .with_knob_size(14, 14)
-                                .with_knob_radius(7),
+                            Slider::parts()
+                                .track(PartStyle::new().solid(Rgb565::new(4, 8, 12)))
+                                .indicator(PartStyle::new().solid(model.slider_ind))
+                                .knob(
+                                    PartStyle::new()
+                                        .solid(Rgb565::new(31, 56, 0))
+                                        .size(14, 14)
+                                        .radius(7),
+                                )
+                                .resolved(),
                         )?;
 
                         col.toggle(
@@ -140,10 +144,10 @@ impl App for PartsApp {
                         )?;
                         col.style_parts(
                             Key(11),
-                            WidgetPartStyle::new()
-                                .with_indicator_color(Rgb565::new(28, 10, 8))
-                                .with_knob_color(Rgb565::new(31, 63, 31))
-                                .with_knob_radius(2),
+                            Toggle::parts()
+                                .indicator(PartStyle::new().solid(Rgb565::new(28, 10, 8)))
+                                .knob(PartStyle::new().solid(Rgb565::new(31, 63, 31)).radius(2))
+                                .resolved(),
                         )?;
 
                         col.button(
@@ -161,18 +165,34 @@ impl App for PartsApp {
                         )?;
                         col.style_parts(
                             Key(12),
-                            WidgetPartStyle::new()
-                                .with_icon_pos(if model.right_icon {
-                                    IconPosition::Right
-                                } else {
-                                    IconPosition::Left
-                                })
-                                .with_icon_size(12)
-                                .with_icon_gap(6)
-                                .with_pressed_bg(Rgb565::new(30, 6, 4))
-                                .with_pressed_fg(Rgb565::new(31, 63, 0))
-                                .with_disabled_bg(Rgb565::new(5, 10, 5))
-                                .with_disabled_fg(Rgb565::new(12, 24, 12)),
+                            Button::parts()
+                                .icon(
+                                    PartStyle::new()
+                                        .position(if model.right_icon {
+                                            IconPosition::Right
+                                        } else {
+                                            IconPosition::Left
+                                        })
+                                        .diameter(12)
+                                        .gap(6),
+                                )
+                                .background(PartStyle::new().on(
+                                    VisualState::PRESSED,
+                                    PartStyle::new().solid(Rgb565::new(30, 6, 4)),
+                                ))
+                                .content(PartStyle::new().on(
+                                    VisualState::PRESSED,
+                                    PartStyle::new().solid(Rgb565::new(31, 63, 0)),
+                                ))
+                                .background(PartStyle::new().on(
+                                    VisualState::DISABLED,
+                                    PartStyle::new().solid(Rgb565::new(5, 10, 5)),
+                                ))
+                                .content(PartStyle::new().on(
+                                    VisualState::DISABLED,
+                                    PartStyle::new().solid(Rgb565::new(12, 24, 12)),
+                                ))
+                                .resolved(),
                         )?;
 
                         col.progress_bar(
@@ -186,10 +206,10 @@ impl App for PartsApp {
                         )?;
                         col.style_parts(
                             Key(13),
-                            WidgetPartStyle::new()
-                                .with_track_color(Rgb565::new(3, 6, 3))
-                                .with_indicator_color(Rgb565::new(0, 48, 31))
-                                .with_indicator_inset(2),
+                            ProgressBar::parts()
+                                .track(PartStyle::new().solid(Rgb565::new(3, 6, 3)))
+                                .indicator(PartStyle::new().solid(Rgb565::new(0, 48, 31)).inset(2))
+                                .resolved(),
                         )?;
 
                         col.scroll_y(
@@ -213,10 +233,10 @@ impl App for PartsApp {
                         )?;
                         col.style_parts(
                             Key(14),
-                            WidgetPartStyle::new()
-                                .with_knob_color(Rgb565::new(31, 63, 0))
-                                .with_knob_size(5, 0)
-                                .with_hide_scrollbar(model.hide_scrollbar),
+                            Scrollbar::parts()
+                                .knob(PartStyle::new().solid(Rgb565::new(31, 63, 0)).size(5, 0))
+                                .track(PartStyle::new().hidden(model.hide_scrollbar))
+                                .resolved(),
                         )
                     },
                 )
@@ -285,7 +305,7 @@ fn part_styles_and_visual_states_customize_parts_and_dirty_incrementally() {
     });
     assert!(has_sb_before);
 
-    // Pressing button triggers pressed_bg / pressed_fg from WidgetPartStyle.
+    // Pressing button triggers pressed_bg / pressed_fg from ResolvedParts.
     let btn_rect = engine
         .active_tree()
         .node_by_key(Key(12))

@@ -242,7 +242,7 @@ impl RetainedNode {
 
     pub(crate) fn static_silhouette(
         &self,
-        part: &crate::part_style::WidgetPartStyle,
+        part: &crate::part_style::ResolvedParts,
         composition: Option<&crate::composition::SurfaceComposition>,
     ) -> crate::composition::BodySilhouette {
         use crate::composition::{BodySilhouette, Outline, body_outline};
@@ -277,7 +277,7 @@ impl RetainedNode {
 
     pub(crate) fn focus_outline(
         &self,
-        part: &crate::part_style::WidgetPartStyle,
+        part: &crate::part_style::ResolvedParts,
         style: &crate::effects::SurfaceStyle,
         clip: Rect,
     ) -> crate::composition::FocusOutline {
@@ -541,7 +541,7 @@ impl RetainedNode {
     /// and the scrollbar is not hidden via `sb_part`.
     pub(crate) fn scroll_thumb_rect(
         &self,
-        sb_part: &crate::part_style::WidgetPartStyle,
+        sb_part: &crate::part_style::ResolvedParts,
     ) -> Option<Rect> {
         if !crate::capacity::SCROLL
             || !matches!(self.kind, NodeKind::ScrollY | NodeKind::ScrollX)
@@ -1027,9 +1027,9 @@ impl RetainedTree {
         self.text_geometry.entries.fill(TextCache::ZERO);
     }
 
-    pub fn part_style(&self, key: Key) -> &crate::part_style::WidgetPartStyle {
+    pub fn part_style(&self, key: Key) -> &crate::part_style::ResolvedParts {
         self.find_slot_by_key(key)
-            .map_or(&crate::part_style::WidgetPartStyle::ZERO, |i| {
+            .map_or(&crate::part_style::ResolvedParts::ZERO, |i| {
                 self.part_styles.get(usize::from(i))
             })
     }

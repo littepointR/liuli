@@ -97,6 +97,10 @@ impl RangePlan {
 pub struct AuxDemand {
     pub effects: usize,
     pub part_styles: usize,
+    /// Maximum distinct (role, state) pairs on one styled node.
+    pub part_states: usize,
+    /// Peak number of native control classes overridden in one theme.
+    pub theme_overrides: Option<usize>,
     pub layout_extras: usize,
     pub overlays: usize,
     pub text_bytes: usize,
@@ -219,6 +223,10 @@ impl FullDemand {
                     self.aux.output_route_modes
                 }
             )?;
+            write!(f, " MAX_PART_STATES={}", self.aux.part_states)?;
+            if let Some(count) = self.aux.theme_overrides {
+                write!(f, " MAX_THEME_OVERRIDES={count}")?;
+            }
             for (index, range) in ranges.iter().enumerate() {
                 write!(
                     f,
@@ -242,6 +250,8 @@ impl AuxDemand {
     pub const EMPTY: Self = Self {
         effects: 0,
         part_styles: 0,
+        part_states: 0,
+        theme_overrides: None,
         layout_extras: 0,
         overlays: 0,
         text_bytes: 0,
@@ -293,6 +303,10 @@ impl AuxDemand {
         self.part_styles = part_styles;
         self
     }
+    pub const fn with_part_states(mut self, part_states: usize) -> Self {
+        self.part_states = part_states;
+        self
+    }
     pub const fn with_layout_extras(mut self, layout_extras: usize) -> Self {
         self.layout_extras = layout_extras;
         self
@@ -323,6 +337,8 @@ impl AuxDemand {
             output_selectors: self.output_selectors | other.output_selectors,
             ranges: self.ranges.merge(other.ranges),
             animation_tail: self.animation_tail | other.animation_tail,
+            part_states: maximum(self.part_states, other.part_states),
+            theme_overrides: optional_maximum(self.theme_overrides, other.theme_overrides),
             effects: self.effects.saturating_add(other.effects),
             part_styles: self.part_styles.saturating_add(other.part_styles),
             layout_extras: self.layout_extras.saturating_add(other.layout_extras),
@@ -346,6 +362,8 @@ impl AuxDemand {
             output_selectors: self.output_selectors | other.output_selectors,
             ranges: self.ranges.merge(other.ranges),
             animation_tail: self.animation_tail | other.animation_tail,
+            part_states: maximum(self.part_states, other.part_states),
+            theme_overrides: optional_maximum(self.theme_overrides, other.theme_overrides),
             effects: maximum(self.effects, other.effects),
             part_styles: maximum(self.part_styles, other.part_styles),
             layout_extras: maximum(self.layout_extras, other.layout_extras),
@@ -372,6 +390,8 @@ impl AuxDemand {
                 output_selectors: self.output_selectors,
                 ranges: self.ranges,
                 animation_tail: self.animation_tail,
+                part_states: self.part_states,
+                theme_overrides: self.theme_overrides,
                 effects: self.effects.saturating_mul(limit),
                 part_styles: self.part_styles.saturating_mul(limit),
                 layout_extras: self.layout_extras.saturating_mul(limit),
@@ -431,6 +451,13 @@ impl Demand {
     }
 }
 
+const fn optional_maximum(a: Option<usize>, b: Option<usize>) -> Option<usize> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(maximum(a, b)),
+        (Some(n), None) | (None, Some(n)) => Some(n),
+        (None, None) => None,
+    }
+}
 const fn maximum(a: usize, b: usize) -> usize {
     if a > b { a } else { b }
 }
@@ -621,6 +648,11 @@ pub(crate) fn root<C: Component>(
                     && d.text_slots <= crate::capacity::MAX_TEXT_SLOTS
                     && a.effects <= crate::capacity::MAX_EFFECTS
                     && a.part_styles <= crate::capacity::MAX_PART_STYLES
+                    && a.part_states <= crate::capacity::MAX_PART_STATES
+                    && match a.theme_overrides {
+                        Some(n) => n <= crate::capacity::MAX_THEME_OVERRIDES,
+                        None => true,
+                    }
                     && a.layout_extras <= crate::capacity::MAX_LAYOUT_EXTRAS
                     && (a.text_bytes == usize::MAX
                         || a.text_bytes <= crate::capacity::MAX_TEXT_BYTES)

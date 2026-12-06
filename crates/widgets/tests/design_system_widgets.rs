@@ -1058,12 +1058,11 @@ fn presence_dropdown_bottom_sheet_and_drawer_animate_close_without_blocking() {
 #[test]
 fn tabs_press_rounds_corners_and_sheet_handle_taps_vs_drags_without_panel_scrim_leak() {
     use liuli::core::part_style::{
-        IndicatorLayout, IndicatorMotion, IndicatorShape, IndicatorSpan, WidgetPartStyle,
+        IndicatorLayout, IndicatorMotion, IndicatorShape, IndicatorSpan,
     };
     use liuli_widgets::Theme;
     use liuli_widgets::overlays::BottomSheet;
     use liuli_widgets::tabs::{TabLayout, tab_strip};
-    use liuli_widgets::tokens::ComponentParts;
 
     #[derive(Clone, Copy)]
     struct ConsumerModel {
@@ -1133,20 +1132,22 @@ fn tabs_press_rounds_corners_and_sheet_handle_taps_vs_drags_without_panel_scrim_
 
         fn view(model: &Self::Model) -> impl Scene {
             let mut pill_theme = Theme::DARK.with_radius(10);
-            pill_theme.parts = ComponentParts {
-                tab: WidgetPartStyle::new()
-                    .with_indicator_layout(IndicatorLayout {
-                        shape: IndicatorShape::Fill,
-                        span: IndicatorSpan::Control,
-                        thickness: 0,
-                        edge_offset: 3,
-                    })
-                    .with_indicator_inset(4)
-                    .with_indicator_radius(10)
-                    .with_indicator_motion(IndicatorMotion::Slide)
-                    .with_track_size(0),
-                ..ComponentParts::DEFAULT
-            };
+            pill_theme.parts = pill_theme.parts.merge(
+                Tab::parts()
+                    .indicator(
+                        PartStyle::new()
+                            .layout(IndicatorLayout {
+                                shape: IndicatorShape::Fill,
+                                span: IndicatorSpan::Control,
+                                thickness: 0,
+                                edge_offset: 3,
+                            })
+                            .inset(4)
+                            .radius(10)
+                            .motion(IndicatorMotion::Slide),
+                    )
+                    .track(PartStyle::new().thickness(0)),
+            );
             let line_theme = Theme::DARK.with_radius(10);
             let m = *model;
 

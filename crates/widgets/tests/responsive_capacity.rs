@@ -293,7 +293,12 @@ fn dropdown_gives_its_label_the_full_narrow_column_and_restores_the_chevron_when
                                 .text("USB")
                                 .icon(IconKind::ChevronDown),
                         )?;
-                        column.style_parts(Key(90), WidgetPartStyle::new().with_icon_min_width(136))
+                        column.style_parts(
+                            Key(90),
+                            Button::parts()
+                                .icon(PartStyle::new().min_width(136))
+                                .resolved(),
+                        )
                     },
                 )
             })

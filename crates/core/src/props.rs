@@ -202,8 +202,8 @@ impl<W: Widget, V, C> Props<W, V, C> {
 }
 
 impl<W, V: Copy, C: Copy> Props<W, V, C> {
-    pub const fn with_parts(mut self, style: crate::part_style::WidgetPartStyle) -> Self {
-        self.base = self.base.with_parts(style);
+    pub const fn with_parts(mut self, style: crate::part_style::Parts<W>) -> Self {
+        self.base = self.base.with_parts(style.resolved());
         self
     }
     pub const fn visible(mut self, visible: bool) -> Self {

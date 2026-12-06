@@ -1,3 +1,5 @@
+use liuli::core::capacity::MAX_THEME_OVERRIDES;
+use liuli::core::part_style::{ClassDefault, PartClass, StyledControl};
 use liuli::prelude::*;
 
 pub use liuli::core::color::{contrast_ratio_x10, relative_luminance_scaled};
@@ -1594,6 +1596,7 @@ pub struct WidgetClass(pub &'static str);
 impl WidgetClass {
     pub const BUTTON: Self = Self("liuli.button");
     pub const TOGGLE: Self = Self("liuli.toggle");
+    pub const GAUGE: Self = Self("liuli.gauge");
     pub const SLIDER: Self = Self("liuli.slider");
     pub const SCROLLBAR: Self = Self("liuli.scrollbar");
     pub const PROGRESS: Self = Self("liuli.progress");
@@ -1610,21 +1613,18 @@ impl WidgetClass {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PartRule {
     pub class: WidgetClass,
-    pub parts: WidgetPartStyle,
+    pub parts: ResolvedParts,
 }
 
 /// Default part-level and state-aware style overrides applied per widget kind by `ThemedUi`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug)]
 pub struct ComponentParts {
-    pub rules: &'static [PartRule],
-    pub tab: WidgetPartStyle,
-    pub button: WidgetPartStyle,
-    pub toggle: WidgetPartStyle,
-    pub slider: WidgetPartStyle,
-    pub progress: WidgetPartStyle,
-    pub scrollbar: WidgetPartStyle,
-    pub sparkline: WidgetPartStyle,
-    pub text_input: WidgetPartStyle,
+    pub(crate) rules: &'static [PartRule],
+    defaults: &'static [ClassDefault],
+    // Zero is absent; the high bit selects flash instead of a one-based override.
+    indices: [u8; PartClass::ALL.len()],
+    overrides: [ResolvedParts; MAX_THEME_OVERRIDES],
+    count: u8,
 }
 
 #[cfg(feature = "interactive-overlays")]
@@ -1745,6 +1745,14 @@ fn paint_mono_slider(
     canvas: &mut WidgetCanvas<'_>,
 ) -> Result<PaintOverride, BuildError> {
     if part.role != WidgetPart::Main {
+        return Ok(PaintOverride::Default);
+    }
+    // A dial supplies its own one-bit circle and thumb, including editing contrast.
+    if props
+        .geometry
+        .is_some_and(|g| g.outline == liuli::core::composition::Outline::Circle)
+        && props.paint_mode() == PaintMode::Override
+    {
         return Ok(PaintOverride::Default);
     }
     let sz = canvas.size();
@@ -1905,29 +1913,43 @@ pub static MONO_INPUT_PAINTER: PartPainter = PartPainter(paint_mono_reticle_inpu
 const MONO_NAV_RULES: &[PartRule] = &[
     PartRule {
         class: WidgetClass::NAV_ITEM,
-        parts: WidgetPartStyle::new().with_animated_overlay_painter(&MONO_BUTTON_PAINTER),
+        parts: Button::parts()
+            .animated_overlay(&MONO_BUTTON_PAINTER)
+            .resolved(),
     },
     PartRule {
         class: WidgetClass::MENU_ITEM,
-        parts: WidgetPartStyle::new().with_animated_overlay_painter(&MONO_BUTTON_PAINTER),
+        parts: Button::parts()
+            .animated_overlay(&MONO_BUTTON_PAINTER)
+            .resolved(),
     },
 ];
 
 impl ComponentParts {
+    const STATIC: u8 = 0x80;
+    const OVERFLOW: u8 = u8::MAX;
+
     pub const DEFAULT: Self = Self {
         rules: &[],
-        tab: WidgetPartStyle::ZERO,
-        button: WidgetPartStyle::ZERO,
-        toggle: WidgetPartStyle::ZERO,
-        slider: WidgetPartStyle::ZERO,
-        progress: WidgetPartStyle::ZERO,
-        scrollbar: WidgetPartStyle::ZERO,
-        sparkline: WidgetPartStyle::ZERO,
-        text_input: WidgetPartStyle::ZERO,
+        defaults: &[],
+        indices: [0; PartClass::ALL.len()],
+        overrides: [ResolvedParts::ZERO; MAX_THEME_OVERRIDES],
+        count: 0,
     };
 
     /// Compact 1-bit monochrome part stylesheet and spring/XOR painters.
     pub const fn mono_const(dark: bool) -> Self {
+        let parts = if dark {
+            const { Self::from_defaults(&const { Self::mono_defaults(true) }) }
+        } else {
+            const { Self::from_defaults(&const { Self::mono_defaults(false) }) }
+        };
+        #[cfg(feature = "interactive-overlays")]
+        let parts = parts.with_rules(MONO_NAV_RULES);
+        parts
+    }
+
+    const fn mono_defaults(dark: bool) -> [ClassDefault; 8] {
         let fg = if dark {
             rgb8(255, 255, 255)
         } else {
@@ -1938,65 +1960,61 @@ impl ComponentParts {
         } else {
             rgb8(255, 255, 255)
         };
-        let tab = WidgetPartStyle::new()
-            .with_indicator_layout(IndicatorLayout {
-                shape: IndicatorShape::Invert,
-                span: IndicatorSpan::Control,
-                thickness: 0,
-                edge_offset: 1,
-            })
-            .with_indicator_inset(1)
-            .with_indicator_radius(1)
-            .with_track_size(1)
-            .with_indicator_color(fg)
-            .with_track_color(fg)
-            .with_indicator_motion(IndicatorMotion::Slide);
-        let button = WidgetPartStyle::new();
-        let toggle = WidgetPartStyle::new()
-            .with_track_radius(2)
-            .with_track_border(fg, 1)
-            .with_knob_color(bg)
-            .with_knob_border(fg, 1)
-            .with_knob_radius(1);
-        let slider = WidgetPartStyle::new()
-            .with_track_size(6)
-            .with_track_radius(1)
-            .with_track_border(fg, 1)
-            .with_knob_size(7, 14)
-            .with_knob_radius(1)
-            .with_knob_color(bg)
-            .with_knob_border(fg, 1);
-        let progress = WidgetPartStyle::new()
-            .with_track_radius(1)
-            .with_track_border(fg, 1)
-            .with_indicator_inset(2)
-            .with_indicator_color(fg);
-        let text_input = WidgetPartStyle::new();
+        let tab = Tab::parts()
+            .indicator(
+                PartStyle::new()
+                    .layout(IndicatorLayout {
+                        shape: IndicatorShape::Invert,
+                        span: IndicatorSpan::Control,
+                        thickness: 0,
+                        edge_offset: 1,
+                    })
+                    .inset(1)
+                    .radius(1),
+            )
+            .track(PartStyle::new().thickness(1))
+            .indicator(PartStyle::new().solid(fg))
+            .track(PartStyle::new().solid(fg))
+            .indicator(PartStyle::new().motion(IndicatorMotion::Slide));
+        let button = Button::parts();
+        let toggle = Toggle::parts()
+            .track(PartStyle::new().radius(2).border(fg, 1))
+            .knob(PartStyle::new().solid(bg).border(fg, 1).radius(1));
+        let slider = Slider::parts()
+            .track(PartStyle::new().thickness(6).radius(1).border(fg, 1))
+            .knob(
+                PartStyle::new()
+                    .size(7, 14)
+                    .radius(1)
+                    .solid(bg)
+                    .border(fg, 1),
+            );
+        let progress = ProgressBar::parts()
+            .track(PartStyle::new().radius(1).border(fg, 1))
+            .indicator(PartStyle::new().inset(2).solid(fg));
+        let text_input = TextField::parts();
         #[cfg(feature = "interactive-overlays")]
-        let (rules, button, toggle, slider, progress, text_input) = (
-            MONO_NAV_RULES,
-            button.with_animated_overlay_painter(&MONO_BUTTON_PAINTER),
-            toggle.with_painter(Some(&MONO_TOGGLE_PAINTER)),
-            slider.with_painter(Some(&MONO_SLIDER_PAINTER)),
-            progress.with_painter(Some(&MONO_PROGRESS_PAINTER)),
-            text_input.with_painter(Some(&MONO_INPUT_PAINTER)),
+        let (button, toggle, slider, progress, text_input) = (
+            button.animated_overlay(&MONO_BUTTON_PAINTER),
+            toggle.paint_with(&MONO_TOGGLE_PAINTER),
+            slider.paint_with(&MONO_SLIDER_PAINTER),
+            progress.paint_with(&MONO_PROGRESS_PAINTER),
+            text_input.paint_with(&MONO_INPUT_PAINTER),
         );
-        #[cfg(not(feature = "interactive-overlays"))]
-        let rules: &'static [PartRule] = &[];
-        Self {
-            rules,
-            tab,
-            button,
-            toggle,
-            slider,
-            progress,
-            scrollbar: WidgetPartStyle::new()
-                .with_knob_size(2, 12)
-                .with_knob_radius(0)
-                .with_knob_color(fg),
-            sparkline: WidgetPartStyle::new().with_sparkline_width(1),
-            text_input,
-        }
+        [
+            button.declaration(),
+            toggle.declaration(),
+            slider.declaration(),
+            progress.declaration(),
+            tab.declaration(),
+            text_input.declaration(),
+            Scrollbar::parts()
+                .knob(PartStyle::new().size(2, 12).radius(0).solid(fg))
+                .declaration(),
+            Sparkline::parts()
+                .line(PartStyle::new().thickness(1))
+                .declaration(),
+        ]
     }
 
     pub const MONO_DARK: Self = Self::mono_const(true);
@@ -2008,71 +2026,107 @@ impl ComponentParts {
         self
     }
 
-    pub fn resolve(&self, class: WidgetClass) -> WidgetPartStyle {
-        let base = match class {
-            WidgetClass::BUTTON => self.button,
-            WidgetClass::TOGGLE => self.toggle,
-            WidgetClass::SLIDER => self.slider,
-            WidgetClass::SCROLLBAR => self.scrollbar,
-            WidgetClass::PROGRESS => self.progress,
-            WidgetClass::SPARKLINE => self.sparkline,
-            WidgetClass::TAB => self.tab,
-            WidgetClass::TEXT_INPUT => self.text_input,
-            _ => WidgetPartStyle::ZERO,
+    /// A borrowed table of distinct native defaults; `.merge()` overlays remain local to the theme.
+    pub const fn from_defaults(defaults: &'static [ClassDefault]) -> Self {
+        let mut parts = Self {
+            defaults,
+            ..Self::DEFAULT
         };
-        self.rules
-            .iter()
-            .filter(|r| r.class == class)
-            .fold(base, |s, r| s.merge(r.parts))
+        let mut i = 0;
+        while i < defaults.len() {
+            let index = &mut parts.indices[defaults[i].class() as usize];
+            assert!(
+                *index == 0,
+                "merge declarations for the same control before installing defaults"
+            );
+            *index = Self::STATIC | i as u8;
+            i += 1;
+        }
+        parts
     }
 
-    #[inline]
-    pub const fn with_button(mut self, style: WidgetPartStyle) -> Self {
-        self.button = style;
+    pub(crate) fn native(&self, class: PartClass) -> ResolvedParts {
+        liuli::scene::observe_theme_overrides(self.count as usize);
+        *self.lookup(class)
+    }
+
+    fn lookup(&self, class: PartClass) -> &ResolvedParts {
+        match self.indices[class as usize] {
+            0 => &ResolvedParts::ZERO,
+            Self::OVERFLOW => &ResolvedParts::OVER_CAPACITY,
+            index if index & Self::STATIC != 0 => {
+                self.defaults[usize::from(index & !Self::STATIC)].parts()
+            }
+            index => &self.overrides[usize::from(index - 1)],
+        }
+    }
+
+    pub fn resolve(&self, class: WidgetClass) -> ResolvedParts {
+        let mut parts = match class {
+            WidgetClass::BUTTON => self.native(PartClass::Button),
+            WidgetClass::TOGGLE => self.native(PartClass::Toggle),
+            WidgetClass::SLIDER => self.native(PartClass::Slider),
+            WidgetClass::GAUGE => self.native(PartClass::Gauge),
+            WidgetClass::SCROLLBAR => self.native(PartClass::Scrollbar),
+            WidgetClass::PROGRESS => self.native(PartClass::ProgressBar),
+            WidgetClass::SPARKLINE => self.native(PartClass::Sparkline),
+            WidgetClass::TAB => self.native(PartClass::Tab),
+            WidgetClass::TEXT_INPUT => self.native(PartClass::TextField),
+            _ => ResolvedParts::ZERO,
+        };
+        for rule in self.rules {
+            if rule.class == class {
+                parts.merge_from(&rule.parts);
+            }
+        }
+        parts
+    }
+
+    /// Add only declared properties to this class's existing defaults.
+    pub const fn merge<W: StyledControl>(mut self, style: Parts<W>) -> Self {
+        self.overlay(W::CLASS, &style.resolved());
         self
     }
 
-    pub const fn with_tab(mut self, style: WidgetPartStyle) -> Self {
-        self.tab = style;
-        self
-    }
-
-    #[inline]
-    pub const fn with_toggle(mut self, style: WidgetPartStyle) -> Self {
-        self.toggle = style;
-        self
-    }
-
-    #[inline]
-    pub const fn with_slider(mut self, style: WidgetPartStyle) -> Self {
-        self.slider = style;
-        self
-    }
-
-    #[inline]
-    pub const fn with_progress(mut self, style: WidgetPartStyle) -> Self {
-        self.progress = style;
-        self
-    }
-
-    #[inline]
-    pub const fn with_scrollbar(mut self, style: WidgetPartStyle) -> Self {
-        self.scrollbar = style;
-        self
-    }
-
-    #[inline]
-    pub const fn with_sparkline(mut self, style: WidgetPartStyle) -> Self {
-        self.sparkline = style;
-        self
-    }
-
-    #[inline]
-    pub const fn with_text_input(mut self, style: WidgetPartStyle) -> Self {
-        self.text_input = style;
-        self
+    const fn overlay(&mut self, class: PartClass, style: &ResolvedParts) {
+        if style.is_empty() {
+            return;
+        }
+        let id = self.indices[class as usize];
+        if id == Self::OVERFLOW {
+            return;
+        }
+        let slot = if id == 0 || id & Self::STATIC != 0 {
+            let slot = self.count as usize;
+            self.count += 1;
+            if slot >= self.overrides.len() {
+                self.indices[class as usize] = Self::OVERFLOW;
+                return;
+            }
+            self.indices[class as usize] = self.count;
+            if id == 0 {
+                self.overrides[slot] = *style;
+                return;
+            }
+            self.overrides[slot] = *self.defaults[(id & !Self::STATIC) as usize].parts();
+            slot
+        } else {
+            (id - 1) as usize
+        };
+        self.overrides[slot].merge_from(style);
     }
 }
+
+impl PartialEq for ComponentParts {
+    fn eq(&self, other: &Self) -> bool {
+        liuli::scene::observe_theme_overrides(self.count.max(other.count) as usize);
+        self.rules == other.rules
+            && PartClass::ALL
+                .into_iter()
+                .all(|class| self.lookup(class) == other.lookup(class))
+    }
+}
+impl Eq for ComponentParts {}
 
 impl Default for ComponentParts {
     fn default() -> Self {

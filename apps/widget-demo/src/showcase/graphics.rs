@@ -55,7 +55,9 @@ pub fn build(
     let c = i18n::copy(model.locale);
     let w = model.viewport.width;
     let h = model.viewport.height;
-    let hide_scroll = WidgetPartStyle::new().with_hide_scrollbar(true);
+    let hide_scroll = Scrollbar::parts()
+        .track(PartStyle::new().hidden(true))
+        .resolved();
 
     ui.scroll_y(
         Key(8800),

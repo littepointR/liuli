@@ -910,10 +910,11 @@ impl<A: Copy, T: Borrow<Theme>, const N: usize, const H: u16, const R: u16, cons
                                 pane.text_fmt(format_args!("{} {}", menu.back_label, title))?;
                             pane.button(
                                 menu.back_key(),
-                                t.secondary_button()
-                                    .with_parts(t.parts.resolve(crate::WidgetClass::MENU_BACK))
-                                    .height(height)
-                                    .text(text),
+                                t.secondary_button().height(height).text(text),
+                            )?;
+                            pane.style_parts(
+                                menu.back_key(),
+                                t.parts.resolve(crate::WidgetClass::MENU_BACK),
                             )?;
                         } else {
                             let text = pane.text_dyn(title)?;
@@ -949,16 +950,14 @@ impl<A: Copy, T: Borrow<Theme>, const N: usize, const H: u16, const R: u16, cons
                                 list.text_dyn(item.title)?
                             };
                             let selected = d < state.depth && level.selected == Some(item.id);
-                            let style = t
-                                .button_state(
-                                    if selected {
-                                        ButtonVariant::Primary
-                                    } else {
-                                        ButtonVariant::Ghost
-                                    },
-                                    item.enabled,
-                                )
-                                .with_parts(t.parts.resolve(crate::WidgetClass::MENU_ITEM));
+                            let style = t.button_state(
+                                if selected {
+                                    ButtonVariant::Primary
+                                } else {
+                                    ButtonVariant::Ghost
+                                },
+                                item.enabled,
+                            );
                             let icon = match (item.checked, item.icon, item.target) {
                                 (true, _, _) => IconKind::Check,
                                 (_, IconKind::None, MenuTarget::Branch(_)) => {
@@ -985,6 +984,10 @@ impl<A: Copy, T: Borrow<Theme>, const N: usize, const H: u16, const R: u16, cons
                                         EllipsisMode::End
                                     })
                                     .text_align(TextAlign::Start),
+                            )?;
+                            list.style_parts(
+                                menu.item_key(item.id),
+                                t.parts.resolve(crate::WidgetClass::MENU_ITEM),
                             )
                         },
                     )

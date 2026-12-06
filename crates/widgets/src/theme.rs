@@ -1,3 +1,4 @@
+use liuli::core::part_style::PartClass;
 use liuli::core::style_source::StyleSource;
 use liuli::prelude::*;
 
@@ -118,6 +119,20 @@ impl Default for Theme {
 impl PageTheme for Theme {
     fn native_defaults(&self, kind: NodeKind) -> Option<NodeProps> {
         Some(match kind {
+            NodeKind::Row => {
+                let parts = self.parts.native(PartClass::Row);
+                if parts.is_empty() {
+                    return None;
+                }
+                NodeProps {
+                    parts,
+                    ..NodeProps::new()
+                }
+            }
+            NodeKind::Tab => NodeProps {
+                parts: self.parts.resolve(crate::WidgetClass::TAB),
+                ..NodeProps::new()
+            },
             NodeKind::Toggle if liuli::core::capacity::has_kind(NodeKind::Toggle) => {
                 self.toggle(false)
             }
@@ -133,12 +148,22 @@ impl PageTheme for Theme {
     fn defaults(&self, control: PageControl) -> Option<NodeProps> {
         Some(match control {
             PageControl::Root => NodeProps {
+                parts: self.parts.native(PartClass::Root),
                 bg: Some(self.background),
                 monochrome: Some(self.is_monochrome()),
                 style_source: self.source.declared(),
                 ..NodeProps::new()
             },
-            PageControl::Column => return None,
+            PageControl::Column => {
+                let parts = self.parts.native(PartClass::Column);
+                if parts.is_empty() {
+                    return None;
+                }
+                NodeProps {
+                    parts,
+                    ..NodeProps::new()
+                }
+            }
             PageControl::Button { variant, enabled } => self.button_appearance(variant, enabled),
             PageControl::Label => self.paragraph(),
             PageControl::Slider => self.slider(0),
@@ -389,16 +414,19 @@ impl Theme {
                     motion.state_ms = self.motion.state_ms;
                     motion.toast_ms = self.motion.toast_ms;
                 }
-                self.with_colors(target_colors)
-                    .with_effects(EffectsConfig::MONO)
-                    .with_elevations(if dark {
-                        ElevationScale::MONO_DARK
-                    } else {
-                        ElevationScale::MONO_LIGHT
-                    })
-                    .with_motion(motion)
-                    .with_parts(ComponentParts::mono_const(dark))
-                    .with_interaction(InteractionStyle::MONO)
+                Self {
+                    parts: ComponentParts::mono_const(dark),
+                    ..self
+                }
+                .with_colors(target_colors)
+                .with_effects(EffectsConfig::MONO)
+                .with_elevations(if dark {
+                    ElevationScale::MONO_DARK
+                } else {
+                    ElevationScale::MONO_LIGHT
+                })
+                .with_motion(motion)
+                .with_interaction(InteractionStyle::MONO)
             }
         }
     }
@@ -719,21 +747,6 @@ impl Theme {
     #[track_caller]
     pub fn with_effect_tier(self, tier: EffectTier) -> Self {
         self.with_effects(EffectsConfig::from_tier(tier))
-    }
-
-    #[track_caller]
-    pub fn with_parts(mut self, parts: ComponentParts) -> Self {
-        if parts != self.parts {
-            self.source = self.source.scoped_index(10);
-        }
-        self.parts = parts;
-        self
-    }
-
-    #[track_caller]
-    pub fn map_parts(self, f: impl FnOnce(ComponentParts) -> ComponentParts) -> Self {
-        let next = f(self.parts);
-        self.with_parts(next)
     }
 
     #[track_caller]
@@ -1256,7 +1269,11 @@ impl Theme {
             && self.density.control_height >= 28
         {
             let track_h = ((u32::from(self.density.control_height) * 13) / 16).clamp(16, 255) as u8;
-            parts = parts.with_track_size(track_h);
+            parts = parts.merge(
+                Toggle::parts()
+                    .track(PartStyle::new().thickness(track_h))
+                    .resolved(),
+            );
         }
         NodeProps {
             geometry: if self.is_monochrome() {
@@ -1391,6 +1408,7 @@ impl Theme {
     #[track_caller]
     pub fn paragraph(&self) -> NodeProps {
         NodeProps {
+            parts: self.parts.native(PartClass::Label),
             style_source: self.source.declared(),
             fg: self.text,
             font: self.typography.body,
@@ -1461,7 +1479,6 @@ pub struct Style {
     pub interaction: Option<InteractionStyle>,
     pub motion: Option<Motion>,
     pub effects: Option<EffectsConfig>,
-    pub parts: Option<ComponentParts>,
 }
 
 impl Theme {
@@ -1513,7 +1530,6 @@ impl Theme {
         let mut motion = style.motion.unwrap_or(self.motion);
         motion.reduced |= self.motion.reduced;
         let effects = style.effects.unwrap_or(self.effects);
-        let parts = style.parts.unwrap_or(self.parts);
 
         let mut next = self;
         next.source = next.source.scoped_tokens([
@@ -1532,7 +1548,7 @@ impl Theme {
             style.interaction.is_some(),
             style.font.is_some() || style.typography.is_some(),
             style.spacing.is_some() || style.control_height.is_some() || style.density.is_some(),
-            style.radius.is_some() || style.shape.is_some() || style.parts.is_some(),
+            style.radius.is_some() || style.shape.is_some(),
             style.elevations.is_some(),
             style.glass.is_some(),
             style.motion.is_some() || style.effects.is_some(),
@@ -1546,7 +1562,6 @@ impl Theme {
         next.interaction = interaction;
         next.motion = motion;
         next.effects = effects;
-        next.parts = parts;
         next
     }
 }

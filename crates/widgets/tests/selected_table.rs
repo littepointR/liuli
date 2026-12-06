@@ -47,7 +47,7 @@ impl<const ROUTED: bool, const CUSTOM: bool> App for View<ROUTED, CUSTOM> {
                 if CUSTOM {
                     let row =
                         liuli_widgets::data::data_table_row_key(20, COLUMNS.len(), 1).unwrap();
-                    ui.style_parts(row, WidgetPartStyle::new().with_painter(Some(&ROW_MARKER)))?;
+                    ui.style_parts(row, Row::parts().paint_with(&ROW_MARKER).resolved())?;
                 }
                 Ok(())
             })
@@ -153,10 +153,23 @@ impl App for Colors {
                 Key(2),
                 Props::new().size(Length::Fill(1), Length::Fill(1)),
                 |col| {
-                    let style = WidgetPartStyle::new()
-                        .with_checked_bg(Rgb565::new(31, 0, 0))
-                        .with_pressed_bg(Rgb565::new(0, 0, 31))
-                        .with_disabled_bg(Rgb565::new(0, 63, 0));
+                    let style = Row::parts()
+                        .background(
+                            PartStyle::new()
+                                .on(
+                                    VisualState::CHECKED,
+                                    PartStyle::new().solid(Rgb565::new(31, 0, 0)),
+                                )
+                                .on(
+                                    VisualState::PRESSED,
+                                    PartStyle::new().solid(Rgb565::new(0, 0, 31)),
+                                )
+                                .on(
+                                    VisualState::DISABLED,
+                                    PartStyle::new().solid(Rgb565::new(0, 63, 0)),
+                                ),
+                        )
+                        .resolved();
                     for i in 0..2 {
                         let p = NodeProps::new()
                             .size(Length::Px(64), Length::Px(22))

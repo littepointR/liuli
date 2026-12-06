@@ -75,6 +75,14 @@ fn plan_all_showcase(
     mut storage: Option<&mut Storage>,
     peak_cmds: &mut usize,
 ) {
+    // The seeded theme has runtime slider/tab overrides. Include every selectable
+    // theme with the page's local tab styling in the product's capacity plan.
+    for theme in DemoTheme::ALL {
+        let mut model = ShowcaseModel::for_size(size);
+        model.theme_style = theme;
+        model.tab = ShowcaseTab::Controls;
+        plan_showcase(&model, tree, aux, storage.as_deref_mut(), peak_cmds);
+    }
     for &tab in &ShowcaseTab::ALL {
         let mut m = ShowcaseModel::for_size(size);
         m.tab = tab;

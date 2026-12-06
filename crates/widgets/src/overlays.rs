@@ -853,10 +853,11 @@ impl<const DETENTS: usize> BottomSheet<DETENTS> {
         };
         ui.overlay(keys[0], active_policy, backdrop, |ov| {
             #[cfg(feature = "surfaces")]
-            let sheet_parts =
-                WidgetPartStyle::new().with_corner_radii(CornerRadii::top(theme.shape.radius_lg));
+            let sheet_parts = Column::parts()
+                .background(PartStyle::new().corners(CornerRadii::top(theme.shape.radius_lg)))
+                .resolved();
             #[cfg(not(feature = "surfaces"))]
-            let sheet_parts = WidgetPartStyle::new();
+            let sheet_parts = ResolvedParts::new();
             ov.container(
                 keys[1],
                 NodeKind::Column,

@@ -705,13 +705,19 @@ impl<const N: usize, const B: usize, const W: usize, const R: usize> MountFixedP
 #[test]
 fn compact_columns_reconstruct_low_level_literals_before_styling() {
     use crate::{
-        geometry::Rgb565, part_style::WidgetPartStyle, style_source::StyleSource, view::TextRef,
+        geometry::Rgb565,
+        part_style::{PartStyle, ResolvedParts, WidgetPart},
+        style_source::StyleSource,
+        view::TextRef,
     };
 
     const BASE: NodeProps = NodeProps::new();
     const CUSTOM: NodeProps = NodeProps {
         style_source: StyleSource::named("test").with_variant("meter").declared(),
-        parts: WidgetPartStyle::new().with_indicator_color(Rgb565::new(1, 2, 3)),
+        parts: ResolvedParts::new().apply_part(
+            WidgetPart::Indicator,
+            PartStyle::new().solid(Rgb565::new(1, 2, 3)),
+        ),
         text: TextRef::Static("Meter"),
         letter_spacing: -1,
         smooth_corners: true,

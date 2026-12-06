@@ -1,8 +1,8 @@
 use super::{ControlField, i18n, sections};
 use liuli::prelude::*;
 use liuli_widgets::{
-    ButtonVariant, Theme, SliderTrack, badge_button, checkbox, number_editor, radio, selector,
-    ticked_slider,
+    ButtonVariant, SliderTrack, Theme, badge_button, checkbox, number_editor, radio, rgb8,
+    selector, ticked_slider,
 };
 
 const VARIANTS: [(ButtonVariant, IconKind, &str); 6] = [
@@ -135,6 +135,11 @@ pub fn build(
                             Slider(Key(710)) {
                                 props: theme.slider(0);
                                 track: SliderTrack::ARC;
+                                parts: Slider::parts()
+                                    .track(PartStyle::new().fill(&PartFill::SPECTRUM))
+                                    .indicator(PartStyle::new().fill(&PartFill::Transparent))
+                                    .knob(PartStyle::new().diameter(10).on(VisualState::PRESSED,
+                                        PartStyle::new().solid(rgb8(255, 190, 56))));
                                 size: (Px(u32::from(knob_d)), Px(u32::from(knob_d)));
                                 fg: theme.text; font: theme.font();
                                 range: 0..=100; step: 5; output: &DIAL;

@@ -47,7 +47,7 @@ pub fn record(id: u32) -> impl Component {
                     .width(Length::Px(40))
                     .height(Length::Px(24))
                     .icon(IconKind::Custom)
-                    .with_parts(WidgetPartStyle::ZERO.with_painter(Some(&PAINTER)))
+                    .with_parts(Button::parts().paint_with(&PAINTER).resolved())
             }),
         ),
     )

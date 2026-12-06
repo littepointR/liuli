@@ -8,9 +8,10 @@ const MARK: Rgb565 = rgb8(248, 0, 176);
 const DOT: WidgetClass = WidgetClass("reader.dot");
 const RULES: &[PartRule] = &[PartRule {
     class: DOT,
-    parts: WidgetPartStyle::new()
-        .with_indicator_color(MARK)
-        .with_checked_fg(MARK),
+    parts: Tab::parts()
+        .indicator(PartStyle::new().solid(MARK))
+        .content(PartStyle::new().on(VisualState::CHECKED, PartStyle::new().solid(MARK)))
+        .resolved(),
 }];
 
 struct Reader;
@@ -19,7 +20,7 @@ struct Model {
     layout: TabLayout,
     tools: bool,
     large: bool,
-    style: WidgetPartStyle,
+    style: Parts<Tab>,
     fixed: bool,
     reduced: bool,
     dot_width: u8,
@@ -74,7 +75,10 @@ impl App for Reader {
     }
     fn view(m: &Model) -> impl Scene {
         let pages = declarations(m);
-        let mut t = Theme::DARK.map_parts(|p| p.with_tab(m.style).with_rules(RULES));
+        let mut t = Theme {
+            parts: Theme::DARK.parts.merge(m.style).with_rules(RULES),
+            ..Theme::DARK
+        };
         t = t.with_motion(t.motion.with_reduced(m.reduced));
         if m.large {
             t.typography.body = FontId::Body16;
@@ -125,9 +129,10 @@ impl App for Reader {
                     .state_motion(t.motion.state(MotionState::Pressed, None))
                     .with_parts(t.parts.resolve(DOT))
                     .with_parts(
-                        WidgetPartStyle::new()
-                            .with_indicator_radius(2)
-                            .with_icon_size(m.dot_width),
+                        Tab::parts()
+                            .indicator(PartStyle::new().radius(2))
+                            .icon(PartStyle::new().diameter(m.dot_width))
+                            .resolved(),
                     );
                 col.custom(Key(30), props)?;
                 tabs.panel(col, Key(20), NodeProps::new().width(Length::Fill(1)), m, t)
@@ -148,7 +153,7 @@ fn session(
             layout,
             tools,
             large: false,
-            style: WidgetPartStyle::ZERO,
+            style: Tab::parts(),
             fixed: false,
             reduced: false,
             dot_width: 80,
@@ -397,16 +402,16 @@ fn one_touch_trace_selects_the_same_page_under_three_decorations() {
         let mut s = Storage::new();
         let mut app = session(&mut s, 300, TabLayout::Columns(3), false);
         restyle(&mut app, 1, |m| {
-            m.style = WidgetPartStyle::new()
-                .with_indicator_color(MARK)
-                .with_indicator_layout(IndicatorLayout {
+            m.style = Tab::parts()
+                .indicator(PartStyle::new().solid(MARK))
+                .indicator(PartStyle::new().layout(IndicatorLayout {
                     shape,
                     span,
                     thickness: 3,
                     edge_offset: 2,
-                })
-                .with_indicator_radius(2)
-                .with_indicator_motion(motion)
+                }))
+                .indicator(PartStyle::new().radius(2))
+                .indicator(PartStyle::new().motion(motion))
         });
         assert_eq!(app.last_profile().measured_nodes, 0);
         liuli_sim::preview::replay_trace(
@@ -436,9 +441,9 @@ fn sliding_marker_retargets_across_the_middle_tab_and_reduced_motion_snaps() {
     let mut s = Storage::new();
     let mut app = session(&mut s, 300, TabLayout::Columns(3), false);
     restyle(&mut app, 1, |m| {
-        m.style = WidgetPartStyle::new()
-            .with_indicator_color(MARK)
-            .with_indicator_motion(IndicatorMotion::Slide)
+        m.style = Tab::parts()
+            .indicator(PartStyle::new().solid(MARK))
+            .indicator(PartStyle::new().motion(IndicatorMotion::Slide))
     });
     let first = rect(&app, 10);
     let y = first.bottom64() as i32 - 2;
@@ -561,8 +566,11 @@ fn theme_styles_share_capacity_across_widgets_and_local_overrides_are_isolated()
     use liuli::core::view::DraftTree;
     let mut draft = DraftTree::new();
     let mut pools = ScenePools::new();
-    let shared = WidgetPartStyle::new().with_indicator_color(MARK);
-    let theme = Theme::DARK.map_parts(|p| p.with_progress(shared));
+    let shared = ProgressBar::parts().indicator(PartStyle::new().solid(MARK));
+    let theme = Theme {
+        parts: Theme::DARK.parts.merge(shared),
+        ..Theme::DARK
+    };
     let mut builder = ViewBuilder::new(&mut draft, &mut pools);
     builder
         .root(Key(1), Props::new(), |ui| {
@@ -572,11 +580,18 @@ fn theme_styles_share_capacity_across_widgets_and_local_overrides_are_isolated()
             for n in 1..MAX_PART_STYLES {
                 ui.style_parts(
                     Key(10 + n as u32),
-                    WidgetPartStyle::new().with_indicator_radius(n as u8),
+                    ProgressBar::parts()
+                        .indicator(PartStyle::new().radius(n as u8))
+                        .resolved(),
                 )?;
             }
             // Replacing the last reference to a distinct style can reuse its slot even when full.
-            ui.style_parts(Key(11), WidgetPartStyle::new().with_indicator_radius(70))?;
+            ui.style_parts(
+                Key(11),
+                ProgressBar::parts()
+                    .indicator(PartStyle::new().radius(70))
+                    .resolved(),
+            )?;
             Ok(())
         })
         .unwrap();
@@ -585,14 +600,18 @@ fn theme_styles_share_capacity_across_widgets_and_local_overrides_are_isolated()
         draft.part_style(&pools, Key(11)).indicator_radius(),
         Some(70)
     );
-    assert_eq!(*draft.part_style(&pools, Key(41)), shared);
+    assert_eq!(*draft.part_style(&pools, Key(41)), shared.resolved());
 
     let mut b = ViewBuilder::new(&mut draft, &mut pools);
     let err = b.root(Key(1), Props::new(), |ui| {
         for n in 0..=MAX_PART_STYLES {
             ui.custom(
                 Key(10 + n as u32),
-                NodeProps::new().with_parts(shared.with_indicator_radius(n as u8)),
+                NodeProps::new().with_parts(
+                    shared
+                        .indicator(PartStyle::new().radius(n as u8))
+                        .resolved(),
+                ),
             )?;
         }
         Ok(())
@@ -614,9 +633,9 @@ fn strip_part_receives_selected_tab_and_follows_raw_touch() {
     let mut storage = Storage::new();
     let mut app = session(&mut storage, 300, TabLayout::Columns(3), false);
     restyle(&mut app, 1, |m| {
-        m.style = WidgetPartStyle::new()
-            .with_indicator_motion(IndicatorMotion::Slide)
-            .with_painter(Some(&CUSTOM));
+        m.style = Tab::parts()
+            .indicator(PartStyle::new().motion(IndicatorMotion::Slide))
+            .paint_with(&CUSTOM);
     });
     let first = rect(&app, 10);
     let y = first.bottom64() as i32 - 2;

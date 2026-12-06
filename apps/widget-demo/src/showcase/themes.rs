@@ -339,7 +339,7 @@ pub fn build(
                             }
                             Button(Key(263)) {
                                 props: theme.control();
-                                border: (theme.border, 0); parts: md2::outlined_input_parts();
+                                border: (theme.border, 0); parts: Button::parts().paint_with(&md2::MD2_OUTLINE_INPUT_PAINTER);
                                 text: TextRef::Static(if zh { "文本输入" } else { "Outlined Field" });
                             }
                         }
@@ -354,7 +354,7 @@ pub fn build(
                             200,
                             Easing::EaseOutCubic,
                         )
-                        .with_parts(md3::morph_chip_parts());
+                        .with_parts(md3::morph_chip_parts().resolved());
                     st.row(
                         Key(268),
                         NodeProps::new()

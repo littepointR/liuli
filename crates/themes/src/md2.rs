@@ -4,8 +4,8 @@ use crate::{ThemeVariant, mix_rgb565, with_font_id};
 use liuli::core::style_source::StyleSource;
 use liuli::prelude::*;
 use liuli_widgets::{
-    ColorScheme, ComponentParts, ElevationScale, InteractionStyle, Motion, PartRule, Shape, Theme,
-    WidgetClass, rgb8,
+    ColorScheme, ElevationScale, InteractionStyle, Motion, PartRule, Shape, Theme, WidgetClass,
+    rgb8,
 };
 
 pub const PURPLE_600: Rgb565 = rgb8(98, 0, 238);
@@ -234,64 +234,79 @@ pub static MD2_OUTLINE_INPUT_PAINTER: PartPainter = PartPainter(paint_md2_outlin
 pub static MD2_RIPPLE_PAINTER: PartPainter = PartPainter(paint_md2_ripple);
 
 #[inline]
-pub const fn ripple_button_parts() -> WidgetPartStyle {
-    WidgetPartStyle::new().with_painter(Some(&MD2_RIPPLE_PAINTER))
+pub const fn ripple_button_parts() -> Parts<Button> {
+    Button::parts().paint_with(&MD2_RIPPLE_PAINTER)
 }
 
 #[inline]
-pub const fn outlined_input_parts() -> WidgetPartStyle {
-    WidgetPartStyle::new().with_painter(Some(&MD2_OUTLINE_INPUT_PAINTER))
+pub const fn outlined_input_parts() -> Parts<TextField> {
+    TextField::parts().paint_with(&MD2_OUTLINE_INPUT_PAINTER)
 }
 
 /// High-contrast MD2 toggle part style across Light & Dark themes.
 #[inline]
-pub const fn toggle_parts(variant: ThemeVariant) -> WidgetPartStyle {
+pub const fn toggle_parts(variant: ThemeVariant) -> Parts<Toggle> {
     if variant.is_dark() {
-        WidgetPartStyle::new()
-            .with_track_color(rgb8(54, 52, 62))
-            .with_track_border(rgb8(136, 132, 148), 1)
-            .with_knob_color(rgb8(245, 245, 248))
-            .with_knob_border(rgb8(180, 176, 192), 1)
-            .with_indicator_color(rgb8(118, 66, 196))
+        Toggle::parts()
+            .track(
+                PartStyle::new()
+                    .solid(rgb8(54, 52, 62))
+                    .border(rgb8(136, 132, 148), 1),
+            )
+            .knob(
+                PartStyle::new()
+                    .solid(rgb8(245, 245, 248))
+                    .border(rgb8(180, 176, 192), 1),
+            )
+            .indicator(PartStyle::new().solid(rgb8(118, 66, 196)))
     } else {
-        WidgetPartStyle::new()
-            .with_track_color(rgb8(130, 126, 138))
-            .with_track_border(rgb8(102, 98, 110), 1)
-            .with_knob_color(rgb8(255, 255, 255))
-            .with_knob_border(rgb8(116, 112, 124), 1)
+        Toggle::parts()
+            .track(
+                PartStyle::new()
+                    .solid(rgb8(130, 126, 138))
+                    .border(rgb8(102, 98, 110), 1),
+            )
+            .knob(
+                PartStyle::new()
+                    .solid(rgb8(255, 255, 255))
+                    .border(rgb8(116, 112, 124), 1),
+            )
     }
 }
 
 const MD2_RULES: &[PartRule] = &[
     PartRule {
         class: WidgetClass::NAV_ITEM,
-        parts: ripple_button_parts(),
+        parts: ripple_button_parts().resolved(),
     },
     PartRule {
         class: WidgetClass::MENU_ITEM,
-        parts: ripple_button_parts(),
+        parts: ripple_button_parts().resolved(),
     },
 ];
 
 /// MD2 3px content-width pill-top tab indicator with bounded radial ink ripple.
 #[inline]
-pub const fn tab_parts(variant: ThemeVariant) -> WidgetPartStyle {
+pub const fn tab_parts(variant: ThemeVariant) -> Parts<Tab> {
     let color = if variant.is_dark() {
         PURPLE_200
     } else {
         PURPLE_600
     };
-    WidgetPartStyle::new()
-        .with_indicator_layout(IndicatorLayout {
-            shape: IndicatorShape::Bottom,
-            span: IndicatorSpan::Content,
-            thickness: 3,
-            edge_offset: 0,
-        })
-        .with_indicator_radius(2)
-        .with_indicator_motion(IndicatorMotion::Slide)
-        .with_indicator_color(color)
-        .with_painter(Some(&MD2_RIPPLE_PAINTER))
+    Tab::parts()
+        .indicator(
+            PartStyle::new()
+                .layout(IndicatorLayout {
+                    shape: IndicatorShape::Bottom,
+                    span: IndicatorSpan::Content,
+                    thickness: 3,
+                    edge_offset: 0,
+                })
+                .radius(2)
+                .motion(IndicatorMotion::Slide)
+                .solid(color),
+        )
+        .paint_with(&MD2_RIPPLE_PAINTER)
 }
 
 #[inline]
@@ -356,15 +371,15 @@ pub fn theme(variant: ThemeVariant, font: FontId) -> Theme {
     } else {
         PURPLE_600
     };
-    let parts = ComponentParts {
-        rules: MD2_RULES,
-        button: ripple_button_parts(),
-        toggle: toggle_parts(variant),
-        tab: tab_parts(variant),
-        text_input: outlined_input_parts(),
-        ..ComponentParts::DEFAULT
-    };
-    let mut t = base
+    let parts = variant_defaults!(
+        variant,
+        |variant| ripple_button_parts(),
+        toggle_parts(variant),
+        tab_parts(variant),
+        outlined_input_parts(),
+    )
+    .with_rules(MD2_RULES);
+    let mut t = Theme { parts, ..base }
         .with_shape(MD2_SHAPE)
         .with_elevations(ElevationScale::SUBTLE)
         .with_shadows(!variant.is_dark())
@@ -383,8 +398,7 @@ pub fn theme(variant: ThemeVariant, font: FontId) -> Theme {
         .with_motion(Motion {
             state_ms: 160,
             ..Motion::STANDARD
-        })
-        .with_parts(parts);
+        });
     t = with_font_id(t, font);
     t.source = StyleSource::with_schema("md2::theme", &Theme::TOKENS);
     t

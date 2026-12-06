@@ -2,6 +2,9 @@ use crate::capacity::{BuildError, MAX_NODES};
 use crate::geometry::{Rect, Rgb565, Size};
 use crate::view::Key;
 
+mod author;
+pub use author::*;
+
 /// Maximum distinct part styles per scene. Identical styles share one entry.
 pub use crate::capacity::MAX_PART_STYLES;
 const _: () = assert!(MAX_NODES < crate::capacity::RawSlot::MAX as usize);
@@ -172,7 +175,7 @@ impl VisualState {
     }
 }
 
-/// Extensible measure/layout/paint/pointer behavior bundle attached via `WidgetGeometry::with_behavior` or `WidgetPartStyle::with_behavior`.
+/// Extensible measure/layout/paint/pointer behavior bundle attached via `WidgetGeometry::with_behavior` or `ResolvedParts::with_behavior`.
 #[derive(Copy, Clone, Debug)]
 pub struct WidgetBehavior {
     pub measure: Option<
@@ -274,7 +277,7 @@ impl Eq for WidgetBehavior {}
 #[inline]
 pub fn effective_behavior<const N: usize>(
     props: &crate::view::PackedProps<N>,
-    part: &WidgetPartStyle,
+    part: &ResolvedParts,
 ) -> Option<&'static WidgetBehavior> {
     #[cfg(feature = "part-painters")]
     if let Some(behavior) = part.behavior() {
@@ -342,7 +345,7 @@ impl ContentIcon {
     pub fn for_button_or_tab(
         node: crate::view::NodeKind,
         icon: crate::view::IconKind,
-        part: &WidgetPartStyle,
+        part: &ResolvedParts,
         width: u32,
         rtl: bool,
     ) -> Option<Self> {
@@ -355,7 +358,7 @@ impl ContentIcon {
 
     pub fn resolve(
         kind: crate::view::IconKind,
-        part: &WidgetPartStyle,
+        part: &ResolvedParts,
         width: u32,
         rtl: bool,
     ) -> Option<Self> {
@@ -424,23 +427,19 @@ const HAS_ICON_COLOR: u32 = 1 << 13;
 const HAS_ICON_SIZE: u32 = 1 << 14;
 const HAS_ICON_GAP: u32 = 1 << 15;
 const HAS_ICON_POS: u32 = 1 << 16;
-const HAS_PRESSED_BG: u32 = 1 << 17;
-const HAS_PRESSED_FG: u32 = 1 << 18;
+const HAS_BODY_COLOR: u32 = 1 << 17;
+const HAS_CONTENT_COLOR: u32 = 1 << 18;
+const HAS_BODY_BORDER: u32 = 1 << 20;
+const HAS_INDICATOR_BORDER: u32 = 1 << 21;
+const HAS_FOCUS_WIDTH: u32 = 1 << 22;
 const HAS_FOCUSED_BORDER: u32 = 1 << 19;
-const HAS_DISABLED_BG: u32 = 1 << 20;
-const HAS_DISABLED_FG: u32 = 1 << 21;
-const HAS_CHECKED_BG: u32 = 1 << 22;
-const HAS_CHECKED_FG: u32 = 1 << 23;
 const HAS_HIDE_SCROLLBAR: u32 = 1 << 24;
 const HAS_SPARKLINE_WIDTH: u32 = 1 << 25;
 const HAS_INDICATOR_LAYOUT: u32 = 1 << 26;
 const HAS_INDICATOR_MOTION: u32 = 1 << 27;
-#[cfg(feature = "surfaces")]
 const HAS_CORNER_RADII: u32 = 1 << 29;
 #[cfg(feature = "part-painters")]
 const HAS_BEHAVIOR: u32 = 1 << 30;
-#[cfg(feature = "interactions")]
-const HAS_HOVERED_COLORS: u32 = 1 << 31;
 
 /// Part dimensions available during intrinsic measurement. Paint-only properties
 /// such as selection decorations cannot accidentally become layout dependencies.
@@ -473,8 +472,18 @@ impl Eq for IconPainter {}
 
 /// Sparse per-part and per-state style overrides stored in static scene tables.
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
-pub struct WidgetPartStyle {
-    pub present: u32,
+pub struct ResolvedParts {
+    pub(crate) present: u32,
+    rules: [StateRule; crate::capacity::MAX_PART_STATES],
+    pub(crate) rule_count: u8,
+    state_mask: u8,
+    paint_state: VisualState,
+    body_color: Rgb565,
+    body_border: (Rgb565, u8),
+    indicator_border: (Rgb565, u8),
+    content_color: Rgb565,
+    #[cfg(feature = "surfaces")]
+    fills: [Option<&'static crate::fill::PartFill>; 4],
     #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
     pub(crate) animation_tail: bool,
     #[cfg(feature = "part-painters")]
@@ -483,50 +492,35 @@ pub struct WidgetPartStyle {
     icon_painter: Option<IconPainter>,
     #[cfg(feature = "part-painters")]
     behavior: Option<&'static WidgetBehavior>,
-    pub track_color: Rgb565,
-    pub track_border_color: Rgb565,
-    pub indicator_color: Rgb565,
-    pub knob_color: Rgb565,
-    pub knob_border_color: Rgb565,
-    pub icon_color: Rgb565,
-    pub pressed_bg: Rgb565,
-    pub pressed_fg: Rgb565,
-    pub focused_border: Rgb565,
-    pub disabled_bg: Rgb565,
-    pub disabled_fg: Rgb565,
-    pub checked_bg: Rgb565,
-    pub checked_fg: Rgb565,
-    #[cfg(feature = "interactions")]
-    pub hovered_bg: Rgb565,
-    #[cfg(feature = "interactions")]
-    pub hovered_fg: Rgb565,
-    #[cfg(feature = "interactions")]
-    hovered_mask: u8,
-    pub track_thickness: u8,
-    pub track_radius: u8,
-    pub track_border_width: u8,
-    pub indicator_radius: u8,
-    pub indicator_inset: u8,
-    pub knob_width: u8,
-    pub knob_height: u8,
-    pub knob_radius: u8,
-    pub knob_border_width: u8,
-    pub icon_size: u8,
+    pub(crate) track_color: Rgb565,
+    pub(crate) track_border_color: Rgb565,
+    pub(crate) indicator_color: Rgb565,
+    pub(crate) knob_color: Rgb565,
+    pub(crate) knob_border_color: Rgb565,
+    pub(crate) icon_color: Rgb565,
+    pub(crate) focused_border: Rgb565,
+    focus_width: u8,
+    pub(crate) track_thickness: u8,
+    pub(crate) track_radius: u8,
+    pub(crate) track_border_width: u8,
+    pub(crate) indicator_radius: u8,
+    pub(crate) indicator_inset: u8,
+    pub(crate) knob_width: u8,
+    pub(crate) knob_height: u8,
+    pub(crate) knob_radius: u8,
+    pub(crate) knob_border_width: u8,
+    pub(crate) icon_size: u8,
     icon_min_width: u8,
-    pub icon_gap: u8,
-    pub icon_pos: IconPosition,
-    pub sparkline_width: u8,
-    pub hide_scrollbar: bool,
+    pub(crate) icon_gap: u8,
+    pub(crate) icon_pos: IconPosition,
+    pub(crate) sparkline_width: u8,
+    pub(crate) hide_scrollbar: bool,
     indicator_geometry: IndicatorLayout,
-    pub indicator_transition: IndicatorMotion,
+    pub(crate) indicator_transition: IndicatorMotion,
     #[cfg(feature = "surfaces")]
     corner_radii: [u8; 4],
-    #[cfg(feature = "surfaces")]
-    morph_flags: u8,
-    #[cfg(feature = "surfaces")]
-    pressed_radii: [u8; 4],
-    #[cfg(feature = "surfaces")]
-    checked_radii: [u8; 4],
+    #[cfg(not(feature = "surfaces"))]
+    body_radius: u8,
 }
 
 impl Default for IndicatorLayout {
@@ -535,7 +529,7 @@ impl Default for IndicatorLayout {
     }
 }
 
-impl Default for WidgetPartStyle {
+impl Default for ResolvedParts {
     fn default() -> Self {
         Self::ZERO
     }
@@ -546,11 +540,30 @@ impl Default for WidgetPartStyle {
     not(feature = "surfaces"),
     not(feature = "interactions")
 ))]
-const _: () = assert!(core::mem::size_of::<WidgetPartStyle>() <= 52);
+const _: () = assert!(
+    core::mem::size_of::<ResolvedParts>()
+        <= 64 + crate::capacity::MAX_PART_STATES * core::mem::size_of::<StateRule>()
+);
 
-impl WidgetPartStyle {
+impl ResolvedParts {
+    /// Propagate a declaration that exceeds the product plan to scene installation.
+    #[doc(hidden)]
+    pub const OVER_CAPACITY: Self = Self {
+        rule_count: crate::capacity::MAX_PART_STATES as u8 + 1,
+        ..Self::ZERO
+    };
     pub const ZERO: Self = Self {
         present: 0,
+        rules: [StateRule::EMPTY; crate::capacity::MAX_PART_STATES],
+        rule_count: 0,
+        state_mask: 0,
+        paint_state: VisualState::NORMAL,
+        body_border: (Rgb565::new(0, 0, 0), 0),
+        indicator_border: (Rgb565::new(0, 0, 0), 0),
+        body_color: Rgb565::new(0, 0, 0),
+        content_color: Rgb565::new(0, 0, 0),
+        #[cfg(feature = "surfaces")]
+        fills: [None; 4],
         #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
         animation_tail: false,
         #[cfg(feature = "part-painters")]
@@ -565,19 +578,8 @@ impl WidgetPartStyle {
         knob_color: Rgb565::new(0, 0, 0),
         knob_border_color: Rgb565::new(0, 0, 0),
         icon_color: Rgb565::new(0, 0, 0),
-        pressed_bg: Rgb565::new(0, 0, 0),
-        pressed_fg: Rgb565::new(0, 0, 0),
+        focus_width: 0,
         focused_border: Rgb565::new(0, 0, 0),
-        disabled_bg: Rgb565::new(0, 0, 0),
-        disabled_fg: Rgb565::new(0, 0, 0),
-        checked_bg: Rgb565::new(0, 0, 0),
-        checked_fg: Rgb565::new(0, 0, 0),
-        #[cfg(feature = "interactions")]
-        hovered_bg: Rgb565::new(0, 0, 0),
-        #[cfg(feature = "interactions")]
-        hovered_fg: Rgb565::new(0, 0, 0),
-        #[cfg(feature = "interactions")]
-        hovered_mask: 0,
         track_thickness: 0,
         track_radius: 0,
         track_border_width: 0,
@@ -600,12 +602,8 @@ impl WidgetPartStyle {
         indicator_transition: IndicatorMotion::Reveal,
         #[cfg(feature = "surfaces")]
         corner_radii: [0; 4],
-        #[cfg(feature = "surfaces")]
-        morph_flags: 0,
-        #[cfg(feature = "surfaces")]
-        pressed_radii: [0; 4],
-        #[cfg(feature = "surfaces")]
-        checked_radii: [0; 4],
+        #[cfg(not(feature = "surfaces"))]
+        body_radius: 0,
     };
 
     #[inline]
@@ -613,12 +611,17 @@ impl WidgetPartStyle {
         Self::ZERO
     }
 
-    #[cfg(feature = "surfaces")]
     #[inline]
-    pub const fn with_corner_radii(mut self, radii: crate::composition::CornerRadii) -> Self {
+    const fn set_corner_radii(&mut self, radii: crate::composition::CornerRadii) {
         self.present |= HAS_CORNER_RADII;
-        self.corner_radii = radii.to_array();
-        self
+        #[cfg(feature = "surfaces")]
+        {
+            self.corner_radii = radii.to_array();
+        }
+        #[cfg(not(feature = "surfaces"))]
+        {
+            self.body_radius = radii.top_left;
+        }
     }
 
     #[inline]
@@ -632,69 +635,35 @@ impl WidgetPartStyle {
                 self.corner_radii[3],
             ));
         }
+        #[cfg(not(feature = "surfaces"))]
+        if self.present & HAS_CORNER_RADII != 0 {
+            return Some(crate::composition::CornerRadii::uniform(self.body_radius));
+        }
         None
-    }
-
-    #[cfg(feature = "surfaces")]
-    #[inline]
-    pub const fn with_pressed_radius(self, radius: u8) -> Self {
-        self.with_pressed_radii(crate::composition::CornerRadii::uniform(radius))
-    }
-
-    #[cfg(feature = "surfaces")]
-    #[inline]
-    pub const fn with_pressed_radii(mut self, radii: crate::composition::CornerRadii) -> Self {
-        self.morph_flags |= 1;
-        self.pressed_radii = radii.to_array();
-        self
-    }
-
-    #[cfg(feature = "surfaces")]
-    #[inline]
-    pub const fn with_checked_radius(self, radius: u8) -> Self {
-        self.with_checked_radii(crate::composition::CornerRadii::uniform(radius))
-    }
-
-    #[cfg(feature = "surfaces")]
-    #[inline]
-    pub const fn with_checked_radii(mut self, radii: crate::composition::CornerRadii) -> Self {
-        self.morph_flags |= 2;
-        self.checked_radii = radii.to_array();
-        self
     }
 
     #[inline]
     pub const fn pressed_radii(&self) -> Option<crate::composition::CornerRadii> {
-        #[cfg(feature = "surfaces")]
-        if (self.morph_flags & 1) != 0 {
-            return Some(crate::composition::CornerRadii::new(
-                self.pressed_radii[0],
-                self.pressed_radii[1],
-                self.pressed_radii[2],
-                self.pressed_radii[3],
-            ));
-        }
-        None
+        self.state_paint(WidgetPart::Background, VisualState::PRESSED)
+            .corners()
     }
 
     #[inline]
     pub const fn checked_radii(&self) -> Option<crate::composition::CornerRadii> {
-        #[cfg(feature = "surfaces")]
-        if (self.morph_flags & 2) != 0 {
-            return Some(crate::composition::CornerRadii::new(
-                self.checked_radii[0],
-                self.checked_radii[1],
-                self.checked_radii[2],
-                self.checked_radii[3],
-            ));
-        }
-        None
+        self.state_paint(WidgetPart::Background, VisualState::CHECKED)
+            .corners()
     }
 
-    pub const fn with_indicator_layout(mut self, layout: IndicatorLayout) -> Self {
+    const fn set_indicator_layout(&mut self, layout: IndicatorLayout) {
         self.present |= HAS_INDICATOR_LAYOUT;
         self.indicator_geometry = layout;
-        self
+    }
+
+    pub const fn indicator_motion(&self) -> IndicatorMotion {
+        self.indicator_transition
+    }
+    pub const fn state_rule_count(&self) -> usize {
+        self.rule_count as usize
     }
 
     pub const fn indicator_layout(&self) -> IndicatorLayout {
@@ -705,91 +674,38 @@ impl WidgetPartStyle {
         }
     }
 
-    pub const fn with_indicator_motion(mut self, motion: IndicatorMotion) -> Self {
+    const fn set_indicator_motion(&mut self, motion: IndicatorMotion) {
         self.present |= HAS_INDICATOR_MOTION;
         self.indicator_transition = motion;
-        self
     }
 
     pub fn foreground(&self, state: VisualState, fallback: Rgb565) -> Rgb565 {
-        self.state_color(
-            state,
-            self.disabled_fg(),
-            self.pressed_fg(),
-            self.hovered_fg(),
-            self.checked_fg(),
-        )
-        .unwrap_or(fallback)
+        self.active_color(WidgetPart::Content, state)
+            .or_else(|| (self.present & HAS_CONTENT_COLOR != 0).then_some(self.content_color))
+            .unwrap_or(fallback)
     }
 
     pub fn background(&self, state: VisualState) -> Option<Rgb565> {
-        self.state_color(
-            state,
-            self.disabled_bg(),
-            self.pressed_bg(),
-            self.hovered_bg(),
-            self.checked_bg(),
-        )
-    }
-
-    fn state_color(
-        &self,
-        state: VisualState,
-        disabled: Option<Rgb565>,
-        pressed: Option<Rgb565>,
-        hovered: Option<Rgb565>,
-        checked: Option<Rgb565>,
-    ) -> Option<Rgb565> {
-        [
-            (VisualState::DISABLED, disabled),
-            (VisualState::PRESSED, pressed),
-            (VisualState::HOVERED, hovered),
-            (VisualState::CHECKED, checked),
-        ]
-        .into_iter()
-        .find_map(|(flag, color)| color.filter(|_| state.contains(flag)))
-    }
-
-    #[cfg(feature = "interactions")]
-    #[inline]
-    pub const fn with_hovered_bg(mut self, color: Rgb565) -> Self {
-        self.present |= HAS_HOVERED_COLORS;
-        self.hovered_bg = color;
-        self.hovered_mask |= 1;
-        self
-    }
-
-    #[cfg(feature = "interactions")]
-    #[inline]
-    pub const fn with_hovered_fg(mut self, color: Rgb565) -> Self {
-        self.present |= HAS_HOVERED_COLORS;
-        self.hovered_fg = color;
-        self.hovered_mask |= 2;
-        self
+        self.active_color(WidgetPart::Background, state)
+            .or_else(|| (self.present & HAS_BODY_COLOR != 0).then_some(self.body_color))
     }
 
     #[inline]
     pub const fn hovered_bg(&self) -> Option<Rgb565> {
-        #[cfg(feature = "interactions")]
-        if (self.present & HAS_HOVERED_COLORS) != 0 && (self.hovered_mask & 1) != 0 {
-            return Some(self.hovered_bg);
-        }
-        None
+        self.state_paint(WidgetPart::Background, VisualState::HOVERED)
+            .solid_color()
     }
 
     #[inline]
     pub const fn hovered_fg(&self) -> Option<Rgb565> {
-        #[cfg(feature = "interactions")]
-        if (self.present & HAS_HOVERED_COLORS) != 0 && (self.hovered_mask & 2) != 0 {
-            return Some(self.hovered_fg);
-        }
-        None
+        self.state_paint(WidgetPart::Content, VisualState::HOVERED)
+            .solid_color()
     }
 
     #[inline]
     /// Install a static renderer shared by every instance using this style.
     #[cfg(feature = "part-painters")]
-    pub const fn with_painter(
+    pub(crate) const fn with_painter(
         mut self,
         painter: Option<&'static crate::paint::PartPainter>,
     ) -> Self {
@@ -804,7 +720,7 @@ impl WidgetPartStyle {
     /// Install a painter whose animation can append a final self-contained overlay.
     /// The host capacity planner uses this declaration to select the leaf-splice code.
     #[cfg(feature = "part-painters")]
-    pub const fn with_animated_overlay_painter(
+    pub(crate) const fn with_animated_overlay_painter(
         self,
         painter: &'static crate::paint::PartPainter,
     ) -> Self {
@@ -836,13 +752,6 @@ impl WidgetPartStyle {
 
     #[cfg(feature = "part-painters")]
     #[inline]
-    pub const fn with_icon_painter(mut self, icon_painter: IconPainter) -> Self {
-        self.icon_painter = Some(icon_painter);
-        self
-    }
-
-    #[cfg(feature = "part-painters")]
-    #[inline]
     pub(crate) const fn icon_painter(&self) -> Option<IconPainter> {
         self.icon_painter
     }
@@ -862,6 +771,9 @@ impl WidgetPartStyle {
     }
 
     pub const fn is_empty(&self) -> bool {
+        if self.has_fills() || self.rule_count != 0 {
+            return false;
+        }
         if self.icon_min_width != 0 {
             return false;
         }
@@ -869,14 +781,80 @@ impl WidgetPartStyle {
         if self.icon_painter.is_some() {
             return false;
         }
+        self.present == 0
+    }
+
+    pub const fn has_fills(&self) -> bool {
+        if self.state_mask != 0
+            || self.present & HAS_BODY_COLOR != 0
+            || self.present & HAS_BODY_BORDER != 0
+            || self.present & HAS_INDICATOR_BORDER != 0
+        {
+            return true;
+        }
         #[cfg(feature = "surfaces")]
         {
-            self.present == 0 && self.morph_flags == 0
+            return self.fills[0].is_some()
+                || self.fills[1].is_some()
+                || self.fills[2].is_some()
+                || self.fills[3].is_some();
         }
         #[cfg(not(feature = "surfaces"))]
+        false
+    }
+
+    pub const fn fill(&self, role: WidgetPart) -> Option<&'static crate::fill::PartFill> {
+        #[cfg(feature = "surfaces")]
+        return match role {
+            WidgetPart::Background => self.fills[0],
+            WidgetPart::Track => self.fills[1],
+            WidgetPart::Indicator => self.fills[2],
+            WidgetPart::Knob => self.fills[3],
+            _ => None,
+        };
+        #[cfg(not(feature = "surfaces"))]
         {
-            self.present == 0
+            let _ = role;
+            None
         }
+    }
+
+    pub const fn part_border(
+        &self,
+        role: WidgetPart,
+        color: Option<Rgb565>,
+        width: u8,
+    ) -> (Option<Rgb565>, u8) {
+        let value = match role {
+            WidgetPart::Track => match self.track_border_color() {
+                Some(c) => Some((c, self.track_border_width)),
+                None => None,
+            },
+            WidgetPart::Knob => match self.knob_border_color() {
+                Some(c) => Some((c, self.knob_border_width)),
+                None => None,
+            },
+            WidgetPart::Indicator if self.present & HAS_INDICATOR_BORDER != 0 => {
+                Some(self.indicator_border)
+            }
+            WidgetPart::Background if self.present & HAS_BODY_BORDER != 0 => Some(self.body_border),
+            _ => None,
+        };
+        match value {
+            Some((c, w)) => (Some(c), w),
+            None => (color, width),
+        }
+    }
+    pub(crate) fn focus_width(&self) -> Option<u8> {
+        (self.present & HAS_FOCUS_WIDTH != 0).then_some(self.focus_width)
+    }
+    pub fn has_body_paint(&self) -> bool {
+        self.body_color().is_some()
+            || self.present & HAS_BODY_BORDER != 0
+            || self.fill(WidgetPart::Background).is_some()
+    }
+    pub fn body_color(&self) -> Option<Rgb565> {
+        self.background(self.paint_state)
     }
 
     pub const fn metrics(&self) -> PartMetrics {
@@ -904,76 +882,78 @@ impl WidgetPartStyle {
     }
 
     #[inline]
-    pub const fn with_track_color(mut self, color: Rgb565) -> Self {
+    const fn set_track_color(&mut self, color: Rgb565) {
+        #[cfg(feature = "surfaces")]
+        {
+            self.fills[1] = None;
+        }
         self.present |= HAS_TRACK_COLOR;
         self.track_color = color;
-        self
     }
 
     #[inline]
-    pub const fn with_track_border(mut self, color: Rgb565, width: u8) -> Self {
+    const fn set_track_border(&mut self, color: Rgb565, width: u8) {
         self.present |= HAS_TRACK_BORDER_COLOR | HAS_TRACK_BORDER_WIDTH;
         self.track_border_color = color;
         self.track_border_width = width;
-        self
     }
 
     #[inline]
-    pub const fn with_track_size(mut self, thickness: u8) -> Self {
+    const fn set_track_size(&mut self, thickness: u8) {
         self.present |= HAS_TRACK_THICKNESS;
         self.track_thickness = thickness;
-        self
     }
 
     #[inline]
-    pub const fn with_track_radius(mut self, radius: u8) -> Self {
+    const fn set_track_radius(&mut self, radius: u8) {
         self.present |= HAS_TRACK_RADIUS;
         self.track_radius = radius;
-        self
     }
 
     #[inline]
-    pub const fn with_indicator_color(mut self, color: Rgb565) -> Self {
+    const fn set_indicator_color(&mut self, color: Rgb565) {
+        #[cfg(feature = "surfaces")]
+        {
+            self.fills[2] = None;
+        }
         self.present |= HAS_INDICATOR_COLOR;
         self.indicator_color = color;
-        self
     }
 
     #[inline]
-    pub const fn with_indicator_radius(mut self, radius: u8) -> Self {
+    const fn set_indicator_radius(&mut self, radius: u8) {
         self.present |= HAS_INDICATOR_RADIUS;
         self.indicator_radius = radius;
-        self
     }
 
     #[inline]
-    pub const fn with_indicator_inset(mut self, inset: u8) -> Self {
+    const fn set_indicator_inset(&mut self, inset: u8) {
         self.present |= HAS_INDICATOR_INSET;
         self.indicator_inset = inset;
-        self
     }
 
     #[inline]
-    pub const fn with_knob_color(mut self, color: Rgb565) -> Self {
+    const fn set_knob_color(&mut self, color: Rgb565) {
+        #[cfg(feature = "surfaces")]
+        {
+            self.fills[3] = None;
+        }
         self.present |= HAS_KNOB_COLOR;
         self.knob_color = color;
-        self
     }
 
     #[inline]
-    pub const fn with_knob_border(mut self, color: Rgb565, width: u8) -> Self {
+    const fn set_knob_border(&mut self, color: Rgb565, width: u8) {
         self.present |= HAS_KNOB_BORDER_COLOR | HAS_KNOB_BORDER_WIDTH;
         self.knob_border_color = color;
         self.knob_border_width = width;
-        self
     }
 
     #[inline]
-    pub const fn with_knob_size(mut self, width: u8, height: u8) -> Self {
+    const fn set_knob_size(&mut self, width: u8, height: u8) {
         self.present |= HAS_KNOB_SIZE;
         self.knob_width = width;
         self.knob_height = height;
-        self
     }
 
     /// Local track bounds and the stable area swept by the slider's thumb.
@@ -1001,24 +981,21 @@ impl WidgetPartStyle {
     }
 
     #[inline]
-    pub const fn with_knob_radius(mut self, radius: u8) -> Self {
+    const fn set_knob_radius(&mut self, radius: u8) {
         self.present |= HAS_KNOB_RADIUS;
         self.knob_radius = radius;
-        self
     }
 
     #[inline]
-    pub const fn with_icon_color(mut self, color: Rgb565) -> Self {
+    const fn set_icon_color(&mut self, color: Rgb565) {
         self.present |= HAS_ICON_COLOR;
         self.icon_color = color;
-        self
     }
 
     /// Show the button or tab icon from this allocated width in pixels.
     /// A minimum of one makes it visible at any nonempty width.
-    pub const fn with_icon_min_width(mut self, pixels: u8) -> Self {
+    const fn set_icon_min_width(&mut self, pixels: u8) {
         self.icon_min_width = if pixels == 0 { 1 } else { pixels };
-        self
     }
 
     pub(crate) const fn shows_icon_at_width(&self, width: u32) -> bool {
@@ -1026,87 +1003,39 @@ impl WidgetPartStyle {
     }
 
     #[inline]
-    pub const fn with_icon_size(mut self, size: u8) -> Self {
+    const fn set_icon_size(&mut self, size: u8) {
         self.present |= HAS_ICON_SIZE;
         self.icon_size = size;
-        self
     }
 
     #[inline]
-    pub const fn with_icon_gap(mut self, gap: u8) -> Self {
+    const fn set_icon_gap(&mut self, gap: u8) {
         self.present |= HAS_ICON_GAP;
         self.icon_gap = gap;
-        self
     }
 
     #[inline]
-    pub const fn with_icon_pos(mut self, pos: IconPosition) -> Self {
+    const fn set_icon_pos(&mut self, pos: IconPosition) {
         self.present |= HAS_ICON_POS;
         self.icon_pos = pos;
-        self
     }
 
     #[inline]
-    pub const fn with_pressed_bg(mut self, color: Rgb565) -> Self {
-        self.present |= HAS_PRESSED_BG;
-        self.pressed_bg = color;
-        self
-    }
-
-    #[inline]
-    pub const fn with_pressed_fg(mut self, color: Rgb565) -> Self {
-        self.present |= HAS_PRESSED_FG;
-        self.pressed_fg = color;
-        self
-    }
-
-    #[inline]
-    pub const fn with_focused_border(mut self, color: Rgb565) -> Self {
+    const fn set_focused_border(&mut self, color: Rgb565) {
         self.present |= HAS_FOCUSED_BORDER;
         self.focused_border = color;
-        self
     }
 
     #[inline]
-    pub const fn with_disabled_bg(mut self, color: Rgb565) -> Self {
-        self.present |= HAS_DISABLED_BG;
-        self.disabled_bg = color;
-        self
-    }
-
-    #[inline]
-    pub const fn with_disabled_fg(mut self, color: Rgb565) -> Self {
-        self.present |= HAS_DISABLED_FG;
-        self.disabled_fg = color;
-        self
-    }
-
-    #[inline]
-    pub const fn with_checked_bg(mut self, color: Rgb565) -> Self {
-        self.present |= HAS_CHECKED_BG;
-        self.checked_bg = color;
-        self
-    }
-
-    #[inline]
-    pub const fn with_checked_fg(mut self, color: Rgb565) -> Self {
-        self.present |= HAS_CHECKED_FG;
-        self.checked_fg = color;
-        self
-    }
-
-    #[inline]
-    pub const fn with_hide_scrollbar(mut self, hide: bool) -> Self {
+    const fn set_hide_scrollbar(&mut self, hide: bool) {
         self.present |= HAS_HIDE_SCROLLBAR;
         self.hide_scrollbar = hide;
-        self
     }
 
     #[inline]
-    pub const fn with_sparkline_width(mut self, width: u8) -> Self {
+    const fn set_sparkline_width(&mut self, width: u8) {
         self.present |= HAS_SPARKLINE_WIDTH;
         self.sparkline_width = width;
-        self
     }
 
     #[inline]
@@ -1264,20 +1193,14 @@ impl WidgetPartStyle {
 
     #[inline]
     pub const fn pressed_bg(&self) -> Option<Rgb565> {
-        if (self.present & HAS_PRESSED_BG) != 0 {
-            Some(self.pressed_bg)
-        } else {
-            None
-        }
+        self.state_paint(WidgetPart::Background, VisualState::PRESSED)
+            .solid_color()
     }
 
     #[inline]
     pub const fn pressed_fg(&self) -> Option<Rgb565> {
-        if (self.present & HAS_PRESSED_FG) != 0 {
-            Some(self.pressed_fg)
-        } else {
-            None
-        }
+        self.state_paint(WidgetPart::Content, VisualState::PRESSED)
+            .solid_color()
     }
 
     #[inline]
@@ -1291,38 +1214,26 @@ impl WidgetPartStyle {
 
     #[inline]
     pub const fn disabled_bg(&self) -> Option<Rgb565> {
-        if (self.present & HAS_DISABLED_BG) != 0 {
-            Some(self.disabled_bg)
-        } else {
-            None
-        }
+        self.state_paint(WidgetPart::Background, VisualState::DISABLED)
+            .solid_color()
     }
 
     #[inline]
     pub const fn disabled_fg(&self) -> Option<Rgb565> {
-        if (self.present & HAS_DISABLED_FG) != 0 {
-            Some(self.disabled_fg)
-        } else {
-            None
-        }
+        self.state_paint(WidgetPart::Content, VisualState::DISABLED)
+            .solid_color()
     }
 
     #[inline]
     pub const fn checked_bg(&self) -> Option<Rgb565> {
-        if (self.present & HAS_CHECKED_BG) != 0 {
-            Some(self.checked_bg)
-        } else {
-            None
-        }
+        self.state_paint(WidgetPart::Background, VisualState::CHECKED)
+            .solid_color()
     }
 
     #[inline]
     pub const fn checked_fg(&self) -> Option<Rgb565> {
-        if (self.present & HAS_CHECKED_FG) != 0 {
-            Some(self.checked_fg)
-        } else {
-            None
-        }
+        self.state_paint(WidgetPart::Content, VisualState::CHECKED)
+            .solid_color()
     }
 
     #[inline]
@@ -1341,11 +1252,51 @@ impl WidgetPartStyle {
 
     /// Merge `over` fields onto `self` without allocations.
     pub const fn merge(mut self, over: Self) -> Self {
+        self.merge_from(&over);
+        self
+    }
+
+    /// Overlay only explicitly supplied properties, without copying either style table.
+    pub const fn merge_from(&mut self, over: &Self) {
         let p = over.present;
+        if p & HAS_FOCUS_WIDTH != 0 {
+            self.focus_width = over.focus_width;
+        }
+        if p & HAS_BODY_BORDER != 0 {
+            self.body_border = over.body_border;
+        }
+        if p & HAS_INDICATOR_BORDER != 0 {
+            self.indicator_border = over.indicator_border;
+        }
+        if p & HAS_BODY_COLOR != 0 {
+            self.body_color = over.body_color;
+        }
+        if p & HAS_CONTENT_COLOR != 0 {
+            self.content_color = over.content_color;
+        }
+        if over.rule_count as usize > over.rules.len() {
+            self.rule_count = over.rule_count;
+        } else {
+            let mut i = 0;
+            while i < over.rule_count as usize {
+                self.insert_rule(over.rules[i]);
+                i += 1;
+            }
+        }
         #[cfg(feature = "surfaces")]
-        let morph = over.morph_flags;
-        #[cfg(not(feature = "surfaces"))]
-        let morph = 0u8;
+        {
+            let colors = [0, HAS_TRACK_COLOR, HAS_INDICATOR_COLOR, HAS_KNOB_COLOR];
+            let mut i = 0;
+            while i < self.fills.len() {
+                if over.fills[i].is_some()
+                    || (p & colors[i]) != 0
+                    || (i == 0 && p & HAS_BODY_COLOR != 0)
+                {
+                    self.fills[i] = over.fills[i];
+                }
+                i += 1;
+            }
+        }
         if over.icon_min_width != 0 {
             self.icon_min_width = over.icon_min_width;
         }
@@ -1353,24 +1304,14 @@ impl WidgetPartStyle {
         let has_icon_painter = over.icon_painter.is_some();
         #[cfg(not(feature = "part-painters"))]
         let has_icon_painter = false;
-        if p == 0 && morph == 0 && !has_icon_painter {
-            return self;
+        if p == 0 && !has_icon_painter {
+            return;
         }
         #[cfg(feature = "part-painters")]
         if let Some(ip) = over.icon_painter {
             self.icon_painter = Some(ip);
         }
         self.present |= p;
-        #[cfg(feature = "surfaces")]
-        if morph != 0 {
-            if (morph & 1) != 0 {
-                self.pressed_radii = over.pressed_radii;
-            }
-            if (morph & 2) != 0 {
-                self.checked_radii = over.checked_radii;
-            }
-            self.morph_flags |= morph;
-        }
         #[cfg(feature = "part-painters")]
         if p & (1 << 28) != 0 {
             self.painter = over.painter;
@@ -1387,15 +1328,9 @@ impl WidgetPartStyle {
         if (p & HAS_CORNER_RADII) != 0 {
             self.corner_radii = over.corner_radii;
         }
-        #[cfg(feature = "interactions")]
-        if (p & HAS_HOVERED_COLORS) != 0 {
-            if (over.hovered_mask & 1) != 0 {
-                self.hovered_bg = over.hovered_bg;
-            }
-            if (over.hovered_mask & 2) != 0 {
-                self.hovered_fg = over.hovered_fg;
-            }
-            self.hovered_mask |= over.hovered_mask;
+        #[cfg(not(feature = "surfaces"))]
+        if p & HAS_CORNER_RADII != 0 {
+            self.body_radius = over.body_radius;
         }
         if p & HAS_INDICATOR_LAYOUT != 0 {
             self.indicator_geometry = over.indicator_geometry;
@@ -1455,26 +1390,8 @@ impl WidgetPartStyle {
         if (p & HAS_ICON_POS) != 0 {
             self.icon_pos = over.icon_pos;
         }
-        if (p & HAS_PRESSED_BG) != 0 {
-            self.pressed_bg = over.pressed_bg;
-        }
-        if (p & HAS_PRESSED_FG) != 0 {
-            self.pressed_fg = over.pressed_fg;
-        }
         if (p & HAS_FOCUSED_BORDER) != 0 {
             self.focused_border = over.focused_border;
-        }
-        if (p & HAS_DISABLED_BG) != 0 {
-            self.disabled_bg = over.disabled_bg;
-        }
-        if (p & HAS_DISABLED_FG) != 0 {
-            self.disabled_fg = over.disabled_fg;
-        }
-        if (p & HAS_CHECKED_BG) != 0 {
-            self.checked_bg = over.checked_bg;
-        }
-        if (p & HAS_CHECKED_FG) != 0 {
-            self.checked_fg = over.checked_fg;
         }
         if (p & HAS_HIDE_SCROLLBAR) != 0 {
             self.hide_scrollbar = over.hide_scrollbar;
@@ -1482,21 +1399,20 @@ impl WidgetPartStyle {
         if (p & HAS_SPARKLINE_WIDTH) != 0 {
             self.sparkline_width = over.sparkline_width;
         }
-        self
     }
 }
 
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
 pub struct PartStyles {
     bindings: [u8; BINDING_BYTES],
-    styles: [WidgetPartStyle; MAX_PART_STYLES],
+    styles: [ResolvedParts; MAX_PART_STYLES],
     references: [u8; MAX_PART_STYLES],
 }
 
 impl PartStyles {
     pub const EMPTY: Self = Self {
         bindings: [0; BINDING_BYTES],
-        styles: [WidgetPartStyle::ZERO; MAX_PART_STYLES],
+        styles: [ResolvedParts::ZERO; MAX_PART_STYLES],
         references: [0; MAX_PART_STYLES],
     };
 
@@ -1545,19 +1461,22 @@ impl PartStyles {
             .count()
     }
 
-    pub fn get(&self, node: usize) -> &WidgetPartStyle {
+    pub fn get(&self, node: usize) -> &ResolvedParts {
         self.id(node)
             .checked_sub(1)
-            .map_or(&WidgetPartStyle::ZERO, |s| &self.styles[usize::from(s)])
+            .map_or(&ResolvedParts::ZERO, |s| &self.styles[usize::from(s)])
     }
 
-    pub(crate) fn merge(&mut self, node: usize, over: WidgetPartStyle) -> Result<(), BuildError> {
+    pub(crate) fn merge(&mut self, node: usize, over: ResolvedParts) -> Result<(), BuildError> {
         if over.is_empty() {
             return Ok(());
         }
         let id = self.id(node);
         let old = id.checked_sub(1).map(usize::from);
         let merged = self.get(node).merge(over);
+        if merged.rule_count as usize > merged.rules.len() {
+            return Err(BuildError::PartStyles);
+        }
         let slot = (0..MAX_PART_STYLES)
             .find(|&s| self.references[s] > 0 && self.styles[s] == merged)
             .or_else(|| old.filter(|&s| self.references[s] == 1))

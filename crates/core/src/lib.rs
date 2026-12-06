@@ -1886,7 +1886,10 @@ mod tests {
             )?;
             ui.style_parts(
                 Key(2),
-                crate::part_style::WidgetPartStyle::ZERO.with_knob_size(80, 20),
+                crate::part_style::ResolvedParts::ZERO.apply_part(
+                    crate::part_style::WidgetPart::Knob,
+                    crate::part_style::PartStyle::new().size(80, 20),
+                ),
             )
         })
         .unwrap();
@@ -2400,7 +2403,8 @@ mod tests {
         use crate::geometry::Rgb565;
         use crate::paint::{CommandList, PaintCmd, PaintFocusInfo, emit_commands};
         use crate::part_style::{
-            IndicatorLayout, IndicatorMotion, IndicatorShape, IndicatorSpan, WidgetPartStyle,
+            IndicatorLayout, IndicatorMotion, IndicatorShape, IndicatorSpan, PartStyle,
+            ResolvedParts, WidgetPart,
         };
         use crate::view::{PressFeedback, TabLayout, TextRef};
 
@@ -2413,17 +2417,23 @@ mod tests {
         let mut focus = FocusState::new();
         let mut pointer = PointerState::new();
 
-        let part = WidgetPartStyle::new()
-            .with_indicator_layout(IndicatorLayout {
-                shape: IndicatorShape::Fill,
-                span: IndicatorSpan::Control,
-                thickness: 0,
-                edge_offset: 3,
-            })
-            .with_indicator_inset(4)
-            .with_indicator_radius(12)
-            .with_indicator_motion(IndicatorMotion::Slide)
-            .with_track_size(0);
+        let part = ResolvedParts::new()
+            .apply_part(
+                WidgetPart::Indicator,
+                PartStyle::new().layout(IndicatorLayout {
+                    shape: IndicatorShape::Fill,
+                    span: IndicatorSpan::Control,
+                    thickness: 0,
+                    edge_offset: 3,
+                }),
+            )
+            .apply_part(WidgetPart::Indicator, PartStyle::new().inset(4))
+            .apply_part(WidgetPart::Indicator, PartStyle::new().radius(12))
+            .apply_part(
+                WidgetPart::Indicator,
+                PartStyle::new().motion(IndicatorMotion::Slide),
+            )
+            .apply_part(WidgetPart::Track, PartStyle::new().thickness(0));
 
         {
             let mut vb = ViewBuilder::new(&mut draft, &mut t.pools);

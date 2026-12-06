@@ -63,7 +63,6 @@ pub use charts::{
     paint_waveform, telemetry_plot_rect, telemetry_plot_rect_with_line_height,
 };
 pub use control::{Control, InputDispatch, PaintDispatch, WidgetControl};
-pub use liuli::core::composition::DialAngles;
 pub use controls::{
     SliderTrack, arc_slider_action, badge_button, paint_arc_slider, paint_ticked_slider,
     ticked_slider,
@@ -104,6 +103,7 @@ pub use inputs::{
     DropdownState, MultiLineState, RollerState, checkbox, dropdown, multi_line_editor,
     paint_checkbox, paint_multi_line_editor, paint_radio, paint_roller, radio, roller,
 };
+pub use liuli::core::composition::DialAngles;
 pub use marquee::{Marquee, MarqueeMode, marquee_label, paint_marquee_label};
 pub use numeric::{
     HexInputState, Ipv4InputState, PinInputState, RangeSliderState, SpinBoxState,
@@ -1275,16 +1275,25 @@ mod tests {
             let mut ui = ThemedUi::new(root, Theme::DARK);
             ui.slider(Key(2), 40)?;
             let custom_parts = ComponentParts::DEFAULT
-                .with_slider(
-                    WidgetPartStyle::new()
-                        .with_track_color(rgb8(30, 40, 50))
-                        .with_knob_radius(7),
+                .merge(
+                    Slider::parts()
+                        .track(PartStyle::new().solid(rgb8(30, 40, 50)))
+                        .knob(PartStyle::new().radius(7)),
                 )
-                .with_button(WidgetPartStyle::new().with_pressed_bg(rgb8(200, 20, 20)));
-            ui.with_parts(custom_parts, |scoped| {
-                scoped.slider(Key(3), 75)?;
-                scoped.button(Key(4), "Apply", IconKind::Check, ButtonVariant::Primary)
-            })
+                .merge(Button::parts().background(PartStyle::new().on(
+                    VisualState::PRESSED,
+                    PartStyle::new().solid(rgb8(200, 20, 20)),
+                )));
+            ui.with_theme(
+                Theme {
+                    parts: custom_parts,
+                    ..ui.theme()
+                },
+                |scoped| {
+                    scoped.slider(Key(3), 75)?;
+                    scoped.button(Key(4), "Apply", IconKind::Check, ButtonVariant::Primary)
+                },
+            )
         })
         .unwrap();
         vb.finish().unwrap();

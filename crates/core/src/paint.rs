@@ -12,9 +12,10 @@ pub use behavior::ModelPainter;
 mod palette;
 mod selection;
 use crate::capacity::{BuildError, MAX_COMMANDS, MAX_DEPTH, MAX_NODES};
+use crate::fill::PartFill;
 use crate::geometry::{Point, Rect, Rgb565, Size};
 use crate::node::{RetainedNode, RetainedTree};
-use crate::part_style::{IconPosition, VisualState, WidgetPartStyle};
+use crate::part_style::{IconPosition, ResolvedParts, VisualState, WidgetPart};
 use crate::time::{ANIM_SCALE, AnimPool, AnimProp};
 use crate::view::{
     EllipsisMode, FontId, IconKind, Key, NodeKind, NumericRange, PaintMode, SlotLink, StoredProps,
@@ -1930,7 +1931,7 @@ struct BuiltinPaintCtx<'a> {
     anims: &'a AnimPool,
     focus: PaintFocusInfo,
     screen: Rect,
-    part: &'a WidgetPartStyle,
+    part: &'a ResolvedParts,
     slot: u16,
     root_bg: Rgb565,
     in_tab_bar: bool,
@@ -2094,8 +2095,171 @@ impl<'a> WidgetCanvas<'a> {
         (sil.bounds, sil.outline)
     }
     /// The same merged part styles and state colors used by built-in painting.
-    pub fn parts(&self) -> &WidgetPartStyle {
+    pub fn parts(&self) -> &ResolvedParts {
         self.ctx.part
+    }
+
+    /// Paint the track or indicator of a dial. Both sample the complete dial scale.
+    #[allow(clippy::too_many_arguments)]
+    pub fn dial_band(
+        &mut self,
+        role: WidgetPart,
+        center: Point,
+        radius: u16,
+        angles: crate::composition::DialAngles,
+        sweep: i16,
+        width: u8,
+        fallback: Rgb565,
+        outline: bool,
+    ) -> Result<(), BuildError> {
+        if sweep == 0 || width == 0 {
+            return Ok(());
+        }
+        let fill = self.parts().fill(role);
+        let color = match fill {
+            Some(PartFill::Solid(c)) => *c,
+            _ => fallback,
+        };
+        let bounds = arc_bounds(self.point_global(center), radius, width);
+        if self.ctx.paint_part(
+            role,
+            bounds,
+            self.current_clip(),
+            color,
+            15,
+            &mut self.commands,
+        )? == PaintOverride::Handled
+        {
+            return Ok(());
+        }
+        match fill {
+            Some(PartFill::Transparent) => Ok(()),
+            #[cfg(feature = "surfaces")]
+            Some(PartFill::Gradient(gradient)) if !self.is_monochrome() => {
+                self.commands.push(PaintCmd::RampArc {
+                    center: self.point_global(center),
+                    clip: self.current_clip(),
+                    gradient,
+                    angles,
+                    sweep,
+                    width,
+                    radius,
+                })
+            }
+            _ if outline && (self.is_monochrome() || fill.is_none()) => {
+                self.circle(center, radius, None, Some(self.ctx.state_fg()), 1)
+            }
+            _ => self.arc(
+                center,
+                radius,
+                angles.start_deg(),
+                sweep,
+                width,
+                true,
+                color,
+            ),
+        }?;
+        let (border, edge_width) = self.parts().part_border(role, None, 0);
+        if let Some(color) = border
+            && edge_width != 0
+        {
+            self.commands.push(PaintCmd::Arc {
+                center: self.point_global(center),
+                clip: self.current_clip(),
+                radius,
+                start_deg: angles.start_deg(),
+                sweep_deg: sweep,
+                width,
+                color,
+                cap_round: true,
+                edge_width,
+                alpha: 15,
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Paint a rounded part using the same fill and clipping rules as a native slider.
+    #[allow(clippy::too_many_arguments)]
+    pub fn part_rect(
+        &mut self,
+        role: WidgetPart,
+        bounds: Rect,
+        radius: u8,
+        fill: Option<Rgb565>,
+        border: Option<Rgb565>,
+        width: u8,
+    ) -> Result<(), BuildError> {
+        let rect = self.to_global(bounds);
+        let clip = self.current_clip();
+        rounded_part(
+            self.ctx,
+            &mut self.commands,
+            role,
+            rect,
+            clip,
+            bounds.w,
+            radius,
+            fill,
+            border,
+            width,
+        )
+    }
+
+    /// A circular part, used for dial plates and handles. A border is independent of its fill.
+    pub fn part_disc(
+        &mut self,
+        role: WidgetPart,
+        center: Point,
+        radius: u16,
+        fallback: Option<Rgb565>,
+        border: Option<Rgb565>,
+        width: u8,
+    ) -> Result<(), BuildError> {
+        let (border, width) = self.parts().part_border(role, border, width);
+        let fill = self.parts().fill(role);
+        if fill.is_none() && fallback.is_none() && border.is_none() && !self.parts().has_painter() {
+            return Ok(());
+        }
+        let d = u32::from(radius) * 2 + 1;
+        let rect = self.to_global(Rect::new(
+            center.x - i32::from(radius),
+            center.y - i32::from(radius),
+            d,
+            d,
+        ));
+        let clip = self.current_clip();
+        let color = match fill {
+            Some(PartFill::Solid(c)) => Some(*c),
+            Some(PartFill::Transparent) => None,
+            _ => fallback,
+        };
+        if self.ctx.paint_part(
+            role,
+            rect,
+            clip,
+            color.unwrap_or(self.ctx.root_bg),
+            15,
+            &mut self.commands,
+        )? == PaintOverride::Handled
+        {
+            return Ok(());
+        }
+        #[cfg(feature = "surfaces")]
+        if let Some(PartFill::Gradient(gradient)) = fill
+            && !self.is_monochrome()
+        {
+            self.commands.push(PaintCmd::RampRect {
+                rect,
+                clip,
+                gradient,
+                rtl: false,
+                span: d,
+                radius,
+            })?;
+            return self.circle(center, radius, None, border, width);
+        }
+        self.circle(center, radius, color, border, width)
     }
 
     pub fn foreground(&self) -> Rgb565 {
@@ -4284,6 +4448,8 @@ fn emit_commands_inner(
             let visible = rect.intersects(node.clip_rect) && !node.visible_rect.is_empty();
             let part = tree.part_styles.get(usize::from(frame.slot));
             let is_focused = focus.focused_slot == Some(frame.slot);
+            let resolved = part.for_state(node_visual_state(node, frame.slot, focus));
+            let part = resolved.as_ref().unwrap_or(part);
             let sil = resolve_node_silhouette(
                 node,
                 effect.composition,
@@ -4627,6 +4793,8 @@ fn emit_commands_inner(
             if crate::capacity::SCROLL && matches!(node.kind, NodeKind::ScrollY | NodeKind::ScrollX)
             {
                 let sb_part = tree.part_styles.get(usize::from(frame.slot));
+                let resolved = sb_part.for_state(node_visual_state(node, frame.slot, focus));
+                let sb_part = resolved.as_ref().unwrap_or(sb_part);
                 if let Some(thumb_rect) = node.scroll_thumb_rect(sb_part)
                     && !thumb_rect.intersect(clip).is_empty()
                 {
@@ -4708,6 +4876,8 @@ fn emit_commands_inner(
             #[cfg(feature = "part-painters")]
             if rect.intersects(node.clip_rect) && !node.visible_rect.is_empty() {
                 let fg_part = tree.part_styles.get(usize::from(frame.slot));
+                let resolved = fg_part.for_state(node_visual_state(node, frame.slot, focus));
+                let fg_part = resolved.as_ref().unwrap_or(fg_part);
                 if fg_part.painter().is_some() {
                     let is_focused = focus.focused_slot == Some(frame.slot);
                     #[cfg(feature = "interactions")]
@@ -4799,6 +4969,8 @@ fn emit_commands_inner(
             {
                 let focused = &tree.nodes[usize::from(slot)];
                 let part = tree.part_styles.get(usize::from(slot));
+                let resolved = part.for_state(node_visual_state(focused, slot, focus));
+                let part = resolved.as_ref().unwrap_or(part);
                 let focused_effect = tree.effects.get(usize::from(slot));
                 #[cfg(feature = "part-painters")]
                 let ring_handled = if part.painter().is_some() {
@@ -4944,6 +5116,23 @@ fn leaf_paint_state(
     }
 }
 
+fn node_visual_state(node: &RetainedNode, slot: u16, focus: PaintFocusInfo) -> VisualState {
+    #[cfg(feature = "interactions")]
+    let hovered = focus.hovered_slot == Some(slot);
+    #[cfg(not(feature = "interactions"))]
+    let hovered = false;
+    let mut state = color_state_with(node, node.pressed, hovered);
+    if focus.focused_slot == Some(slot) {
+        if focus.ring_visible {
+            state.0 |= VisualState::FOCUSED.0;
+        }
+        if focus.editing {
+            state.0 |= VisualState::EDITING.0;
+        }
+    }
+    state
+}
+
 fn color_state_with(node: &RetainedNode, pressed: bool, hovered: bool) -> VisualState {
     #[cfg(feature = "interactions")]
     let h = u8::from(hovered) * VisualState::HOVERED.0;
@@ -4960,21 +5149,17 @@ fn color_state_with(node: &RetainedNode, pressed: bool, hovered: bool) -> Visual
     )
 }
 
-fn resolve_state_fg_with(node: &RetainedNode, part: &WidgetPartStyle, hovered: bool) -> Rgb565 {
+fn resolve_state_fg_with(node: &RetainedNode, part: &ResolvedParts, hovered: bool) -> Rgb565 {
     part.foreground(color_state_with(node, node.pressed, hovered), node.props.fg)
 }
 
-fn resolve_state_bg(
-    node: &RetainedNode,
-    part: &WidgetPartStyle,
-    root_bg: Rgb565,
-) -> Option<Rgb565> {
+fn resolve_state_bg(node: &RetainedNode, part: &ResolvedParts, root_bg: Rgb565) -> Option<Rgb565> {
     state_background(node, part, root_bg, node.pressed)
 }
 
 fn resolve_state_bg_with(
     node: &RetainedNode,
-    part: &WidgetPartStyle,
+    part: &ResolvedParts,
     root_bg: Rgb565,
     hovered: bool,
 ) -> Option<Rgb565> {
@@ -4983,7 +5168,7 @@ fn resolve_state_bg_with(
 
 fn state_background(
     node: &RetainedNode,
-    part: &WidgetPartStyle,
+    part: &ResolvedParts,
     root_bg: Rgb565,
     pressed: bool,
 ) -> Option<Rgb565> {
@@ -4992,7 +5177,7 @@ fn state_background(
 
 fn state_background_with(
     node: &RetainedNode,
-    part: &WidgetPartStyle,
+    part: &ResolvedParts,
     root_bg: Rgb565,
     pressed: bool,
     hovered: bool,
@@ -5050,6 +5235,7 @@ fn paint_builtin_node(ctx: BuiltinPaintCtx<'_>, out: &mut CmdSink<'_>) -> Result
     let clip = node.clip_rect;
     match node.kind {
         NodeKind::Custom => Ok(()),
+        NodeKind::Root if !ctx.part.is_empty() => emit_box_bg_and_border(ctx, out),
         NodeKind::Root => {
             if let Some(bg) = node.props.bg() {
                 out.push(PaintCmd::FillRect {
@@ -5284,7 +5470,7 @@ struct ControlContent {
 
 fn control_content(
     node: &RetainedNode,
-    part: &WidgetPartStyle,
+    part: &ResolvedParts,
     text: &crate::node::TextCache,
 ) -> ControlContent {
     let rect = node.layout_rect;
@@ -5525,7 +5711,7 @@ fn draw_control_content(
 
 fn toggle_track_color<const N: usize>(
     props: &crate::view::PackedProps<N>,
-    part: &WidgetPartStyle,
+    part: &ResolvedParts,
     progress: i32,
 ) -> Rgb565 {
     let track_off = part
@@ -5542,7 +5728,7 @@ fn toggle_track_color<const N: usize>(
 fn toggle_knob_bounds(
     rect: Rect,
     track: Rect,
-    part: &WidgetPartStyle,
+    part: &ResolvedParts,
     rtl: bool,
     progress: i32,
 ) -> Option<Rect> {
@@ -5607,59 +5793,42 @@ fn paint_toggle_parts(
     if draw_track {
         let track_color = toggle_track_color(&node.props, part, progress);
         let r = part.track_radius().unwrap_or((track_rect.h / 2) as u8);
-        if ctx.paint_part(
-            crate::part_style::WidgetPart::Track,
+        let role = if node.props.checked() && part.fill(WidgetPart::Indicator).is_some() {
+            WidgetPart::Indicator
+        } else {
+            WidgetPart::Track
+        };
+        rounded_part(
+            ctx,
+            out,
+            role,
             track_rect,
             clip,
-            track_color,
-            15,
-            out,
-        )? == PaintOverride::Default
-        {
-            out.push(PaintCmd::FillRoundedRect {
-                rect: track_rect,
-                clip,
-                color: track_color,
-                radius: r,
-                border_color: part
-                    .track_border_color()
-                    .or_else(|| node.props.border_color()),
-                border_width: part.track_border_width().unwrap_or(node.props.border_width),
-            })?;
-        }
+            track_rect.w,
+            r,
+            Some(track_color),
+            part.track_border_color()
+                .or_else(|| node.props.border_color()),
+            part.track_border_width().unwrap_or(node.props.border_width),
+        )?;
     }
-
-    if draw_knob {
-        if let Some(knob_rect) =
+    if draw_knob
+        && let Some(knob) =
             toggle_knob_bounds(rect, track_rect, part, node.props.is_rtl(), progress)
-        {
-            let kh = knob_rect.h;
-            let knob_col = part.knob_color().unwrap_or_else(|| ctx.state_fg());
-            if ctx.paint_part(
-                crate::part_style::WidgetPart::Knob,
-                knob_rect,
-                clip,
-                knob_col,
-                15,
-                out,
-            )? == PaintOverride::Default
-            {
-                out.push(PaintCmd::FillRoundedRect {
-                    rect: knob_rect,
-                    clip,
-                    color: knob_col,
-                    radius: part.knob_radius().unwrap_or((kh / 2) as u8),
-                    border_color: part.knob_border_color(),
-                    border_width: part.knob_border_width().unwrap_or(
-                        if part.knob_border_color().is_some() {
-                            1
-                        } else {
-                            0
-                        },
-                    ),
-                })?;
-            }
-        }
+    {
+        rounded_part(
+            ctx,
+            out,
+            WidgetPart::Knob,
+            knob,
+            clip,
+            knob.w,
+            part.knob_radius().unwrap_or((knob.h / 2) as u8),
+            Some(part.knob_color().unwrap_or_else(|| ctx.state_fg())),
+            part.knob_border_color(),
+            part.knob_border_width()
+                .unwrap_or(u8::from(part.knob_border_color().is_some())),
+        )?;
     }
     Ok(())
 }
@@ -5926,7 +6095,7 @@ impl CommandList {
             return None;
         };
         let part = tree.part_styles.get(usize::from(slot));
-        let (rect, next_clip, radius) = progress_indicator(
+        let (rect, next_clip, radius, _) = progress_indicator(
             node,
             tree.numeric_range(slot as usize),
             part,
@@ -5977,6 +6146,9 @@ impl CommandList {
             return None;
         };
         let part = tree.part_styles.get(usize::from(slot));
+        if part.has_fills() {
+            return None;
+        }
         #[cfg(not(liuli_output_toggle_motion))]
         let progress = if checked { ANIM_SCALE } else { 0 };
         let rect = toggle_knob_bounds(
@@ -6070,6 +6242,72 @@ fn slider_parts_geometry(ctx: BuiltinPaintCtx<'_>) -> (Rect, Rect, u32) {
     )
 }
 
+#[allow(clippy::too_many_arguments)]
+fn rounded_part(
+    ctx: BuiltinPaintCtx<'_>,
+    out: &mut CmdSink<'_>,
+    role: WidgetPart,
+    rect: Rect,
+    clip: Rect,
+    span: u32,
+    radius: u8,
+    fallback: Option<Rgb565>,
+    border_color: Option<Rgb565>,
+    border_width: u8,
+) -> Result<(), BuildError> {
+    let (border_color, border_width) = ctx.part.part_border(role, border_color, border_width);
+    let fill = ctx.part.fill(role);
+    let color = match fill {
+        Some(PartFill::Transparent) => None,
+        Some(PartFill::Solid(c)) => Some(*c),
+        _ => fallback,
+    };
+    if ctx.paint_part(role, rect, clip, color.unwrap_or(ctx.root_bg), 15, out)?
+        == PaintOverride::Handled
+    {
+        return Ok(());
+    }
+    #[cfg(not(feature = "surfaces"))]
+    let _ = span;
+    #[cfg(feature = "surfaces")]
+    let color = match fill {
+        Some(PartFill::Gradient(gradient)) if !ctx.node.props.monochrome() => {
+            out.push(PaintCmd::RampRect {
+                rect,
+                clip,
+                gradient,
+                radius: u16::from(radius),
+                span,
+                rtl: ctx.node.props.is_rtl(),
+            })?;
+            None
+        }
+        _ => color,
+    };
+    if let Some(color) = color {
+        return out.push(PaintCmd::FillRoundedRect {
+            rect,
+            clip,
+            color,
+            radius,
+            border_color,
+            border_width,
+        });
+    }
+    if let Some(color) = border_color
+        && border_width != 0
+    {
+        out.push(PaintCmd::StrokeRoundedRect {
+            rect,
+            clip,
+            color,
+            radius,
+            width: border_width,
+        })?;
+    }
+    Ok(())
+}
+
 fn paint_slider_parts(
     ctx: BuiltinPaintCtx<'_>,
     draw_track: bool,
@@ -6091,26 +6329,34 @@ fn paint_slider_parts(
         .or_else(|| node.props.bg())
         .unwrap_or(Rgb565::new(10, 20, 10));
 
+    if draw_track && part.has_body_paint() {
+        rounded_part(
+            ctx,
+            out,
+            WidgetPart::Background,
+            rect,
+            clip,
+            rect.w,
+            node.props.radius,
+            part.body_color(),
+            None,
+            0,
+        )?;
+    }
     if draw_track && usable_w > 0 {
         let track_rect = Rect::new(track_x, track_y, usable_w, track_h);
-        if ctx.paint_part(
-            crate::part_style::WidgetPart::Track,
+        rounded_part(
+            ctx,
+            out,
+            WidgetPart::Track,
             track_rect,
             clip,
-            track_bg,
-            15,
-            out,
-        )? == PaintOverride::Default
-        {
-            out.push(PaintCmd::FillRoundedRect {
-                rect: track_rect,
-                clip,
-                color: track_bg,
-                radius: part.track_radius().unwrap_or((track_h / 2) as u8),
-                border_color: part.track_border_color(),
-                border_width: part.track_border_width().unwrap_or(0),
-            })?;
-        }
+            usable_w,
+            part.track_radius().unwrap_or((track_h / 2) as u8),
+            Some(track_bg),
+            part.track_border_color(),
+            part.track_border_width().unwrap_or(0),
+        )?;
 
         if fill_w > 0 {
             let ind_x = if node.props.is_rtl() {
@@ -6120,24 +6366,18 @@ fn paint_slider_parts(
             };
             let ind_rect = Rect::new(ind_x, track_y, fill_w, track_h);
             let ind_color = part.indicator_color().unwrap_or(node.props.accent);
-            if ctx.paint_part(
-                crate::part_style::WidgetPart::Indicator,
+            rounded_part(
+                ctx,
+                out,
+                WidgetPart::Indicator,
                 ind_rect,
                 clip,
-                ind_color,
-                15,
-                out,
-            )? == PaintOverride::Default
-            {
-                out.push(PaintCmd::FillRoundedRect {
-                    rect: ind_rect,
-                    clip,
-                    color: ind_color,
-                    radius: part.indicator_radius().unwrap_or((track_h / 2) as u8),
-                    border_color: None,
-                    border_width: 0,
-                })?;
-            }
+                usable_w,
+                part.indicator_radius().unwrap_or((track_h / 2) as u8),
+                Some(ind_color),
+                None,
+                0,
+            )?;
         }
     }
 
@@ -6146,30 +6386,26 @@ fn paint_slider_parts(
         let is_editing = ctx.focus.editing && ctx.focus.focused_slot == Some(ctx.slot);
         let knob_col = part.knob_color().unwrap_or_else(|| ctx.state_fg());
         let default_border_w = part.knob_border_width().unwrap_or(1);
-        if ctx.paint_part(
-            crate::part_style::WidgetPart::Knob,
+        rounded_part(
+            ctx,
+            out,
+            WidgetPart::Knob,
             knob_rect,
             clip,
-            knob_col,
-            15,
-            out,
-        )? == PaintOverride::Default
-        {
-            out.push(PaintCmd::FillRoundedRect {
-                rect: knob_rect,
-                clip,
-                color: knob_col,
-                radius: part
-                    .knob_radius()
-                    .unwrap_or_else(|| 4u8.min((knob_rect.h / 2) as u8)),
-                border_color: Some(if is_editing {
+            knob_rect.w,
+            part.knob_radius()
+                .unwrap_or_else(|| 4u8.min((knob_rect.h / 2) as u8)),
+            Some(knob_col),
+            Some(part.knob_border_color().unwrap_or_else(|| {
+                if is_editing {
                     part.focused_border().unwrap_or(node.props.focus_color)
                 } else {
-                    part.knob_border_color().unwrap_or(node.props.accent)
-                }),
-                border_width: if is_editing { 2 } else { default_border_w },
-            })?;
-        }
+                    node.props.accent
+                }
+            })),
+            part.knob_border_width()
+                .unwrap_or(if is_editing { 2 } else { default_border_w }),
+        )?;
     }
     Ok(())
 }
@@ -6197,26 +6433,34 @@ fn paint_progress_bar_node(
         .track_border_color()
         .or_else(|| node.props.border_color());
     let border_width = part.track_border_width().unwrap_or(node.props.border_width);
-    if ctx.paint_part(
-        crate::part_style::WidgetPart::Track,
-        rect,
-        clip,
-        track_bg,
-        15,
-        out,
-    )? == PaintOverride::Default
-    {
-        out.push(PaintCmd::FillRoundedRect {
+    if part.has_body_paint() {
+        rounded_part(
+            ctx,
+            out,
+            WidgetPart::Background,
             rect,
             clip,
-            color: track_bg,
+            rect.w,
             radius,
-            border_color,
-            border_width,
-        })?;
+            part.body_color(),
+            None,
+            0,
+        )?;
     }
+    rounded_part(
+        ctx,
+        out,
+        WidgetPart::Track,
+        rect,
+        clip,
+        rect.w,
+        radius,
+        Some(track_bg),
+        border_color,
+        border_width,
+    )?;
 
-    if let Some((fill_rect, ind_clip, fill_r)) = progress_indicator(
+    if let Some((fill_rect, ind_clip, fill_r, span)) = progress_indicator(
         node,
         ctx.tree.candidate_range(ctx.slot as usize, &ctx.node.props),
         part,
@@ -6227,24 +6471,18 @@ fn paint_progress_bar_node(
         |w, fill| animated_width(ctx, w, fill),
     ) {
         let ind_color = part.indicator_color().unwrap_or(node.props.accent);
-        if ctx.paint_part(
-            crate::part_style::WidgetPart::Indicator,
+        rounded_part(
+            ctx,
+            out,
+            WidgetPart::Indicator,
             fill_rect,
             ind_clip,
-            ind_color,
-            15,
-            out,
-        )? == PaintOverride::Default
-        {
-            out.push(PaintCmd::FillRoundedRect {
-                rect: fill_rect,
-                clip: ind_clip,
-                color: ind_color,
-                radius: fill_r,
-                border_color: None,
-                border_width: 0,
-            })?;
-        }
+            span,
+            fill_r,
+            Some(ind_color),
+            None,
+            0,
+        )?;
     }
     Ok(())
 }
@@ -6253,13 +6491,13 @@ fn paint_progress_bar_node(
 fn progress_indicator(
     node: &RetainedNode,
     range: NumericRange,
-    part: &WidgetPartStyle,
+    part: &ResolvedParts,
     value: i16,
     radius: u8,
     border_color: Option<Rgb565>,
     border_width: u8,
     animate: impl FnOnce(u32, u32) -> u32,
-) -> Option<(Rect, Rect, u8)> {
+) -> Option<(Rect, Rect, u8, u32)> {
     let rect = node.layout_rect;
     let clip = node.clip_rect;
     let props = &node.props;
@@ -6294,7 +6532,7 @@ fn progress_indicator(
                 .unwrap_or_else(|| radius.saturating_sub(bw as u8))
                 .min((fill_rect.h / 2).min(255) as u8)
                 .min((fill_rect.w / 2).min(255) as u8);
-            return Some((fill_rect, clip.intersect(inner), fill_r));
+            return Some((fill_rect, clip.intersect(inner), fill_r, inner.w));
         }
     }
     None
@@ -6408,20 +6646,23 @@ fn push_shadow_cmd(
 fn emit_focus_outline(
     style: &crate::effects::SurfaceStyle,
     node: &RetainedNode,
-    part: &WidgetPartStyle,
+    part: &ResolvedParts,
     anims: &AnimPool,
     screen: Rect,
     editing: bool,
     out: &mut CmdSink<'_>,
 ) -> Result<(), BuildError> {
     let ring = node.props.focus_ring();
-    if !ring.enabled || style.layer().is_some_and(|l| l.opacity == 0) {
+    if !ring.enabled
+        || part.focus_width() == Some(0)
+        || style.layer().is_some_and(|l| l.opacity == 0)
+    {
         return Ok(());
     }
     let rect = node.layout_rect;
     let ring_clip = node.clip_rect.intersect(screen);
     if !rect.intersect(ring_clip).is_empty() {
-        let width = ring.width.clamp(1, 3);
+        let width = part.focus_width().unwrap_or(ring.width).clamp(1, 3);
         let geometry = match node.props.geometry.map(|g| g.focus) {
             Some(crate::composition::FocusTarget::Part(_)) => {
                 node.focus_outline(part, style, ring_clip)
@@ -6454,7 +6695,9 @@ fn emit_focus_outline(
             || (node.kind == NodeKind::Tab
                 && node.props.checked()
                 && part.indicator_layout().shape == crate::part_style::IndicatorShape::Invert);
-        let stroke_width = if solid_ring_fill && geometry.outer == 0 {
+        let stroke_width = if part.focus_width().is_some() {
+            width
+        } else if solid_ring_fill && geometry.outer == 0 {
             1
         } else if !solid_ring_fill
             && geometry.outer == 0
@@ -6671,7 +6914,7 @@ fn lerp_corner_radii(
     let lerp = |x: u8, y: u8| -> u8 {
         let xi = i32::from(x);
         let yi = i32::from(y);
-        (xi + ((yi - xi) * t + ANIM_SCALE / 2) / ANIM_SCALE).clamp(0, 255) as u8
+        ((xi * (ANIM_SCALE - t) + yi * t + ANIM_SCALE / 2) / ANIM_SCALE) as u8
     };
     crate::composition::CornerRadii {
         top_left: lerp(a.top_left, b.top_left),
@@ -6705,7 +6948,7 @@ fn node_hover_origin(
 }
 fn resolve_node_radii(
     node: &RetainedNode,
-    part: &WidgetPartStyle,
+    part: &ResolvedParts,
     outline: crate::composition::Outline,
     bounds: Rect,
     base_radius: u32,
@@ -6714,7 +6957,13 @@ fn resolve_node_radii(
 ) -> (u32, Option<crate::composition::CornerRadii>) {
     #[cfg(not(feature = "surfaces"))]
     {
-        let _ = (node, part, anims, is_focused_ring);
+        let _ = (node, anims, is_focused_ring);
+        if let Some(corners) = part.corner_radii() {
+            return (
+                u32::from(corners.max()).min(bounds.w.min(bounds.h) / 2),
+                None,
+            );
+        }
         if let crate::composition::Outline::Corners(r) = outline {
             let max_r = (bounds.w.min(bounds.h) / 2).min(255);
             return (u32::from(r.max()).min(max_r), Some(r));
@@ -6753,7 +7002,9 @@ fn resolve_node_radii(
             }
             target
         };
-        if let Some(cr) = part.checked_radii() {
+        if let Some(cr) = part.checked_radii()
+            && !part.higher_body_radius_than(VisualState::CHECKED)
+        {
             let t = node.state_progress_for(
                 crate::view::MotionState::Checked,
                 is_focused_ring,
@@ -6764,7 +7015,9 @@ fn resolve_node_radii(
                 cur = lerp_corner_radii(cur, mask_seam(cr), t);
             }
         }
-        if let Some(pr) = part.pressed_radii() {
+        if let Some(pr) = part.pressed_radii()
+            && !part.higher_body_radius_than(VisualState::PRESSED)
+        {
             let t = node.state_progress_for(
                 crate::view::MotionState::Pressed,
                 is_focused_ring,
@@ -6789,7 +7042,7 @@ fn resolve_node_radii(
 pub(super) fn resolve_node_silhouette(
     node: &RetainedNode,
     composition: Option<&crate::composition::SurfaceComposition>,
-    part: &WidgetPartStyle,
+    part: &ResolvedParts,
     anims: &AnimPool,
     is_focused_ring: bool,
 ) -> crate::composition::BodySilhouette {
@@ -7002,12 +7255,17 @@ pub(super) fn emit_silhouette_surface(
 pub(super) fn emit_surface(
     node: &RetainedNode,
     composition: Option<&crate::composition::SurfaceComposition>,
-    part: &WidgetPartStyle,
+    part: &ResolvedParts,
     bg: Option<Rgb565>,
     anims: &AnimPool,
     is_focused_ring: bool,
     out: &mut CmdSink<'_>,
 ) -> Result<(), BuildError> {
+    let (border_color, border_width) = part.part_border(
+        WidgetPart::Background,
+        node.props.border_color(),
+        node.props.border_width,
+    );
     let clip = node.clip_rect;
     if !node.layout_rect.intersects(clip) {
         return Ok(());
@@ -7017,6 +7275,55 @@ pub(super) fn emit_surface(
     if !rect.intersects(clip) {
         return Ok(());
     }
+    #[cfg(feature = "surfaces")]
+    let bg = match part.fill(WidgetPart::Background) {
+        Some(PartFill::Solid(c)) => Some(*c),
+        Some(PartFill::Transparent) => None,
+        Some(PartFill::Gradient(gradient)) if !node.props.monochrome() => {
+            let command = match sil.outline {
+                crate::composition::Outline::Path(_, _)
+                    if composition.is_some_and(|c| c.clip_content) =>
+                {
+                    PaintCmd::RampRect {
+                        rect,
+                        clip,
+                        gradient,
+                        radius: 0,
+                        span: rect.w,
+                        rtl: false,
+                    }
+                }
+                crate::composition::Outline::Path(path, rule) => PaintCmd::RampPath {
+                    path,
+                    rule,
+                    rect,
+                    clip: crate::geometry::CompactRect::from_rect(clip),
+                    gradient,
+                },
+                _ if sil.corners.is_some() || sil.smooth => PaintCmd::RampCorners {
+                    rect,
+                    clip,
+                    gradient,
+                    smooth: sil.smooth,
+                    radii: sil.effective_corners().to_array(),
+                },
+                _ => PaintCmd::RampRect {
+                    rect,
+                    clip,
+                    gradient,
+                    radius: sil.radius.min(u32::from(u16::MAX)) as u16,
+                    span: rect.w,
+                    rtl: false,
+                },
+            };
+            out.push(command)?;
+            if border_width == 0 || border_color.is_none() {
+                return Ok(());
+            }
+            None
+        }
+        _ => bg,
+    };
     if let crate::composition::Outline::Path(path, rule) = sil.outline {
         if let Some(color) = bg {
             if composition.is_some_and(|c| c.clip_content) {
@@ -7032,10 +7339,10 @@ pub(super) fn emit_surface(
                 })?
             }
         }
-        if let Some(color) = node.props.border_color()
-            && node.props.border_width > 0
+        if let Some(color) = border_color
+            && border_width > 0
         {
-            emit_path_stroke(out, path, rule, rect, clip, node.props.border_width, color)?;
+            emit_path_stroke(out, path, rule, rect, clip, border_width, color)?;
         }
         return Ok(());
     }
@@ -7045,9 +7352,9 @@ pub(super) fn emit_surface(
             rect,
             clip,
             fill: bg,
-            border_color: node.props.border_color(),
+            border_color: border_color,
             radii: sil.effective_corners().to_array(),
-            border_width: node.props.border_width,
+            border_width: border_width,
             smooth: sil.smooth,
             alpha: 15,
         })?;
@@ -7064,14 +7371,14 @@ pub(super) fn emit_surface(
                 alpha: 15,
             })?;
         }
-        if let Some(color) = node.props.border_color()
-            && node.props.border_width > 0
+        if let Some(color) = border_color
+            && border_width > 0
         {
             out.push(PaintCmd::WideRound {
                 rect,
                 clip,
                 radius: sil.radius,
-                width: node.props.border_width,
+                width: border_width,
                 color,
                 alpha: 15,
             })?;
@@ -7080,27 +7387,27 @@ pub(super) fn emit_surface(
     }
     let radius = sil.radius as u8;
     if let Some(color) = bg {
-        if radius > 0 || (node.props.border_color().is_some() && node.props.border_width > 0) {
+        if radius > 0 || (border_color.is_some() && border_width > 0) {
             out.push(PaintCmd::FillRoundedRect {
                 rect,
                 clip,
                 color,
                 radius,
-                border_color: node.props.border_color(),
-                border_width: node.props.border_width,
+                border_color: border_color,
+                border_width: border_width,
             })?;
         } else {
             out.push(PaintCmd::FillRect { rect, clip, color })?;
         }
-    } else if let Some(bc) = node.props.border_color()
-        && node.props.border_width > 0
+    } else if let Some(bc) = border_color
+        && border_width > 0
     {
         if radius > 0 {
             out.push(PaintCmd::StrokeRoundedRect {
                 rect,
                 clip,
                 color: bc,
-                width: node.props.border_width,
+                width: border_width,
                 radius,
             })?;
         } else {
@@ -7108,7 +7415,7 @@ pub(super) fn emit_surface(
                 rect,
                 clip,
                 color: bc,
-                width: node.props.border_width,
+                width: border_width,
             })?;
         }
     }

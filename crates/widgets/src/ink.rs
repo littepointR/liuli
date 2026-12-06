@@ -71,17 +71,17 @@ pub fn paint_ink_ripple(
     Ok(PaintOverride::Default)
 }
 
-/// Static foreground ripple painter suitable for [`WidgetPartStyle::with_painter`].
+/// Static foreground ripple painter for [`Parts::paint_with`].
 pub static RIPPLE_PAINTER: PartPainter = PartPainter(paint_ink_ripple);
 
-/// [`WidgetPartStyle`] preconfigured with [`RIPPLE_PAINTER`].
+/// Button parts preconfigured with [`RIPPLE_PAINTER`].
 #[inline]
-pub const fn ink_part_style() -> WidgetPartStyle {
-    WidgetPartStyle::new().with_painter(Some(&RIPPLE_PAINTER))
+pub const fn ink_part_style() -> Parts<Button> {
+    Button::parts().paint_with(&RIPPLE_PAINTER)
 }
 
 /// Attach MD1-style radial ink ripple and hover overlay feedback to `props` while preserving
-/// existing [`WidgetPartStyle`] settings and other independent state-motion channels.
+/// existing [`ResolvedParts`] settings and other independent state-motion channels.
 #[inline]
 pub const fn with_ink_ripple(
     mut props: NodeProps,
@@ -89,7 +89,7 @@ pub const fn with_ink_ripple(
     duration_ms: u16,
 ) -> NodeProps {
     props.overlay_color = ripple_color;
-    props.parts = props.parts.with_painter(Some(&RIPPLE_PAINTER));
+    props = props.with_parts(ink_part_style().resolved());
     if duration_ms == 0 {
         return props;
     }

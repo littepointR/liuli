@@ -64,7 +64,7 @@ static PAINT_SLOT: PartPainter = PartPainter(|part, _, canvas| {
         Ok(PaintOverride::Default)
     }
 });
-const PARTS: WidgetPartStyle = WidgetPartStyle::new().with_painter(Some(&PAINT_SLOT));
+const PARTS: Parts<Button> = Button::parts().paint_with(&PAINT_SLOT);
 fixed_page! {
     page STYLED(ROOT) {
         Column(CONTENT) {
@@ -76,7 +76,7 @@ fixed_page! {
             }
             Native(Key(4)) {
                 kind: NodeKind::Tab;
-                props: NodeProps::new().size(WIDTH, HEIGHT).icon(GLYPH).with_parts(PARTS);
+                props: NodeProps::new().size(WIDTH, HEIGHT).icon(GLYPH).with_parts(PARTS.resolved());
             }
         }
     }

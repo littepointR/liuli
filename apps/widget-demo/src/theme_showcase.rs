@@ -412,7 +412,7 @@ impl ThemeShowcaseApp {
                             props: { let p = md1::fab_props(snapshot.variant, snapshot.font);
                                 if is_md2 { p.bg(md2::TEAL_200).fg(rgb8(18, 18, 18)).accent(md2::TEAL_200) } else { p } };
                             surface: md1::fab_surface(snapshot.variant);
-                            part_overlay: md1::raised_button_parts();
+                            parts: md1::raised_button_parts();
                         }
                     }
                 }
@@ -423,7 +423,7 @@ impl ThemeShowcaseApp {
                         width: Fill; height: Fill; overlay_policy: OverlayPolicy::LightDismiss; padding: 0;
                         Column(KEY_SHEET_CARD) {
                             width: Px(w); height: Px(h); padding: 14; gap: 10; radius: 18; smooth_corners: true;
-                            parts: WidgetPartStyle::new().with_corner_radii(CornerRadii::top(18));
+                            parts: Column::parts().background( PartStyle::new().corners(CornerRadii::top(18)));
                             bg: theme.colors.surface_floating; border: (theme.border, 1);
                             offset: (((vw as i32 - w as i32) / 2).max(0) as i16, (vh as i32 - h as i32).max(40) as i16);
                             Label(Key(93)) { text: "Detent Sheet"; fg: theme.text; font: snapshot.font; }
@@ -689,7 +689,7 @@ fn build_header(
     )?;
     if model.system == DesignSystem::Ios {
         shell.decorate(KEY_HEADER, ios::vibrant_bar_surface(model.variant))?;
-        shell.style_parts(KEY_HEADER, ios::vibrant_bar_parts())?;
+        shell.style_parts(KEY_HEADER, ios::vibrant_bar_parts().resolved())?;
     }
     Ok(())
 }
@@ -841,7 +841,7 @@ fn build_side_rail(
                         parts: if is_mono {
                             theme.parts.resolve(liuli_widgets::WidgetClass::BUTTON)
                         } else {
-                            WidgetPartStyle::ZERO
+                            ResolvedParts::ZERO
                         },
                         font: model.font,
                         text: TextRef::Static(crate::design_system_name(sys)),
@@ -895,11 +895,12 @@ fn build_overview_page(
         parts: if is_mono {
             theme.parts.resolve(liuli_widgets::WidgetClass::BUTTON)
         } else {
-            WidgetPartStyle::ZERO
+            ResolvedParts::ZERO
         },
         font: model.font,
         focusable: true,
         clickable: true,
+        reduced_motion: theme.motion.reduced,
         ..NodeProps::new()
     };
     page! { children(sc) {
@@ -930,18 +931,18 @@ fn build_overview_page(
     match model.system {
         DesignSystem::Md1 => {
             sc.decorate(KEY_PRIMARY_BTN, md1::raised_surface(model.variant))?;
-            sc.style_parts(KEY_PRIMARY_BTN, md1::raised_button_parts())?;
-            sc.style_parts(KEY_SECONDARY_BTN, md1::raised_button_parts())?;
+            sc.style_parts(KEY_PRIMARY_BTN, md1::raised_button_parts().resolved())?;
+            sc.style_parts(KEY_SECONDARY_BTN, md1::raised_button_parts().resolved())?;
         }
         DesignSystem::Md2 => {
             sc.decorate(KEY_PRIMARY_BTN, md2::cut_button_surface(model.variant))?;
             sc.decorate(KEY_SECONDARY_BTN, md2::cut_button_surface(model.variant))?;
-            sc.style_parts(KEY_PRIMARY_BTN, md2::ripple_button_parts())?;
-            sc.style_parts(KEY_SECONDARY_BTN, md2::ripple_button_parts())?;
+            sc.style_parts(KEY_PRIMARY_BTN, md2::ripple_button_parts().resolved())?;
+            sc.style_parts(KEY_SECONDARY_BTN, md2::ripple_button_parts().resolved())?;
         }
         DesignSystem::Md3 => {
-            sc.style_parts(KEY_PRIMARY_BTN, md3::pill_button_parts())?;
-            sc.style_parts(KEY_SECONDARY_BTN, md3::morph_chip_parts())?;
+            sc.style_parts(KEY_PRIMARY_BTN, md3::pill_button_parts().resolved())?;
+            sc.style_parts(KEY_SECONDARY_BTN, md3::morph_chip_parts().resolved())?;
         }
         DesignSystem::Fluent => {
             sc.style_parts(
@@ -1016,10 +1017,10 @@ fn build_forms_page(
             width: Fill; gap: if mono { 6 } else { 10 };
             Toggle(KEY_TOGGLE) { props: toggle; output: toggle_output; }
             Button(KEY_CHIP_CHECK) {
-                props: NodeProps::new(); width: Fill; height: theme.control().height;
+                props: if mono {NodeProps::new().with_parts(theme.parts.resolve(liuli_widgets::WidgetClass::BUTTON))} else {NodeProps::new()}; width: Fill; height: theme.control().height;
                 radius: if model.system == DesignSystem::Md3 { 10 } else { theme.shape.radius_md };
                 border: (theme.border, u8::from(mono)); font: model.font; text: "Morph Check";
-                parts: if model.system == DesignSystem::Md3 { md3::morph_chip_parts() } else if mono { theme.parts.resolve(liuli_widgets::WidgetClass::BUTTON) } else { WidgetPartStyle::ZERO };
+                parts: if model.system == DesignSystem::Md3 { md3::morph_chip_parts() } else { Button::parts() };
                 clickable: true; focusable: true; output: &FORM_CHIP;
                 state_motion_channels: (StateMotionMask::PRESSED.union(StateMotionMask::CHECKED), 160, Easing::EaseOutCubic);
             }
@@ -1126,7 +1127,7 @@ fn build_bottom_bar(
         }
         DesignSystem::Ios => {
             shell.decorate(KEY_BOTTOM_BAR, ios::vibrant_bar_surface(model.variant))?;
-            shell.style_parts(KEY_BOTTOM_BAR, ios::vibrant_bar_parts())?;
+            shell.style_parts(KEY_BOTTOM_BAR, ios::vibrant_bar_parts().resolved())?;
         }
         _ => {}
     }

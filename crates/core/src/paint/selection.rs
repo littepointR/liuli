@@ -5,7 +5,7 @@ use super::{
 use crate::capacity::BuildError;
 use crate::geometry::{Rect, Rgb565};
 use crate::node::{RetainedNode, RetainedTree};
-use crate::part_style::{IndicatorMotion, IndicatorShape, WidgetPartStyle};
+use crate::part_style::{IndicatorMotion, IndicatorShape, ResolvedParts};
 use crate::time::{ANIM_SCALE, AnimPool, AnimProp};
 use crate::view::{MotionState, NodeKind};
 
@@ -80,11 +80,13 @@ pub(super) fn paint_sliding_indicator(
         if part.indicator_transition != IndicatorMotion::Slide {
             continue;
         }
+        let active = part.for_state(super::node_visual_state(n, i as u16, ctx.focus));
+        let paint = active.as_ref().unwrap_or(part);
         let content_bounds = control_content(n, part, tree.text_cache(i)).bounds;
         tab_surface(
             n,
             tree.effects.get(i).composition,
-            part,
+            paint,
             content_bounds,
             root_bg,
             anims,
@@ -96,14 +98,7 @@ pub(super) fn paint_sliding_indicator(
             continue;
         }
         if n.props.checked() {
-            selected = Some((
-                part.indicator_color().unwrap_or(n.props.accent),
-                part.indicator_radius().unwrap_or(0),
-                n.clip_rect,
-                part,
-                i,
-                p,
-            ));
+            selected = Some((n.clip_rect, part, i, p));
         }
         let rect = part.indicator_layout().bounds(
             n.layout_rect,
@@ -119,7 +114,7 @@ pub(super) fn paint_sliding_indicator(
         }
         total += p;
     }
-    if let Some((color, radius, clip, selected_part, i, progress)) = selected
+    if let Some((clip, selected_part, i, progress)) = selected
         && total > 0
     {
         if selected_part.indicator_layout().shape == IndicatorShape::Invert {
@@ -129,6 +124,12 @@ pub(super) fn paint_sliding_indicator(
         let [x, y, w, h] = weighted.map(|v| v / total);
         let bounds = Rect::new(x as i32, y as i32, w as u32, h as u32);
         let owner = &tree.nodes[i];
+        let active = selected_part.for_state(super::node_visual_state(owner, i as u16, ctx.focus));
+        let selected_part = active.as_ref().unwrap_or(selected_part);
+        let color = selected_part
+            .indicator_color()
+            .unwrap_or(owner.props.accent);
+        let radius = selected_part.indicator_radius().unwrap_or(0);
         let focused = ctx.focus.focused_slot == Some(i as u16);
         let strip = BuiltinPaintCtx {
             node: owner,
@@ -206,7 +207,7 @@ pub(super) fn paint_sliding_invert_indicator(
     out: &mut CmdSink<'_>,
 ) -> Result<(), BuildError> {
     let (bar, anims) = (ctx.node, ctx.anims);
-    let mut selected: Option<(Rgb565, u8, &WidgetPartStyle, usize, &RetainedNode, Rect)> = None;
+    let mut selected: Option<(&ResolvedParts, usize, &RetainedNode, Rect)> = None;
     let mut out_weighted = [0i32; 4];
     let mut out_total = 0i32;
     let mut child = bar.first_child;
@@ -227,14 +228,7 @@ pub(super) fn paint_sliding_invert_indicator(
             part.indicator_inset().unwrap_or(0),
         );
         if n.props.checked() && part.indicator_layout().shape == IndicatorShape::Invert {
-            selected = Some((
-                part.indicator_color().unwrap_or(n.props.accent),
-                part.indicator_radius().unwrap_or(0),
-                part,
-                i,
-                n,
-                rect,
-            ));
+            selected = Some((part, i, n, rect));
         } else if !n.props.checked() {
             let p = selection_progress(n, anims);
             if p > 0 {
@@ -249,9 +243,15 @@ pub(super) fn paint_sliding_invert_indicator(
             }
         }
     }
-    let Some((color, radius, selected_part, i, owner, target)) = selected else {
+    let Some((selected_part, i, owner, target)) = selected else {
         return Ok(());
     };
+    let active = selected_part.for_state(super::node_visual_state(owner, i as u16, ctx.focus));
+    let selected_part = active.as_ref().unwrap_or(selected_part);
+    let color = selected_part
+        .indicator_color()
+        .unwrap_or(owner.props.accent);
+    let radius = selected_part.indicator_radius().unwrap_or(0);
     let raw_p = if owner.motion.state() == MotionState::Checked {
         anims
             .cached_value(owner.key, AnimProp::Style)
@@ -428,7 +428,7 @@ pub(super) fn paint_selection(
 fn tab_surface(
     node: &RetainedNode,
     composition: Option<&crate::composition::SurfaceComposition>,
-    part: &WidgetPartStyle,
+    part: &ResolvedParts,
     content_bounds: Rect,
     root_bg: Rgb565,
     anims: &AnimPool,

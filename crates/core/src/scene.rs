@@ -370,12 +370,26 @@ where
     }
 }
 
+/// Record theme construction demand even when a custom widget reads its defaults directly.
+#[doc(hidden)]
+#[inline]
+pub fn observe_theme_overrides(count: usize) {
+    #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
+    planning::THEME_PEAK.update(|peak| peak.max(count));
+    #[cfg(not(all(feature = "scene-planner", not(target_os = "none"))))]
+    let _ = count;
+}
+
 #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
 mod planning {
     use super::*;
     use crate::node::ScenePools;
     use crate::view::{App, DraftTree, NodeKind};
     use alloc::vec::Vec;
+    extern crate std;
+    std::thread_local! {
+        pub(super) static THEME_PEAK: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+    }
 
     /// Mixed-radix traversal of the alternatives encountered on this path.
     /// Nested selections may have completely different lengths on the next path.
@@ -469,7 +483,11 @@ mod planning {
             }
             out.extra_text = Some(0);
             out.choices = Some(&mut choices);
+            // The model may already contain properties resolved before A::view.
+            // Keep that construction peak as a floor, and isolate sibling plans.
+            let outer_peak = THEME_PEAK.get();
             let result = A::view(model).build(&mut out);
+            let theme_overrides = THEME_PEAK.replace(outer_peak);
             if viewport.is_none() && out.viewport_read.get() {
                 return Err(BuildError::ViewportRequired);
             }
@@ -492,8 +510,10 @@ mod planning {
             };
             let mut node_kinds_mask = 0u32;
             let mut content_icon_kinds = 0;
+            let mut part_states = choices.reserved_aux.part_states;
             let mut animation_tail = choices.reserved_aux.animation_tail;
             for (index, node) in draft.nodes[..current.nodes].iter().enumerate() {
+                part_states = part_states.max(usize::from(pools.part_styles.get(index).rule_count));
                 animation_tail |= node.motion.state() != crate::view::MotionState::None
                     && pools.part_styles.get(index).animation_tail;
                 let kind_bit = 1u32 << (node.kind as u8);
@@ -545,6 +565,10 @@ mod planning {
                 output_selectors: output_selectors | choices.reserved_aux.output_selectors,
                 ranges,
                 animation_tail,
+                part_states,
+                theme_overrides: Some(
+                    theme_overrides.max(choices.reserved_aux.theme_overrides.unwrap_or(0)),
+                ),
                 output_palette_kinds: output_palette_kinds
                     | choices.reserved_aux.output_palette_kinds,
                 effects: pools

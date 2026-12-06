@@ -3,7 +3,7 @@ use liuli::prelude::*;
 
 use crate::style::{ButtonVariant, Elevation, SurfaceSpec};
 use crate::theme::{Style, Theme};
-use crate::tokens::{ComponentParts, Density, EffectsConfig, Shape};
+use crate::tokens::{Density, EffectsConfig, Shape};
 use crate::{DialogKeys, DialogSpec, dialog, number_editor, selector, tabs, toast};
 
 #[inline]
@@ -105,17 +105,6 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
         f: impl FnOnce(&mut ThemedUi<'a, '_, '_>) -> R,
     ) -> R {
         let next = self.theme.with_shape(shape);
-        self.with_theme(next, f)
-    }
-
-    #[inline]
-    #[track_caller]
-    pub fn with_parts<R>(
-        &mut self,
-        parts: ComponentParts,
-        f: impl FnOnce(&mut ThemedUi<'a, '_, '_>) -> R,
-    ) -> R {
-        let next = self.theme.with_parts(parts);
         self.with_theme(next, f)
     }
 
@@ -407,10 +396,10 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
         label: impl Into<TextRef>,
         icon: IconKind,
         variant: ButtonVariant,
-        part: WidgetPartStyle,
+        part: Parts<Button>,
     ) -> Result<(), BuildError> {
         self.button(key, label, icon, variant)?;
-        self.ui.style_parts(key, part)
+        self.ui.style_parts(key, part.resolved())
     }
 
     #[track_caller]
@@ -511,10 +500,10 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
         &mut self,
         key: Key,
         checked: bool,
-        part: WidgetPartStyle,
+        part: Parts<Toggle>,
     ) -> Result<(), BuildError> {
         self.toggle(key, checked)?;
-        self.ui.style_parts(key, part)
+        self.ui.style_parts(key, part.resolved())
     }
 
     /// Standard labeled card row with a stretched text label and a trailing `Toggle`.
@@ -598,10 +587,10 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
         &mut self,
         key: Key,
         value: i16,
-        part: WidgetPartStyle,
+        part: Parts<Slider>,
     ) -> Result<(), BuildError> {
         self.slider(key, value)?;
-        self.ui.style_parts(key, part)
+        self.ui.style_parts(key, part.resolved())
     }
 
     #[track_caller]
@@ -614,10 +603,10 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
         &mut self,
         key: Key,
         value: i16,
-        part: WidgetPartStyle,
+        part: Parts<ProgressBar>,
     ) -> Result<(), BuildError> {
         self.progress_bar(key, value)?;
-        self.ui.style_parts(key, part)
+        self.ui.style_parts(key, part.resolved())
     }
 
     #[track_caller]
@@ -706,7 +695,11 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
     }
 
     #[inline]
-    pub fn style_parts(&mut self, key: Key, style: WidgetPartStyle) -> Result<(), BuildError> {
+    pub fn style_parts(
+        &mut self,
+        key: Key,
+        style: impl Into<ResolvedParts>,
+    ) -> Result<(), BuildError> {
         self.ui.style_parts(key, style)
     }
 

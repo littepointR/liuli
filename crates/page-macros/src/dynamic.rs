@@ -462,7 +462,6 @@ impl DynamicPage<'_> {
             ("proximity_hover", "set_proximity_hover"),
             ("edge_pan", "set_edge_pan"),
             ("surface", "decorate"),
-            ("part_overlay", "style_parts"),
             ("revision", "set_custom_rev"),
             ("custom_target", "set_custom_target"),
             ("layout_motion", "set_layout_motion"),

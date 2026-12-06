@@ -275,7 +275,9 @@ fn table_body<C: Copy + Into<TextRef>>(
             #[cfg(feature = "surfaces")]
             {
                 hdr_props = hdr_props.with_parts(
-                    WidgetPartStyle::new().with_corner_radii(CornerRadii::top(inner_r)),
+                    Row::parts()
+                        .background(PartStyle::new().corners(CornerRadii::top(inner_r)))
+                        .resolved(),
                 );
             }
         }
@@ -319,16 +321,23 @@ fn table_body<C: Copy + Into<TextRef>>(
             };
             #[cfg(feature = "output-routing")]
             let row_props = if binding.is_some() {
-                row_props.with_parts(WidgetPartStyle::new().with_checked_bg(theme.accent))
+                row_props.with_parts(
+                    Row::parts()
+                        .background(
+                            PartStyle::new()
+                                .on(VisualState::CHECKED, PartStyle::new().solid(theme.accent)),
+                        )
+                        .resolved(),
+                )
             } else {
                 row_props
             };
             #[cfg(feature = "surfaces")]
             let row_props = if ri + 1 == rows.len() && inner_r > 0 {
                 row_props.with_parts(
-                    row_props
-                        .parts
-                        .with_corner_radii(CornerRadii::bottom(inner_r)),
+                    Row::parts()
+                        .background(PartStyle::new().corners(CornerRadii::bottom(inner_r)))
+                        .resolved(),
                 )
             } else {
                 row_props
@@ -351,8 +360,14 @@ fn table_body<C: Copy + Into<TextRef>>(
                         .ellipsis(EllipsisMode::End);
                     #[cfg(feature = "output-routing")]
                     if let Some((table, values)) = binding {
-                        let props = props
-                            .with_parts(WidgetPartStyle::new().with_checked_fg(theme.on_accent));
+                        let props = props.with_parts(
+                            Label::parts()
+                                .content(PartStyle::new().on(
+                                    VisualState::CHECKED,
+                                    PartStyle::new().solid(theme.on_accent),
+                                ))
+                                .resolved(),
+                        );
                         r.output(key, props, values, table.cell)?;
                         continue;
                     }
@@ -450,29 +465,48 @@ pub fn gauge(
     spec: GaugeSpec<'static>,
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
-    let theme = theme.borrow();
+    styled_gauge(ui, key, spec, theme, Gauge::parts())
+}
+
+#[cfg_attr(feature = "output-routing", liuli::core::output::page_widget)]
+pub fn styled_gauge(
+    ui: &mut Children<'_, '_>,
+    key: Key,
+    spec: GaugeSpec<'static>,
+    theme: impl core::borrow::Borrow<Theme>,
+    parts: Parts<Gauge>,
+) -> Result<(), BuildError> {
+    ui.custom(key, gauge_props(spec, theme.borrow(), parts)?)
+}
+
+pub(crate) fn gauge_props(
+    spec: GaugeSpec<'static>,
+    theme: &Theme,
+    parts: Parts<Gauge>,
+) -> Result<NodeProps, BuildError> {
     if spec.min > spec.max {
         return Err(BuildError::InvalidRange);
     }
-    ui.custom(
-        key,
-        NodeProps {
-            series: spec.ticks,
-            geometry: Some(&spec.dial.0),
-            monochrome: Some(theme.is_monochrome()),
-            ..NodeProps::new()
-                .width(Length::Px(u32::from(spec.diameter)))
-                .height(Length::Px(u32::from(spec.diameter)))
-                .bg(theme.surface_alt)
-                .fg(theme.text)
-                .accent(theme.accent)
-                .font(theme.font())
-                .text(spec.label)
-                .range(spec.min, spec.max, 1)
-                .value(spec.value.clamp(spec.min, spec.max))
-                .state_motion(theme.motion.state(MotionState::Value, None))
-        },
-    )
+    Ok(NodeProps {
+        series: spec.ticks,
+        parts: theme
+            .parts
+            .resolve(crate::WidgetClass::GAUGE)
+            .merge(parts.resolved()),
+        geometry: Some(&spec.dial.0),
+        monochrome: Some(theme.is_monochrome()),
+        ..NodeProps::new()
+            .width(Length::Px(u32::from(spec.diameter)))
+            .height(Length::Px(u32::from(spec.diameter)))
+            .bg(theme.surface_alt)
+            .fg(theme.text)
+            .accent(theme.accent)
+            .font(theme.font())
+            .text(spec.label)
+            .range(spec.min, spec.max, 1)
+            .value(spec.value.clamp(spec.min, spec.max))
+            .state_motion(theme.motion.state(MotionState::Value, None))
+    })
 }
 
 /// Render a dial gauge with ticks, arc indicator, and needle.
@@ -488,29 +522,40 @@ pub fn paint_gauge(
     }
     let cx = (sz.width / 2) as i32;
     let cy = (sz.height / 2) as i32;
-    let stroke_w = (min_dim / 12).clamp(2, 8) as u8;
+    let stroke_w = canvas
+        .parts()
+        .track_thickness()
+        .unwrap_or((min_dim / 12).clamp(2, 8) as u8);
     let radius = ((min_dim / 2).saturating_sub(u32::from(stroke_w) + 2)).max(4) as u16;
-    let track = props
-        .bg()
+    let center = Point::new(cx, cy);
+    let track = canvas
+        .parts()
+        .track_color()
+        .or_else(|| props.bg())
         .unwrap_or_else(|| mix_rgb565(props.fg, Rgb565::new(0, 0, 0), 210));
+    let indicator = canvas.parts().indicator_color().unwrap_or(props.accent);
     let mono_track = canvas.is_monochrome()
-        || track == props.accent
-        || contrast_ratio_x10(track, props.accent) < 12;
+        || (canvas.parts().track_color().is_none() && contrast_ratio_x10(track, indicator) < 12);
 
     let angles = spec.dial.0.dial;
-    if mono_track {
-        canvas.circle(Point::new(cx, cy), radius, None, Some(props.fg), 1)?;
-    } else {
-        canvas.arc(
-            Point::new(cx, cy),
-            radius,
-            angles.start_deg(),
-            angles.sweep_deg(),
-            stroke_w,
-            true,
-            track,
-        )?;
-    }
+    canvas.part_disc(
+        WidgetPart::Background,
+        center,
+        (min_dim.saturating_sub(1) / 2) as u16,
+        canvas.parts().body_color(),
+        None,
+        0,
+    )?;
+    canvas.dial_band(
+        WidgetPart::Track,
+        center,
+        radius,
+        angles,
+        angles.sweep_deg(),
+        stroke_w,
+        track,
+        mono_track,
+    )?;
     let sweep = if props.has_state_motion() {
         angles.travel(canvas.state.anim_progress.clamp(0, 1000) as u16, 1000)
     } else {
@@ -518,17 +563,16 @@ pub fn paint_gauge(
         let rel = spec.value.clamp(spec.min, spec.max).abs_diff(spec.min);
         angles.travel(rel, span)
     };
-    if sweep != 0 {
-        canvas.arc(
-            Point::new(cx, cy),
-            radius,
-            angles.start_deg(),
-            sweep,
-            stroke_w,
-            true,
-            props.accent,
-        )?;
-    }
+    canvas.dial_band(
+        WidgetPart::Indicator,
+        center,
+        radius,
+        angles,
+        sweep,
+        stroke_w,
+        indicator,
+        false,
+    )?;
 
     let tick_count = spec.ticks.max(2);
     let r_out = i32::from(radius);

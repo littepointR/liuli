@@ -6,8 +6,8 @@ use crate::{ThemeVariant, with_font_id};
 use liuli::core::style_source::StyleSource;
 use liuli::prelude::*;
 use liuli_widgets::{
-    ColorScheme, ComponentParts, ElevationLevel, ElevationScale, InteractionStyle, Motion,
-    PartRule, Shape, Theme, WidgetClass, rgb8,
+    ColorScheme, ElevationLevel, ElevationScale, InteractionStyle, Motion, PartRule, Shape, Theme,
+    WidgetClass, rgb8,
 };
 
 pub const INDIGO_500: Rgb565 = rgb8(63, 81, 181);
@@ -173,65 +173,80 @@ pub static MD1_INPUT_PAINTER: PartPainter = PartPainter(paint_md1_underline_inpu
 
 /// Raised Material 1 button part style (quantum ink ripple + 2dp resting / 8dp press lift).
 #[inline]
-pub const fn raised_button_parts() -> WidgetPartStyle {
-    WidgetPartStyle::new().with_painter(Some(&MD1_INK_PAINTER))
+pub const fn raised_button_parts() -> Parts<Button> {
+    Button::parts().paint_with(&MD1_INK_PAINTER)
 }
 
 /// Floating-label underline input part style.
 #[inline]
-pub const fn input_parts() -> WidgetPartStyle {
-    WidgetPartStyle::new().with_painter(Some(&MD1_INPUT_PAINTER))
+pub const fn input_parts() -> Parts<TextField> {
+    TextField::parts().paint_with(&MD1_INPUT_PAINTER)
 }
 
 /// High-contrast MD1 toggle part style across Light & Dark themes.
 #[inline]
-pub const fn toggle_parts(variant: ThemeVariant) -> WidgetPartStyle {
+pub const fn toggle_parts(variant: ThemeVariant) -> Parts<Toggle> {
     if variant.is_dark() {
-        WidgetPartStyle::new()
-            .with_track_color(rgb8(56, 56, 62))
-            .with_track_border(rgb8(136, 136, 144), 1)
-            .with_knob_color(rgb8(245, 245, 245))
-            .with_knob_border(rgb8(180, 180, 188), 1)
-            .with_indicator_color(rgb8(88, 102, 180))
+        Toggle::parts()
+            .track(
+                PartStyle::new()
+                    .solid(rgb8(56, 56, 62))
+                    .border(rgb8(136, 136, 144), 1),
+            )
+            .knob(
+                PartStyle::new()
+                    .solid(rgb8(245, 245, 245))
+                    .border(rgb8(180, 180, 188), 1),
+            )
+            .indicator(PartStyle::new().solid(rgb8(88, 102, 180)))
     } else {
-        WidgetPartStyle::new()
-            .with_track_color(rgb8(130, 134, 142))
-            .with_track_border(rgb8(105, 108, 118), 1)
-            .with_knob_color(rgb8(255, 255, 255))
-            .with_knob_border(rgb8(120, 124, 132), 1)
+        Toggle::parts()
+            .track(
+                PartStyle::new()
+                    .solid(rgb8(130, 134, 142))
+                    .border(rgb8(105, 108, 118), 1),
+            )
+            .knob(
+                PartStyle::new()
+                    .solid(rgb8(255, 255, 255))
+                    .border(rgb8(120, 124, 132), 1),
+            )
     }
 }
 
 const MD1_RULES: &[PartRule] = &[
     PartRule {
         class: WidgetClass::NAV_ITEM,
-        parts: raised_button_parts(),
+        parts: raised_button_parts().resolved(),
     },
     PartRule {
         class: WidgetClass::MENU_ITEM,
-        parts: raised_button_parts(),
+        parts: raised_button_parts().resolved(),
     },
 ];
 
 /// Crisp 2dp MD1 tab indicator with quantum ink ripple.
 #[inline]
-pub const fn tab_parts(variant: ThemeVariant) -> WidgetPartStyle {
+pub const fn tab_parts(variant: ThemeVariant) -> Parts<Tab> {
     let color = if variant.is_dark() {
         PINK_A100
     } else {
         PINK_A200
     };
-    WidgetPartStyle::new()
-        .with_indicator_layout(IndicatorLayout {
-            shape: IndicatorShape::Bottom,
-            span: IndicatorSpan::Control,
-            thickness: 2,
-            edge_offset: 0,
-        })
-        .with_indicator_radius(0)
-        .with_indicator_motion(IndicatorMotion::Slide)
-        .with_indicator_color(color)
-        .with_painter(Some(&MD1_INK_PAINTER))
+    Tab::parts()
+        .indicator(
+            PartStyle::new()
+                .layout(IndicatorLayout {
+                    shape: IndicatorShape::Bottom,
+                    span: IndicatorSpan::Control,
+                    thickness: 2,
+                    edge_offset: 0,
+                })
+                .radius(0)
+                .motion(IndicatorMotion::Slide)
+                .solid(color),
+        )
+        .paint_with(&MD1_INK_PAINTER)
 }
 
 /// Dual-shadow MD1 surface with z-lift on press (`2dp -> 8dp`).
@@ -355,15 +370,15 @@ pub fn theme(variant: ThemeVariant, font: FontId) -> Theme {
     } else {
         rgb8(0, 0, 0)
     };
-    let parts = ComponentParts {
-        rules: MD1_RULES,
-        button: raised_button_parts(),
-        toggle: toggle_parts(variant),
-        tab: tab_parts(variant),
-        text_input: input_parts(),
-        ..ComponentParts::DEFAULT
-    };
-    let mut t = base
+    let parts = variant_defaults!(
+        variant,
+        |variant| raised_button_parts(),
+        toggle_parts(variant),
+        tab_parts(variant),
+        input_parts(),
+    )
+    .with_rules(MD1_RULES);
+    let mut t = Theme { parts, ..base }
         .with_shape(MD1_SHAPE)
         .with_elevations(elevations(variant))
         .with_shadows(true)
@@ -382,8 +397,7 @@ pub fn theme(variant: ThemeVariant, font: FontId) -> Theme {
         .with_motion(Motion {
             state_ms: 150,
             ..Motion::STANDARD
-        })
-        .with_parts(parts);
+        });
     t = with_font_id(t, font);
     t.source = StyleSource::with_schema("md1::theme", &Theme::TOKENS);
     t

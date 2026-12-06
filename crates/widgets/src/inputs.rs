@@ -460,7 +460,11 @@ impl DropdownState {
 
 pub(crate) fn dropdown_trigger(ui: &Children<'_, '_>, theme: &Theme) -> NodeProps {
     let mut props = NodeProps::from(theme.button(crate::ButtonVariant::Surface));
-    props.parts = props.parts.with_icon_min_width(136);
+    props.parts = props.parts.merge(
+        Button::parts()
+            .icon(PartStyle::new().min_width(136))
+            .resolved(),
+    );
     if let (Length::Px(height), Some(line)) = (props.height, ui.font_line_height(props.font)) {
         props.height = Length::Px(height.max(line.saturating_add(props.padding.vertical())));
     }

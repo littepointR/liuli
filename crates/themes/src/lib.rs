@@ -7,6 +7,26 @@
 //! Because this crate is a pure downstream consumer, none of these theme tokens,
 //! painters, or shape geometries affect the core `liuli` engine unless explicitly enabled.
 
+// Colors that depend only on light/dark polarity can live in flash. Only
+// seed-dependent or instance-dependent overrides belong in the copied Theme.
+macro_rules! variant_defaults {
+    ($polarity:expr, |$variant:ident| $($parts:expr),+ $(,)?) => {{
+        const DARK: liuli_widgets::ComponentParts = liuli_widgets::ComponentParts::from_defaults(&const {
+            let $variant = crate::ThemeVariant::Dark;
+            [$($parts.declaration()),+]
+        });
+        const LIGHT: liuli_widgets::ComponentParts = liuli_widgets::ComponentParts::from_defaults(&const {
+            let $variant = crate::ThemeVariant::Light;
+            [$($parts.declaration()),+]
+        });
+        if $polarity.is_dark() {
+            DARK
+        } else {
+            LIGHT
+        }
+    }};
+}
+
 pub mod fluent;
 pub mod ios;
 pub mod md1;

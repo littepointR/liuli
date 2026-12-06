@@ -122,6 +122,8 @@ impl CommandList {
                 hovered,
                 ..PaintState::default()
             };
+            let resolved = part.for_state(super::node_visual_state(&node, slot, focus));
+            let part = resolved.as_ref().unwrap_or(part);
             let ctx = BuiltinPaintCtx {
                 composition: None,
                 tree,
@@ -373,7 +375,7 @@ mod tests {
         });
         let mut tree = scene(NodeKind::Slider, NodeProps::new());
         tree.part_styles
-            .merge(1, WidgetPartStyle::new().with_painter(Some(&PAINTER)))
+            .merge(1, ResolvedParts::new().with_painter(Some(&PAINTER)))
             .unwrap();
         let mut list = paint(&tree, PaintFocusInfo::EMPTY);
         let before = list.as_slice().to_vec();
@@ -463,7 +465,7 @@ mod tests {
         tree.nodes[0].last_child = tree.nodes[1].next_sibling;
         for slot in [1, 2] {
             tree.part_styles
-                .merge(slot, WidgetPartStyle::new().with_painter(Some(&PAINTER)))
+                .merge(slot, ResolvedParts::new().with_painter(Some(&PAINTER)))
                 .unwrap();
         }
         let render = |tree: &RetainedTree| {

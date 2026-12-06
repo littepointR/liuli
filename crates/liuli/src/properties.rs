@@ -590,14 +590,19 @@ impl<F: TextMeasurer> Properties for Journal<'_, F> {
         let Some(slot) = self.slot(key, NodeKind::Slider)? else {
             return Ok(());
         };
+        let styled = self.tree.part_styles.get(slot).has_fills();
         #[cfg(all(feature = "output-routing", liuli_output_widget))]
-        if self.tree.nodes[slot].has_value_motion() && self.motion.is_some() {
+        if styled || self.tree.nodes[slot].has_value_motion() && self.motion.is_some() {
             self.next -= 1;
             return self.widget(
                 key,
                 NodeKind::Slider,
                 liuli_core::output::LeafUpdate::new().value(value),
             );
+        }
+        #[cfg(not(all(feature = "output-routing", liuli_output_widget)))]
+        if styled {
+            return Err(BuildError::Commands);
         }
         let node = &self.tree.nodes[slot];
         let bounds = self.tree.numeric_range(slot);
@@ -653,14 +658,19 @@ impl<F: TextMeasurer> Properties for Journal<'_, F> {
         let Some(slot) = self.slot(key, NodeKind::ProgressBar)? else {
             return Ok(());
         };
+        let styled = self.tree.part_styles.get(slot).has_fills();
         #[cfg(all(feature = "output-routing", liuli_output_widget))]
-        if self.tree.nodes[slot].has_value_motion() && self.motion.is_some() {
+        if styled || self.tree.nodes[slot].has_value_motion() && self.motion.is_some() {
             self.next -= 1;
             return self.widget(
                 key,
                 NodeKind::ProgressBar,
                 liuli_core::output::LeafUpdate::new().value(value),
             );
+        }
+        #[cfg(not(all(feature = "output-routing", liuli_output_widget)))]
+        if styled {
+            return Err(BuildError::Commands);
         }
         if self.tree.nodes[slot].props.value != value {
             let commands = self

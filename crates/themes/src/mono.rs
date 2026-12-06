@@ -23,8 +23,8 @@ pub use liuli_widgets::tokens::MONO_INPUT_PAINTER;
 
 /// Technical reticle frame part style for 1-bit monochrome text/numeric inputs.
 #[inline]
-pub const fn input_parts() -> WidgetPartStyle {
-    WidgetPartStyle::new().with_painter(Some(&MONO_INPUT_PAINTER))
+pub const fn input_parts() -> Parts<TextField> {
+    TextField::parts().paint_with(&MONO_INPUT_PAINTER)
 }
 
 /// Crisp 1-bit pixel drop-ledge surface (`blur = 0, opacity = 15`).
@@ -129,8 +129,7 @@ pub fn theme(variant: ThemeVariant, font: FontId) -> Theme {
         })
         .with_interaction(InteractionStyle::MONO)
         .with_effects(EffectsConfig::MONO)
-        .with_motion(Motion::MONO)
-        .with_parts(ComponentParts::mono_const(dark));
+        .with_motion(Motion::MONO);
     t = with_font_id(t, font);
     t.source = StyleSource::with_schema("mono::theme", &Theme::TOKENS);
     t

@@ -20,6 +20,13 @@ pub fn fields(c: &Compiler<'_>, value: &Expr) -> Vec<Ident> {
 }
 
 pub fn extension(c: &Compiler<'_>, n: &Node, prop: &Ident, value: &Expr) -> bool {
+    if prop == "value"
+        && (n.kind == "Slider" || n.kind == "ProgressBar")
+        && n.props.contains_key("parts")
+        && !fields(c, value).is_empty()
+    {
+        return true;
+    }
     if n.kind == "Slider"
         && (prop == "track"
             || prop == "text"
@@ -84,6 +91,14 @@ pub fn extension(c: &Compiler<'_>, n: &Node, prop: &Ident, value: &Expr) -> bool
         | "series" => true,
         _ => false,
     }
+}
+
+pub fn parts_marker(core: &Tokens, name: &Ident) -> Option<Tokens> {
+    Some(match name.to_string().as_str() {
+        "Slider" | "Label" | "Button" | "Column" | "Root" => quote!(#core::props::#name),
+        "Row" | "ProgressBar" | "Tab" | "Toggle" | "Sparkline" => quote!(#core::part_style::#name),
+        _ => return None,
+    })
 }
 
 pub fn length(core: &Tokens, value: &Expr) -> Tokens {
@@ -223,6 +238,15 @@ pub fn finish(c: &Compiler<'_>, n: &Node, node: Tokens, typed: bool) -> Result<T
             "samples" => {
                 Some(quote!(&const { #core::output!(samples(#kind), [#(#sources),*], #value) }))
             }
+            "value"
+                if (name == "Slider" || name == "ProgressBar")
+                    && n.props.contains_key("parts")
+                    && !names.is_empty() =>
+            {
+                Some(
+                    quote!(&const { #core::output!(widget(#kind), [#(#sources),*], #core::output::LeafUpdate::new().value(#value)) }),
+                )
+            }
             "value" if name == "Slider" && !n.props.contains_key("track") && !names.is_empty() => {
                 Some(c.binding(name, prop, value)?)
             }
@@ -349,7 +373,13 @@ pub fn finish(c: &Compiler<'_>, n: &Node, node: Tokens, typed: bool) -> Result<T
             "padding" if matches!(value, Expr::Lit(_)) => {
                 quote!(*p = p.padding(#core::view::EdgeInsets::all(#value));)
             }
-            "parts" => quote!(*p = p.with_parts(#value);),
+            "parts" => {
+                let Some(marker) = parts_marker(core, name) else {
+                    literals.extend(quote!(*p = p.with_parts(#value);));
+                    continue;
+                };
+                quote!({ let parts: #core::part_style::Parts<#marker> = #value; *p = p.with_parts(parts.resolved()); })
+            }
             "tab_layout" if name == "TabBar" => quote!(*p = p.tab_layout(#value);),
             "active_tab" if name == "TabPanel" => quote!(*p = p.active_tab(#value);),
             "bg"

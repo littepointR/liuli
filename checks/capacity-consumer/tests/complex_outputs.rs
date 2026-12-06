@@ -893,14 +893,18 @@ impl App for NarrowTabs {
                 SELECTED[2].when_key_changes(SelectionInput::Index.source(), changed),
                 SELECTED[3].when_key_changes(SelectionInput::Index.source(), changed),
             ];
-            let parts = WidgetPartStyle::new()
-                .with_indicator_layout(IndicatorLayout {
-                    shape: IndicatorShape::Fill,
-                    span: IndicatorSpan::Control,
-                    thickness: 0,
-                    edge_offset: 2,
-                })
-                .with_indicator_motion(IndicatorMotion::Slide);
+            let parts = Tab::parts()
+                .indicator(
+                    PartStyle::new()
+                        .layout(IndicatorLayout {
+                            shape: IndicatorShape::Fill,
+                            span: IndicatorSpan::Control,
+                            thickness: 0,
+                            edge_offset: 2,
+                        })
+                        .motion(IndicatorMotion::Slide),
+                )
+                .resolved();
             out.root(Key(1), Props::new(), |ui| {
                 ui.tab_bar(
                     Key(2),

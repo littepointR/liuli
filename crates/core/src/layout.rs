@@ -4040,7 +4040,7 @@ pub fn compute_text_origin(tree: &RetainedTree, key: crate::view::Key) -> Option
 
 pub(crate) fn label_boxes(
     node: &RetainedNode,
-    part: &crate::part_style::WidgetPartStyle,
+    part: &crate::part_style::ResolvedParts,
     outer: Rect,
 ) -> (Option<Rect>, Rect) {
     let pad = node.props.padding;
@@ -4117,7 +4117,7 @@ pub fn refresh_node_ink_rect(node: &mut RetainedNode, cache: &TextCache) {
     refresh_node_ink_rect_with(
         node,
         cache,
-        &crate::part_style::WidgetPartStyle::ZERO,
+        &crate::part_style::ResolvedParts::ZERO,
         &crate::effects::SurfaceStyle::FLAT,
         0,
     );
@@ -4125,7 +4125,7 @@ pub fn refresh_node_ink_rect(node: &mut RetainedNode, cache: &TextCache) {
 pub(crate) fn refresh_node_ink_rect_with(
     node: &mut RetainedNode,
     cache: &TextCache,
-    part: &crate::part_style::WidgetPartStyle,
+    part: &crate::part_style::ResolvedParts,
     style: &crate::effects::SurfaceStyle,
     paint_overflow: u8,
 ) {

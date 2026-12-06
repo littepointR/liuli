@@ -225,105 +225,119 @@ pub static FLUENT_CONTROL_LIGHT_PAINTER: PartPainter = PartPainter(paint_fluent_
 pub static FLUENT_CONTROL_DARK_PAINTER: PartPainter = PartPainter(paint_fluent_control_dark);
 
 #[inline]
-pub const fn reveal_button_parts_for(variant: ThemeVariant) -> WidgetPartStyle {
+pub const fn reveal_button_parts_for(variant: ThemeVariant) -> Parts<Button> {
     let painter = if variant.is_dark() {
         &FLUENT_REVEAL_DARK_PAINTER
     } else {
         &FLUENT_REVEAL_LIGHT_PAINTER
     };
-    WidgetPartStyle::new().with_painter(Some(painter))
+    Button::parts().paint_with(painter)
 }
 
 #[inline]
-pub const fn reveal_button_parts() -> WidgetPartStyle {
+pub const fn reveal_button_parts() -> Parts<Button> {
     reveal_button_parts_for(ThemeVariant::Light)
 }
 
 /// Fluent 2 navigation/list row part style (`3px x 16px` vertical accent pill when selected + Reveal hover).
 #[inline]
-pub const fn nav_item_parts(variant: ThemeVariant) -> WidgetPartStyle {
+pub const fn nav_item_parts(variant: ThemeVariant) -> Parts<Button> {
     let painter = if variant.is_dark() {
         &FLUENT_NAV_ITEM_DARK_PAINTER
     } else {
         &FLUENT_NAV_ITEM_LIGHT_PAINTER
     };
-    WidgetPartStyle::new().with_painter(Some(painter))
+    Button::parts().paint_with(painter)
 }
 
 #[inline]
-pub const fn top_lit_control_parts_for(variant: ThemeVariant) -> WidgetPartStyle {
+pub const fn top_lit_control_parts_for(variant: ThemeVariant) -> Parts<TextField> {
     let painter = if variant.is_dark() {
         &FLUENT_CONTROL_DARK_PAINTER
     } else {
         &FLUENT_CONTROL_LIGHT_PAINTER
     };
-    WidgetPartStyle::new().with_painter(Some(painter))
+    TextField::parts().paint_with(painter)
 }
 
 #[inline]
-pub const fn top_lit_control_parts() -> WidgetPartStyle {
+pub const fn top_lit_control_parts() -> Parts<TextField> {
     top_lit_control_parts_for(ThemeVariant::Light)
 }
 
 /// Fluent 2 3px inset rounded pill tab indicator.
 #[inline]
-pub const fn tab_parts(variant: ThemeVariant) -> WidgetPartStyle {
+pub const fn tab_parts(variant: ThemeVariant) -> Parts<Tab> {
     let color = if variant.is_dark() {
         FLUENT_BLUE_DARK
     } else {
         FLUENT_BLUE_LIGHT
     };
-    WidgetPartStyle::new()
-        .with_indicator_layout(IndicatorLayout {
-            shape: IndicatorShape::Bottom,
-            span: IndicatorSpan::Content,
-            thickness: 3,
-            edge_offset: 0,
-        })
-        .with_indicator_inset(4)
-        .with_indicator_radius(2)
-        .with_indicator_motion(IndicatorMotion::Slide)
-        .with_indicator_color(color)
+    Tab::parts().indicator(
+        PartStyle::new()
+            .layout(IndicatorLayout {
+                shape: IndicatorShape::Bottom,
+                span: IndicatorSpan::Content,
+                thickness: 3,
+                edge_offset: 0,
+            })
+            .inset(4)
+            .radius(2)
+            .motion(IndicatorMotion::Slide)
+            .solid(color),
+    )
 }
 
 /// High-contrast Fluent 2 toggle part style across Light & Dark themes.
 #[inline]
-pub const fn toggle_parts(variant: ThemeVariant) -> WidgetPartStyle {
+pub const fn toggle_parts(variant: ThemeVariant) -> Parts<Toggle> {
     if variant.is_dark() {
-        WidgetPartStyle::new()
-            .with_track_color(rgb8(54, 54, 60))
-            .with_track_border(rgb8(150, 152, 160), 1)
-            .with_knob_color(rgb8(245, 245, 245))
-            .with_knob_border(rgb8(184, 186, 192), 1)
-            .with_indicator_color(rgb8(0, 120, 212))
+        Toggle::parts()
+            .track(
+                PartStyle::new()
+                    .solid(rgb8(54, 54, 60))
+                    .border(rgb8(150, 152, 160), 1),
+            )
+            .knob(
+                PartStyle::new()
+                    .solid(rgb8(245, 245, 245))
+                    .border(rgb8(184, 186, 192), 1),
+            )
+            .indicator(PartStyle::new().solid(rgb8(0, 120, 212)))
     } else {
-        WidgetPartStyle::new()
-            .with_track_color(rgb8(130, 132, 138))
-            .with_track_border(rgb8(98, 100, 108), 1)
-            .with_knob_color(rgb8(255, 255, 255))
-            .with_knob_border(rgb8(116, 118, 124), 1)
+        Toggle::parts()
+            .track(
+                PartStyle::new()
+                    .solid(rgb8(130, 132, 138))
+                    .border(rgb8(98, 100, 108), 1),
+            )
+            .knob(
+                PartStyle::new()
+                    .solid(rgb8(255, 255, 255))
+                    .border(rgb8(116, 118, 124), 1),
+            )
     }
 }
 
 const FLUENT_LIGHT_RULES: &[PartRule] = &[
     PartRule {
         class: WidgetClass::NAV_ITEM,
-        parts: nav_item_parts(ThemeVariant::Light),
+        parts: nav_item_parts(ThemeVariant::Light).resolved(),
     },
     PartRule {
         class: WidgetClass::MENU_ITEM,
-        parts: nav_item_parts(ThemeVariant::Light),
+        parts: nav_item_parts(ThemeVariant::Light).resolved(),
     },
 ];
 
 const FLUENT_DARK_RULES: &[PartRule] = &[
     PartRule {
         class: WidgetClass::NAV_ITEM,
-        parts: nav_item_parts(ThemeVariant::Dark),
+        parts: nav_item_parts(ThemeVariant::Dark).resolved(),
     },
     PartRule {
         class: WidgetClass::MENU_ITEM,
-        parts: nav_item_parts(ThemeVariant::Dark),
+        parts: nav_item_parts(ThemeVariant::Dark).resolved(),
     },
 ];
 
@@ -373,24 +387,24 @@ pub fn theme(variant: ThemeVariant, font: FontId) -> Theme {
                 border_width: 1,
             })
     };
-    let parts = liuli_widgets::ComponentParts {
-        rules: if variant.is_dark() {
-            FLUENT_DARK_RULES
-        } else {
-            FLUENT_LIGHT_RULES
-        },
-        button: reveal_button_parts_for(variant),
-        toggle: toggle_parts(variant),
-        tab: tab_parts(variant),
-        text_input: top_lit_control_parts_for(variant),
-        ..liuli_widgets::ComponentParts::DEFAULT
-    };
+    let parts = variant_defaults!(
+        variant,
+        |variant| reveal_button_parts_for(variant),
+        toggle_parts(variant),
+        tab_parts(variant),
+        top_lit_control_parts_for(variant),
+    )
+    .with_rules(if variant.is_dark() {
+        FLUENT_DARK_RULES
+    } else {
+        FLUENT_LIGHT_RULES
+    });
     let ink = if variant.is_dark() {
         rgb8(255, 255, 255)
     } else {
         rgb8(0, 0, 0)
     };
-    let mut t = base
+    let mut t = Theme { parts, ..base }
         .with_shape(FLUENT_SHAPE)
         .with_shadows(false)
         .with_press_depth(false)
@@ -409,8 +423,7 @@ pub fn theme(variant: ThemeVariant, font: FontId) -> Theme {
         .with_motion(Motion {
             state_ms: 150,
             ..Motion::STANDARD
-        })
-        .with_parts(parts);
+        });
     t = with_font_id(t, font);
     t.source = StyleSource::with_schema("fluent::theme", &Theme::TOKENS);
     t

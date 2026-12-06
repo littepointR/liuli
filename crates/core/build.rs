@@ -124,6 +124,8 @@ fn main() {
         ("MAX_OUTPUT_SOURCES", if host_tools { 32 } else { 4 }, 0, 32),
         ("MAX_SPARKLINES", 2, 0, 254),
         ("MAX_SPARKLINE_SAMPLES", 32, 1, 255),
+        ("MAX_THEME_OVERRIDES", 13, 0, 13),
+        ("MAX_PART_STATES", 6, 0, 54),
         ("MAX_PART_STYLES", 12, 0, 254),
         ("MAX_LAYOUT_EXTRAS", max_layout_extras_default, 0, 254),
         ("MAX_EFFECTS", 8, 0, 254),

@@ -6,6 +6,9 @@ name = "planned-product"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+part-fills = ["liuli/surfaces"]
+
 [dependencies]
 liuli = { version = "=1.0.0", path = "../../crates/liuli", features = ["part-painters"] }
 liuli-widgets = { version = "=1.0.0", path = "../../crates/widgets" }

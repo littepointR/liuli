@@ -629,7 +629,7 @@ fn build_txt(
                     width: Fill; height: Content;
                     Custom(KEY_TXT_BOX) {
                         props: liuli_widgets::ime::text_box_props(t).checked(m.kbd_open);
-                        output: &TEXTBOX; part_overlay: mono::input_parts();
+                        output: &TEXTBOX; parts: mono::input_parts().resolved();
                     }
                 }
                 Button(KEY_TXT_KBD_BTN) {

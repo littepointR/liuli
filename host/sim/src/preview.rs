@@ -726,15 +726,15 @@ fn handle_connection(
                     chain.push(format!(
                         "  selected={} title={:?} indicator={:?} motion={:?} indicator_color={:?} inset={} radius={} divider_height={}",
                         node.props.checked(),
-                        tree.text_str(node.props.text()), part_style.indicator_layout(), part_style.indicator_transition,
+                        tree.text_str(node.props.text()), part_style.indicator_layout(), part_style.indicator_motion(),
                         part_style.indicator_color().unwrap_or(node.props.accent), part_style.indicator_inset().unwrap_or(0),
                         part_style.indicator_radius().unwrap_or(0), part_style.track_thickness().unwrap_or(1)
                     ));
                 }
                 if !part_style.is_empty() || part_style.has_painter() {
                     chain.push(format!(
-                        "  part_style present=0x{:08x} painter={} indicator={:?} corners={:?}",
-                        part_style.present,
+                        "  part_style state_rules={} painter={} indicator={:?} corners={:?}",
+                        part_style.state_rule_count(),
                         part_style.has_painter(),
                         part_style.indicator_layout(),
                         part_style.corner_radii(),

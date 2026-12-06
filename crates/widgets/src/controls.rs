@@ -107,32 +107,52 @@ pub fn paint_arc_slider(
     if min_dim < 4 {
         return Ok(());
     }
-    let stroke_w = (min_dim / 9).clamp(3, 10) as u8;
+    let stroke_w = canvas
+        .parts()
+        .track_thickness()
+        .unwrap_or((min_dim / 9).clamp(3, 10) as u8);
     let cx = body.x.saturating_add_unsigned(body.w / 2);
     let cy = body.y.saturating_add_unsigned(body.h / 2);
-    let radius = ((min_dim / 2).saturating_sub(u32::from(stroke_w) / 2 + 2)).max(2) as u16;
-    let track_col = props
-        .bg()
+    let knob_size = canvas.parts().knob_size().map(|(w, h)| {
+        (
+            u32::from(w.max(2)).min(min_dim),
+            u32::from(h.max(2)).min(min_dim),
+        )
+    });
+    let margin = knob_size.map_or(0, |(w, h)| w.max(h).div_ceil(2));
+    let radius = (min_dim / 2)
+        .saturating_sub(margin.max(u32::from(stroke_w) / 2 + 2))
+        .max(if knob_size.is_some() { 0 } else { 2 }) as u16;
+    let center = Point::new(cx, cy);
+    let track_col = canvas
+        .parts()
+        .track_color()
+        .or_else(|| props.bg())
         .unwrap_or_else(|| mix_rgb565(props.fg, Rgb565::new(0, 0, 0), 210));
+    let indicator = canvas.parts().indicator_color().unwrap_or(props.accent);
     let mono_track = canvas.is_monochrome()
-        || track_col == props.accent
-        || contrast_ratio_x10(track_col, props.accent) < 12;
+        || (canvas.parts().track_color().is_none()
+            && contrast_ratio_x10(track_col, indicator) < 12);
 
     let angles = props.geometry.map_or(DialAngles::DEFAULT, |g| g.dial);
-    if mono_track {
-        // On 1-bit displays where track surface equals arc ink, render crisp outline ticks instead.
-        canvas.circle(Point::new(cx, cy), radius, None, Some(props.fg), 1)?;
-    } else {
-        canvas.arc(
-            Point::new(cx, cy),
-            radius,
-            angles.start_deg(),
-            angles.sweep_deg(),
-            stroke_w,
-            true,
-            track_col,
-        )?;
-    }
+    canvas.part_disc(
+        WidgetPart::Background,
+        center,
+        (min_dim.saturating_sub(1) / 2) as u16,
+        canvas.parts().body_color(),
+        None,
+        0,
+    )?;
+    canvas.dial_band(
+        WidgetPart::Track,
+        center,
+        radius,
+        angles,
+        angles.sweep_deg(),
+        stroke_w,
+        track_col,
+        mono_track,
+    )?;
 
     let sweep = if props.has_state_motion() {
         angles.travel(state.anim_progress.clamp(0, 1000) as u16, 1000)
@@ -142,17 +162,16 @@ pub fn paint_arc_slider(
             props.max.abs_diff(props.min),
         )
     };
-    if sweep != 0 {
-        canvas.arc(
-            Point::new(cx, cy),
-            radius,
-            angles.start_deg(),
-            sweep,
-            stroke_w,
-            true,
-            props.accent,
-        )?;
-    }
+    canvas.dial_band(
+        WidgetPart::Indicator,
+        center,
+        radius,
+        angles,
+        sweep,
+        stroke_w,
+        indicator,
+        false,
+    )?;
 
     let angle_deg = i32::from(angles.start_deg()) + i32::from(sweep);
     let (sin_q12, cos_q12) = sin_cos_q12(angle_deg);
@@ -163,28 +182,48 @@ pub fn paint_arc_slider(
     let dot_col = if state.editing {
         props.focus_color
     } else {
-        props.fg
+        canvas.foreground()
     };
     let cutout = props.bg().unwrap_or(props.accent);
-    canvas.circle(
-        Point::new(dot_x, dot_y),
-        if is_mono && state.editing {
-            dot_r.saturating_add(1)
-        } else {
-            dot_r
-        },
-        Some(if is_mono && state.editing {
-            cutout
-        } else {
-            dot_col
-        }),
-        Some(if is_mono && state.editing {
-            dot_col
-        } else {
-            cutout
-        }),
-        if is_mono && state.editing { 2 } else { 1 },
-    )?;
+    let mono_edit = is_mono && state.editing;
+    let color = Some(if mono_edit {
+        cutout
+    } else {
+        canvas.parts().knob_color().unwrap_or(dot_col)
+    });
+    let border = Some(if mono_edit {
+        dot_col
+    } else {
+        canvas.parts().knob_border_color().unwrap_or(cutout)
+    });
+    let width = if mono_edit {
+        2
+    } else {
+        canvas.parts().knob_border_width().unwrap_or(1)
+    };
+    if let Some((w, h)) = knob_size {
+        let bounds = Rect::new(dot_x - (w / 2) as i32, dot_y - (h / 2) as i32, w, h);
+        canvas.part_rect(
+            WidgetPart::Knob,
+            bounds,
+            canvas
+                .parts()
+                .knob_radius()
+                .unwrap_or(w.min(h).div_ceil(2) as u8),
+            color,
+            border,
+            width,
+        )?;
+    } else {
+        canvas.part_disc(
+            WidgetPart::Knob,
+            Point::new(dot_x, dot_y),
+            dot_r + u16::from(mono_edit),
+            color,
+            border,
+            width,
+        )?;
+    }
 
     if !matches!(props.text(), TextRef::Static("")) {
         let text_h = canvas.line_height(props.font()).min(size.height);

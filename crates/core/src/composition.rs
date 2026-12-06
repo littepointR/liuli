@@ -447,7 +447,7 @@ pub enum PartBounds {
     ToggleTrack,
 }
 impl PartBounds {
-    pub fn resolve(self, rect: Rect, parts: &crate::part_style::WidgetPartStyle) -> Rect {
+    pub fn resolve(self, rect: Rect, parts: &crate::part_style::ResolvedParts) -> Rect {
         match self {
             Self::Inset(i) => {
                 rect.inset(i.left.into(), i.top.into(), i.right.into(), i.bottom.into())

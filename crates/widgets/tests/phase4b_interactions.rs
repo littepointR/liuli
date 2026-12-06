@@ -1152,7 +1152,7 @@ fn marquee_charts_qr_formrow_wizard_and_collapsing_header() {
 #[test]
 fn r2_themed_ui_proximity_hover_and_wizard_steps_keypad_actions() {
     use core::sync::atomic::{AtomicBool, Ordering};
-    use liuli_widgets::{ButtonVariant, ComponentParts, InteractionStyle};
+    use liuli_widgets::{ButtonVariant, InteractionStyle};
 
     static SAW_PROXIMITY_HOVER: AtomicBool = AtomicBool::new(false);
     SAW_PROXIMITY_HOVER.store(false, Ordering::SeqCst);
@@ -1185,12 +1185,12 @@ fn r2_themed_ui_proximity_hover_and_wizard_steps_keypad_actions() {
             Some(action)
         }
         fn view(step: &u8) -> impl Scene {
-            let theme = Theme::DARK
-                .with_interaction(InteractionStyle::DARK.with_proximity_radius(60))
-                .with_parts(
-                    ComponentParts::DEFAULT
-                        .with_button(WidgetPartStyle::new().with_painter(Some(&PROX_PAINTER))),
-                );
+            let theme = Theme {
+                parts: Theme::DARK
+                    .parts
+                    .merge(Button::parts().paint_with(&PROX_PAINTER)),
+                ..Theme::DARK.with_interaction(InteractionStyle::DARK.with_proximity_radius(60))
+            };
             let s = *step;
             layout(
                 Key(1),
