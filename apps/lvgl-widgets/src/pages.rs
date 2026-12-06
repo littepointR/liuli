@@ -418,6 +418,7 @@ fn shop(
         "Out of stock",
     ];
     page! { children(ui.raw()) {
+        values: values;
         Column(Key(280)) {
             props: card(t).into(); monochrome: t.is_monochrome();
             Label(Key(281)) { props: t.title(); text: locale.text("Monthly summary").into(); }
