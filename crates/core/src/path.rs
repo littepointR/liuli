@@ -208,6 +208,57 @@ impl<'a> Iterator for EdgeIter<'a> {
 }
 
 impl Path<'_> {
+    /// A conservative fully filled horizontal interval common to every scanline
+    /// from `top` through `bottom` (inclusive). Empty if the centre is outside
+    /// or an edge might cross it. Works for holes and either winding rule.
+    pub fn opaque_span(
+        self,
+        rect: Rect,
+        top: i32,
+        bottom: i32,
+        rule: FillRule,
+    ) -> core::ops::Range<i32> {
+        if rect.is_empty() || top < rect.y || bottom < top || i64::from(bottom) >= rect.bottom64() {
+            return 0..0;
+        }
+        let first = sample(top, rect.y, rect.h, 1);
+        let last = sample(bottom, rect.y, rect.h, 3);
+        let (mut left, mut right) = (0, 1024u16);
+        let mut winding = 0;
+        for edge in self.edges {
+            let (ax, ay) = edge.from;
+            let (bx, by) = edge.to();
+            let ymin = 4 * i32::from(ay.min(by));
+            let ymax = 4 * i32::from(ay.max(by));
+            if ymin > last || ymax < first {
+                continue;
+            }
+            if ax.max(bx) < 512 {
+                left = left.max(ax.max(bx));
+            } else if ax.min(bx) > 512 {
+                right = right.min(ax.min(bx));
+                // Path can also be a borrowed slice of prepared edges. Do not
+                // assume entering and leaving edges are paired at a vertex.
+                if ay != by && ((first < ymin && ymin <= last) || (first < ymax && ymax <= last)) {
+                    return 0..0;
+                }
+                if ymin <= first && first < ymax {
+                    winding += if by > ay { 1 } else { -1 };
+                }
+            } else {
+                return 0..0;
+            }
+        }
+        if winding == 0 || (rule == FillRule::EvenOdd && winding % 2 == 0) {
+            return 0..0;
+        }
+        // Round towards the interior. Includes a sample on a left edge, but
+        // never one on a right edge (the same half-open rule as coverage_span).
+        let x0 = (u64::from(left) * u64::from(rect.w)).div_ceil(1024);
+        let x1 = u64::from(right) * u64::from(rect.w) / 1024;
+        rect.x.saturating_add_unsigned(x0 as u32)..rect.x.saturating_add_unsigned(x1 as u32)
+    }
+
     pub fn contains(self, rect: Rect, p: Point, rule: FillRule) -> bool {
         rect.contains_point(p)
             && contains(
@@ -619,6 +670,16 @@ mod tests {
                         assert_eq!(span[dx], expected, "y={y} dx={dx} paint={paint:?}");
                     }
                     if let PathPaint::Fill(rule) = paint {
+                        for top in [y, y - 3] {
+                            for x in p.opaque_span(rect, top, y, rule) {
+                                assert!((top..=y).all(|row| coverage(
+                                    p.edges.iter(),
+                                    rect,
+                                    Point::new(x, row),
+                                    paint
+                                ) == 15));
+                            }
+                        }
                         for (x0, x1) in [
                             (rect.x, rect.x + rect.w as i32 - 1),
                             (rect.x + 12, rect.x + 70),
@@ -647,6 +708,63 @@ mod tests {
                                     assert!(fast, "expected opaque scanline at y={y}");
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn opaque_span_respects_holes_and_open_edge_slices_across_rows() {
+        use PathVerb::*;
+        let rings = PreparedPath::<8>::prepare(
+            &[
+                Move(0, 0),
+                Line(1024, 0),
+                Line(1024, 1024),
+                Line(0, 1024),
+                Close,
+                Move(320, 300),
+                Line(704, 300),
+                Line(704, 724),
+                Line(320, 724),
+                Close,
+            ],
+            1,
+        )
+        .unwrap();
+        let rect = Rect::new(-29, 11, 85, 49);
+        let whole = rings.path();
+        assert!(
+            !whole
+                .opaque_span(rect, 30, 33, FillRule::NonZero)
+                .is_empty()
+        );
+        assert!(
+            whole
+                .opaque_span(rect, 30, 33, FillRule::EvenOdd)
+                .is_empty()
+        );
+        for path in [
+            whole,
+            Path {
+                edges: &whole.edges[5..6],
+            },
+        ] {
+            for rule in [FillRule::NonZero, FillRule::EvenOdd] {
+                for top in 10..60 {
+                    for x in path.opaque_span(rect, top, top + 7, rule) {
+                        for y in top..=top + 7 {
+                            assert_eq!(
+                                coverage(
+                                    path.edges.iter(),
+                                    rect,
+                                    Point::new(x, y),
+                                    PathPaint::Fill(rule)
+                                ),
+                                15
+                            );
                         }
                     }
                 }

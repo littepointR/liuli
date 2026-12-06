@@ -52,11 +52,15 @@ fn circle_contains_rel(diameter: u32, rx: u32, ry: u32) -> bool {
     let center_2x = (diameter - 1) as i32;
     let dx = 2 * rx as i32 - center_2x;
     let dy = 2 * ry as i32 - center_2x;
+    if diameter > 32767 {
+        return i64::from(dx) * i64::from(dx) + i64::from(dy) * i64::from(dy)
+            < i64::from(diameter) * i64::from(diameter);
+    }
     ((dx * dx + dy * dy) as u32) < circle_threshold(diameter)
 }
 
 /// Inset of the two equal corners at this distance from the nearest horizontal edge.
-fn corner_inset(radius: u32, edge_y: u32) -> u32 {
+pub(crate) fn corner_inset(radius: u32, edge_y: u32) -> u32 {
     if edge_y >= radius {
         return 0;
     }
@@ -625,6 +629,24 @@ fn render_range<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::
         clear,
     )
 }
+// Conservative fully covered interval. Only the corner squares need antialiased coverage.
+fn opaque_round_span(rect: Rect, radius: u32, y: i32) -> (i32, i32) {
+    if y < rect.y || i64::from(y) >= rect.bottom64() {
+        return (rect.x, rect.x);
+    }
+    let inset = if y < rect.y.saturating_add_unsigned(radius)
+        || i64::from(y) >= rect.bottom64() - i64::from(radius)
+    {
+        radius
+    } else {
+        0
+    };
+    (
+        rect.x.saturating_add_unsigned(inset),
+        rect.x.saturating_add_unsigned(rect.w.saturating_sub(inset)),
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn paint_range<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::DrawAccel>(
     target: &mut BandTarget<'_>,
@@ -691,6 +713,10 @@ fn paint_range<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::D
         let area = rect.intersect(clip).intersect(band_rect);
         let full_area = rect.intersect(clip);
         let group_end = usize::from(end).clamp(next + 1, range.end);
+        if area.is_empty() {
+            cursor = group_end;
+            continue;
+        }
         let rect_contains = |outer: Rect, inner: Rect| -> bool {
             !outer.is_empty()
                 && inner.x >= outer.x
@@ -698,10 +724,8 @@ fn paint_range<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::D
                 && inner.right64() <= outer.right64()
                 && inner.bottom64() <= outer.bottom64()
         };
-        let opaque_bg = if !full_area.is_empty()
-            && !target.has_alpha()
+        let opaque_bg = if !target.has_alpha()
             && next + 1 < group_end
-            && next_mask(cmds, next + 1, group_end) == group_end
             && cmds.cmds[next + 1..group_end].iter().all(|c| {
                 !matches!(
                     c,
@@ -749,41 +773,39 @@ fn paint_range<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::D
         };
         let direct_mask = if let Some((slot, composition, radius)) = mask_info
             && matches!(composition.mask, liuli_core::composition::Mask::Opaque)
-            && opaque_bg.is_some_and(|(_, cr)| cr == 0)
+            && let Some(bg) = opaque_bg
         {
             Some((
                 liuli_core::composition::body_outline(resources.geometry(slot), Some(composition)),
                 composition.clip_content,
                 radius,
+                bg,
             ))
         } else {
             None
         };
-        let row_direct = |y: i32| -> bool {
-            let Some((outline, clip_content, radius)) = direct_mask else {
-                return false;
-            };
-            if !clip_content {
-                return true;
+        let area_x1 = area.x.saturating_add_unsigned(area.w);
+        let direct_span = |y: i32| -> Option<(i32, i32)> {
+            let (outline, clip_content, radius, (bg, cr)) = direct_mask?;
+            let (bg_x0, bg_x1) = opaque_round_span(bg, u32::from(cr), y);
+            let mut left = area.x.max(bg_x0);
+            let mut right = area_x1.min(bg_x1);
+            if clip_content {
+                if let liuli_core::composition::Outline::Path(path, rule) = outline {
+                    if !liuli_core::capacity::PATHS {
+                        return None;
+                    }
+                    let solid = path.opaque_span(rect, y, y, rule);
+                    left = left.max(solid.start);
+                    right = right.min(solid.end);
+                } else {
+                    let (bounds, radius) = outline.bounds_and_radius(rect, radius);
+                    let (x0, x1) = opaque_round_span(bounds, radius, y);
+                    left = left.max(x0);
+                    right = right.min(x1);
+                }
             }
-            if liuli_core::capacity::PATHS
-                && let liuli_core::composition::Outline::Path(path, rule) = outline
-            {
-                liuli_core::path::row_is_opaque(
-                    liuli_core::path::EdgeIter::from_slice(path.edges),
-                    rect,
-                    y,
-                    area.x,
-                    area.x + area.w as i32 - 1,
-                    rule,
-                )
-            } else {
-                let (ob, r) = outline.bounds_and_radius(rect, radius);
-                area.x >= ob.x
-                    && area.right64() <= ob.right64()
-                    && y >= ob.y.saturating_add_unsigned(r)
-                    && i64::from(y) < ob.bottom64() - i64::from(r)
-            }
+            (left < right).then_some((left, right))
         };
         #[cfg(feature = "surfaces")]
         let int_sqrt = |n: u64| -> u64 {
@@ -799,103 +821,12 @@ fn paint_range<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::D
                 x = y;
             }
         };
-        #[allow(clippy::too_many_arguments)]
-        fn paint_tiles<
-            R: SceneResources + ?Sized,
-            T: BandTextSource,
-            A: crate::accel::DrawAccel,
-        >(
-            target: &mut BandTarget<'_>,
-            cmds: &CommandList,
-            resources: &R,
-            blend: impl Fn(&mut [u16], Rgb565, u8) + Copy,
-            accel: &mut A,
-            text_source: &mut T,
-            root: usize,
-            x0: i32,
-            x1: i32,
-            y0: i32,
-            clear: Rgb565,
-        ) -> Result<u32, T::Error> {
-            let mut acc = 0;
-            let mut x = x0;
-            while x < x1 {
-                let tw = ((x1 - x) as u32).min(MASK_TILE as u32);
-                let tile = Rect::new(x, y0, tw, 1);
-                acc += paint_mask_tile(
-                    target,
-                    cmds,
-                    resources,
-                    blend,
-                    accel,
-                    text_source,
-                    root,
-                    tile,
-                    clear,
-                )?;
-                x += tw as i32;
-            }
-            Ok(acc)
-        }
         let mut row = 0;
         while row < area.h {
             let y0 = area.y.saturating_add_unsigned(row);
-            if row_direct(y0) {
-                let mut end_row = row + 1;
-                while end_row < area.h && row_direct(area.y.saturating_add_unsigned(end_row)) {
-                    end_row += 1;
-                }
-                let row_h = end_row - row;
-                if area.x == band_rect.x && area.w == band_rect.w {
-                    let w_off = (y0 - band_rect.y) as usize * band_rect.w as usize;
-                    let w_len = row_h as usize * band_rect.w as usize;
-                    let mut sub_target = BandTarget::new::<()>(
-                        &mut target.words_mut()[w_off..w_off + w_len],
-                        Rect::new(band_rect.x, y0, band_rect.w, row_h),
-                    )
-                    .expect("band row slice");
-                    sub_target.set_local_gradient_phase(true);
-                    replayed += paint_flat(
-                        &mut sub_target,
-                        cmds,
-                        resources,
-                        blend,
-                        accel,
-                        text_source,
-                        next + 1..group_end,
-                        clear,
-                    )?;
-                } else {
-                    for ry in 0..row_h {
-                        let y = y0.saturating_add_unsigned(ry);
-                        let w_off = (y - band_rect.y) as usize * band_rect.w as usize
-                            + (area.x - band_rect.x) as usize;
-                        let w_len = area.w as usize;
-                        let mut sub_target = BandTarget::new::<()>(
-                            &mut target.words_mut()[w_off..w_off + w_len],
-                            Rect::new(area.x, y, area.w, 1),
-                        )
-                        .expect("band row slice");
-                        sub_target.set_local_gradient_phase(true);
-                        replayed += paint_flat(
-                            &mut sub_target,
-                            cmds,
-                            resources,
-                            blend,
-                            accel,
-                            text_source,
-                            next + 1..group_end,
-                            clear,
-                        )?;
-                    }
-                }
-                row = end_row;
-                continue;
-            }
-            let area_x0 = area.x;
-            let area_x1 = area.x.saturating_add_unsigned(area.w);
+            let (act_x0, act_x1, inner_span) = (area.x, area_x1, direct_span(y0));
             #[cfg(feature = "surfaces")]
-            if let Some((center, radius_px)) = _reveal_info {
+            let (act_x0, act_x1, inner_span) = if let Some((center, radius_px)) = _reveal_info {
                 if radius_px == 0 {
                     row += 1;
                     continue;
@@ -913,85 +844,30 @@ fn paint_range<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::D
                     continue;
                 }
                 let dx_out = (((int_sqrt(limit4 - dy4m * dy4m) + 1) / 4) as i32).min(r as i32 + 1);
-                let act_x0 = area_x0.max(center.x.saturating_sub(dx_out));
-                let act_x1 = area_x1.min(center.x.saturating_add(dx_out + 1));
+                let act_x0 = act_x0.max(center.x.saturating_sub(dx_out));
+                let act_x1 = act_x1.min(center.x.saturating_add(dx_out + 1));
                 if act_x0 >= act_x1 {
                     row += 1;
                     continue;
                 }
-                let mut inner_span = None;
                 let r_sub1 = r.saturating_sub(1);
-                if dy <= r_sub1 {
-                    if let Some((bg_r, cr)) = opaque_bg {
-                        let dx_in = int_sqrt(r_sub1 * r_sub1 - dy * dy) as i32;
-                        let bg_x1 = (bg_r.right64() as i32).min(act_x1);
-                        let (op_x0, op_x1) = if cr == 0
-                            || (y0 >= bg_r.y.saturating_add(i32::from(cr))
-                                && i64::from(y0) < bg_r.bottom64() - i64::from(cr))
-                        {
-                            (bg_r.x, bg_x1)
-                        } else {
-                            let c = i32::from(cr).min((bg_r.w / 2) as i32);
-                            (bg_r.x.saturating_add(c), bg_x1.saturating_sub(c))
-                        };
-                        let in_x0 = act_x0.max(center.x.saturating_sub(dx_in)).max(op_x0);
-                        let in_x1 = act_x1.min(center.x.saturating_add(dx_in + 1)).min(op_x1);
-                        if in_x1 > in_x0 {
-                            inner_span = Some((in_x0, in_x1));
-                        }
-                    }
-                }
-                if let Some((in_x0, in_x1)) = inner_span {
-                    if act_x0 < in_x0 {
-                        replayed += paint_tiles(
-                            target,
-                            cmds,
-                            resources,
-                            blend,
-                            accel,
-                            text_source,
-                            next,
-                            act_x0,
-                            in_x0,
-                            y0,
-                            clear,
-                        )?;
-                    }
-                    let w_off = (y0 - band_rect.y) as usize * band_rect.w as usize
-                        + (in_x0 - band_rect.x) as usize;
-                    let span_w = (in_x1 - in_x0) as u32;
-                    let mut sub_target = BandTarget::new::<()>(
-                        &mut target.words_mut()[w_off..w_off + span_w as usize],
-                        Rect::new(in_x0, y0, span_w, 1),
-                    )
-                    .expect("reveal direct span");
-                    sub_target.set_local_gradient_phase(true);
-                    replayed += paint_flat(
-                        &mut sub_target,
-                        cmds,
-                        resources,
-                        blend,
-                        accel,
-                        text_source,
-                        next + 1..group_end,
-                        clear,
-                    )?;
-                    if in_x1 < act_x1 {
-                        replayed += paint_tiles(
-                            target,
-                            cmds,
-                            resources,
-                            blend,
-                            accel,
-                            text_source,
-                            next,
-                            in_x1,
-                            act_x1,
-                            y0,
-                            clear,
-                        )?;
-                    }
+                let inner = if dy <= r_sub1
+                    && let Some((bg_r, cr)) = opaque_bg
+                {
+                    let dx_in = int_sqrt(r_sub1 * r_sub1 - dy * dy) as i32;
+                    let (op_x0, op_x1) = opaque_round_span(bg_r, u32::from(cr), y0);
+                    let in_x0 = act_x0.max(center.x.saturating_sub(dx_in)).max(op_x0);
+                    let in_x1 = act_x1.min(center.x.saturating_add(dx_in + 1)).min(op_x1);
+                    (in_x1 > in_x0).then_some((in_x0, in_x1))
                 } else {
+                    None
+                };
+                (act_x0, act_x1, inner)
+            } else {
+                (act_x0, act_x1, inner_span)
+            };
+            if let Some((in_x0, in_x1)) = inner_span {
+                if act_x0 < in_x0 {
                     replayed += paint_tiles(
                         target,
                         cmds,
@@ -1000,29 +876,66 @@ fn paint_range<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::D
                         accel,
                         text_source,
                         next,
-                        act_x0,
-                        act_x1,
-                        y0,
+                        Rect::new(act_x0, y0, in_x0.abs_diff(act_x0), 1),
                         clear,
                     )?;
                 }
+                let mut region = Rect::new(in_x0, y0, (in_x1 - in_x0) as u32, 1);
+                if direct_mask.is_some() && (in_x0, in_x1) == (area.x, area_x1) {
+                    // Every child is bounded by full_area. Replay adjacent opaque rows
+                    // in one contiguous slice; no command can touch the side margins.
+                    while row + region.h < area.h
+                        && direct_span(y0.saturating_add_unsigned(region.h)) == inner_span
+                    {
+                        region.h += 1;
+                    }
+                    region.x = band_rect.x;
+                    region.w = band_rect.w;
+                }
+                let w_off = (y0 - band_rect.y) as usize * band_rect.w as usize
+                    + (region.x - band_rect.x) as usize;
+                let mut sub_target =
+                    BandTarget::new::<()>(&mut target.words_mut()[w_off..], region)
+                        .expect("opaque mask span");
+                sub_target.set_local_gradient_phase(true);
+                replayed += paint_flat(
+                    &mut sub_target,
+                    cmds,
+                    resources,
+                    blend,
+                    accel,
+                    text_source,
+                    next + 1..group_end,
+                    clear,
+                )?;
+                if in_x1 < act_x1 {
+                    replayed += paint_tiles(
+                        target,
+                        cmds,
+                        resources,
+                        blend,
+                        accel,
+                        text_source,
+                        next,
+                        Rect::new(in_x1, y0, act_x1.abs_diff(in_x1), 1),
+                        clear,
+                    )?;
+                }
+                row += region.h;
+            } else {
+                replayed += paint_tiles(
+                    target,
+                    cmds,
+                    resources,
+                    blend,
+                    accel,
+                    text_source,
+                    next,
+                    Rect::new(act_x0, y0, act_x1.abs_diff(act_x0), 1),
+                    clear,
+                )?;
                 row += 1;
-                continue;
             }
-            replayed += paint_tiles(
-                target,
-                cmds,
-                resources,
-                blend,
-                accel,
-                text_source,
-                next,
-                area_x0,
-                area_x1,
-                y0,
-                clear,
-            )?;
-            row += 1;
         }
         cursor = group_end;
     }
@@ -1043,6 +956,43 @@ fn next_mask(cmds: &CommandList, mut at: usize, end: usize) -> usize {
     at
 }
 const MASK_TILE: usize = 16;
+
+#[allow(clippy::too_many_arguments)]
+fn paint_tiles<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::DrawAccel>(
+    target: &mut BandTarget<'_>,
+    cmds: &CommandList,
+    resources: &R,
+    blend: impl Fn(&mut [u16], Rgb565, u8) + Copy,
+    accel: &mut A,
+    text_source: &mut T,
+    root: usize,
+    area: Rect,
+    clear: Rgb565,
+) -> Result<u32, T::Error> {
+    let mut replayed = 0;
+    for row in 0..area.h {
+        for dx in (0..area.w).step_by(MASK_TILE) {
+            let tile = Rect::new(
+                area.x.saturating_add_unsigned(dx),
+                area.y.saturating_add_unsigned(row),
+                (area.w - dx).min(MASK_TILE as u32),
+                1,
+            );
+            replayed += paint_mask_tile(
+                target,
+                cmds,
+                resources,
+                blend,
+                accel,
+                text_source,
+                root,
+                tile,
+                clear,
+            )?;
+        }
+    }
+    Ok(replayed)
+}
 #[derive(Clone, Copy, Default)]
 struct MaskTile {
     words: [u16; MASK_TILE],
@@ -1290,12 +1240,32 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
             }
             cursor = usize::from(end).clamp(cursor, range.end);
         }
-        if let PaintCmd::MaskGroup { end, .. } = *cmd {
-            cursor = usize::from(end).clamp(cursor, range.end)
-        }
-        #[cfg(feature = "surfaces")]
-        if let PaintCmd::RevealGroup { end, .. } = *cmd {
-            cursor = usize::from(end).clamp(cursor, range.end)
+        let mask_end = match *cmd {
+            PaintCmd::MaskGroup { end, .. } => Some(end),
+            #[cfg(feature = "surfaces")]
+            PaintCmd::RevealGroup { end, .. } => Some(end),
+            _ => None,
+        };
+        if let Some(end) = mask_end {
+            cursor = usize::from(end).clamp(cursor, range.end);
+            // Only a directly painted parent span can reach a nested mask here.
+            // Deeper masks stay on the bounded, iterative tile stack.
+            let area = cmd.bounds().intersect(band_rect);
+            if liuli_core::capacity::MASKS && !area.is_empty() {
+                replayed += paint_tiles(
+                    target,
+                    cmds,
+                    resources,
+                    blend,
+                    accel,
+                    text_source,
+                    index,
+                    area,
+                    clear,
+                )?;
+                text_source.begin_band(band_rect);
+            }
+            continue;
         }
         if let PaintCmd::PathRun { chunks, .. } = *cmd {
             cursor = (cursor + usize::from(chunks)).min(range.end)
@@ -1325,9 +1295,21 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                 let area = cmd.bounds().intersect(band_rect);
                 for row in 0..area.h {
                     let y = area.y.saturating_add_unsigned(row);
+                    let halo = u32::from(outer.unsigned_abs().max(inner.unsigned_abs()));
+                    let solid = path.opaque_span(
+                        rect,
+                        y.saturating_sub_unsigned(halo),
+                        y.saturating_add_unsigned(halo),
+                        rule,
+                    );
                     for dx in (0..area.w).step_by(16) {
                         let x = area.x.saturating_add_unsigned(dx);
                         let n = (area.w - dx).min(16) as usize;
+                        if x.saturating_sub_unsigned(halo) >= solid.start
+                            && x.saturating_add_unsigned(n as u32 + halo) <= solid.end
+                        {
+                            continue;
+                        }
                         let mut a = [0; 16];
                         liuli_core::path_ring::coverage_span(
                             *path,
@@ -1579,9 +1561,9 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                 shadow,
                 crate::composition::ShadowCaster::Path(*path, rule),
             ),
-            PaintCmd::MaskGroup { .. } => {}
+            PaintCmd::MaskGroup { .. } => unreachable!(),
             #[cfg(feature = "surfaces")]
-            PaintCmd::RevealGroup { .. } => {}
+            PaintCmd::RevealGroup { .. } => unreachable!(),
             PaintCmd::Shadow {
                 rect,
                 clip,

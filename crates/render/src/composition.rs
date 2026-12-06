@@ -99,15 +99,9 @@ impl ShadowCaster<'_> {
                 }
             }
             Self::Path(path, rule) => {
-                if !out.is_empty()
-                    && path::row_is_opaque(
-                        path::EdgeIter::from_slice(path.edges),
-                        rect,
-                        origin.y,
-                        origin.x,
-                        origin.x.saturating_add_unsigned((out.len() - 1) as u32),
-                        rule,
-                    )
+                let solid = path.opaque_span(rect, origin.y, origin.y, rule);
+                if solid.contains(&origin.x)
+                    && i64::from(origin.x) + out.len() as i64 <= i64::from(solid.end)
                 {
                     out.fill(15);
                 } else {
@@ -160,12 +154,32 @@ pub(crate) fn coverage_shadow_caster(
         let k_win = 2 * r_usize + 1;
         let mut col_sums = [0i16; 64];
         let mut row_buf = [0u8; 64];
+        let opaque = match caster {
+            ShadowCaster::Path(path, rule) => path.opaque_span(
+                rect,
+                area.y - i32::from(shadow.y) - r,
+                (area.bottom64() - 1 - i64::from(shadow.y) + i64::from(r)) as i32,
+                rule,
+            ),
+            ShadowCaster::Rounded(_) => 0..0,
+        };
         for chunk_dx in (0..area.w).step_by(32) {
             let chunk_x0 = area.x + chunk_dx as i32;
             let chunk_w = (area.w - chunk_dx).min(32) as usize;
             let first = chunk_x0 - i32::from(shadow.x);
             let sx_base = first - r;
             let cols = chunk_w + 2 * r_usize;
+            // The entire blur kernel lies on an opaque part of the caster.
+            if sx_base >= opaque.start && sx_base + cols as i32 <= opaque.end {
+                for row in 0..area.h {
+                    let offset = (area.y + row as i32 - band.y) as usize * band_w
+                        + (chunk_x0 - band.x) as usize;
+                    for x in 0..chunk_w {
+                        target.blend_pixel_a4(offset + x, raw, op);
+                    }
+                }
+                continue;
+            }
             col_sums[..cols].fill(0);
 
             let update_row = |col_sums: &mut [i16], row_buf: &mut [u8], v: i64, sign: i16| {

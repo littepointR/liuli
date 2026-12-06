@@ -527,10 +527,7 @@ fn reconcile_prepare<M: TextMeasurer>(
         } else {
             (false, false)
         };
-        let external_change = (matches!(node.kind, NodeKind::Custom | NodeKind::CustomContainer)
-            || np.paint_mode() != crate::view::PaintMode::Default
-            || new_part.has_painter())
-            && custom_changed(node.key);
+        let external_change = node.uses_model_callbacks() && custom_changed(node.key);
         let structural_changed = external_change
             || op.width_len() != np.width_len()
             || (cfg!(feature = "controlled-scroll") && old.scroll_y != node.scroll_y)
@@ -786,7 +783,8 @@ fn reconcile_prepare<M: TextMeasurer>(
         #[cfg(not(feature = "interactions"))]
         let (old_overflow, new_overflow, overflow_or_slop_changed) = (0u8, 0u8, false);
         let _ = old_overflow;
-        let visual_changed = (node.kind == NodeKind::Custom && op != np)
+        let visual_changed = ((node.kind == NodeKind::Custom || new_part.has_painter())
+            && op != np)
             || op.bg() != np.bg()
             || op.border_color() != np.border_color()
             || op.fg != np.fg

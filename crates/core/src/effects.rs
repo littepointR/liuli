@@ -996,6 +996,23 @@ impl RetainedTree {
                 if !node.occupied || !node.props.visible() {
                     continue;
                 }
+                // Clipping and an outline shadow do not spread a child's pixel change.
+                // A change to the caster itself (e.g. press depth) still needs its halo.
+                if style.layer().is_none()
+                    && style.composition.is_none_or(|c| {
+                        c.shadow_source == crate::composition::ShadowSource::Outline
+                    })
+                {
+                    let caster = self.screen_visible_rect(u16::from(slot)).intersect(screen);
+                    if !caster.is_empty()
+                        && !damage
+                            .as_slice()
+                            .iter()
+                            .any(|r| r.intersect(caster) == caster)
+                    {
+                        continue;
+                    }
+                }
                 let local_output =
                     effect_ink_bounds(node.layout_rect, &style).intersect(node.clip_rect);
                 let output = match self.visual_parent_slot(u16::from(slot)) {

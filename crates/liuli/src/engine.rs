@@ -1294,9 +1294,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             return false;
         }
         let custom = |slot: usize, n: &liuli_core::node::RetainedNode| {
-            matches!(n.kind, NodeKind::Custom | NodeKind::CustomContainer)
-                || n.props.paint_mode() != liuli_core::view::PaintMode::Default
-                || tree.part_styles.get(slot).has_painter()
+            n.uses_model_callbacks() || tree.part_styles.get(slot).has_painter()
         };
         if !routed && (A::ADAPTIVE_LAYOUT || !tree.effects.is_empty() || tree.motion_nodes.any()) {
             return false;
@@ -1307,6 +1305,9 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             if n.occupied && custom(slot, n) {
                 if !routed {
                     return false;
+                }
+                if !n.uses_model_callbacks() {
+                    continue;
                 }
                 #[cfg(all(feature = "output-routing", liuli_output_routes))]
                 {

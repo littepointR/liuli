@@ -44,6 +44,96 @@ fn render_with_band_height(
 }
 
 #[test]
+#[cfg(feature = "surfaces")]
+fn rounded_clip_direct_spans_match_isolated_rgb_a4_tiles() {
+    use liuli_core::composition::{Mask, Outline, SurfaceComposition};
+    const CLIPPED: SurfaceComposition = SurfaceComposition {
+        outline: Outline::SmoothRounded(9),
+        clip_content: true,
+        ..SurfaceComposition::DEFAULT
+    };
+    // The fade of length zero is fully opaque but goes through the tiled mask renderer.
+    const TILED: SurfaceComposition = SurfaceComposition {
+        mask: Mask::FadeBottom(0),
+        ..CLIPPED
+    };
+    let fonts = FontSet::single(Lf4Font::from_bytes(SETTINGS_LF4).unwrap());
+    let resources = SliceSceneResources {
+        texts: &[],
+        sparklines: &[],
+    };
+    let screen = Rect::new(0, 0, 87, 51);
+    let body = Rect::new(7, 4, 69, 41);
+    let bg = Rect::new(5, 2, 75, 47);
+    for clip in [body, Rect::new(13, 6, 57, 32), Rect::new(43, 4, 32, 10)] {
+        let commands = |composition| {
+            let mut cmds = CommandList::new();
+            cmds.screen = screen;
+            cmds.root_bg = Rgb565::new(31, 0, 10);
+            cmds.push(PaintCmd::MaskGroup {
+                rect: body,
+                clip,
+                radius: 9,
+                slot: 0,
+                end: 5,
+                composition,
+            })
+            .unwrap();
+            cmds.push(PaintCmd::SmoothRoundedRect {
+                rect: bg,
+                clip,
+                radii: [19, 7, 2, 13],
+                smooth: true,
+                alpha: 15,
+                fill: Some(Rgb565::new(0, 26, 14)),
+                border_color: Some(Rgb565::new(27, 30, 0)),
+                border_width: 3,
+            })
+            .unwrap();
+            cmds.push(PaintCmd::GradientRect {
+                rect: Rect::new(16, 9, 52, 28),
+                clip,
+                start: Rgb565::new(0, 3, 31),
+                end: Rgb565::new(24, 57, 2),
+                direction: GRADIENT_DIAGONAL,
+                radius: 4,
+            })
+            .unwrap();
+            // Even on a direct span, a partially transparent child is isolated.
+            let child = Rect::new(20, 12, 40, 23);
+            cmds.push(PaintCmd::MaskGroup {
+                rect: child,
+                clip,
+                radius: 9,
+                slot: 0,
+                end: 5,
+                composition: &SurfaceComposition {
+                    mask: Mask::FadeBottom(12),
+                    ..CLIPPED
+                },
+            })
+            .unwrap();
+            cmds.push(PaintCmd::FillRect {
+                rect: child,
+                clip,
+                color: Rgb565::new(31, 18, 5),
+            })
+            .unwrap();
+            cmds
+        };
+        let reference = render_with_band_height(&commands(&TILED), &resources, &fonts, 5);
+        let direct = commands(&CLIPPED);
+        for h in [1, 7, 32, screen.h] {
+            assert_eq!(
+                render_with_band_height(&direct, &resources, &fonts, h),
+                reference,
+                "clip={clip:?}, band height={h}"
+            );
+        }
+    }
+}
+
+#[test]
 fn adjacent_fills_match_single_row_raster_across_clips_gaps_and_overlaps() {
     let fonts = FontSet::single(Lf4Font::from_bytes(SETTINGS_LF4).unwrap());
     let resources = SliceSceneResources {

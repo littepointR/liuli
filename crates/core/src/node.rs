@@ -233,6 +233,13 @@ pub struct RetainedNode {
 }
 
 impl RetainedNode {
+    /// Application callbacks can read the model directly. Built-in part painters
+    /// receive retained props and a canvas; their inputs are diffed with the node.
+    pub fn uses_model_callbacks(&self) -> bool {
+        matches!(self.kind, NodeKind::Custom | NodeKind::CustomContainer)
+            || self.props.paint_mode() != crate::view::PaintMode::Default
+    }
+
     pub(crate) fn static_silhouette(
         &self,
         part: &crate::part_style::WidgetPartStyle,
