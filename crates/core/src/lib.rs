@@ -18,6 +18,7 @@ pub mod composition;
 pub mod damage;
 pub mod dither;
 pub mod effects;
+pub mod fill;
 pub mod focus;
 pub mod geometry;
 #[cfg(feature = "multitouch")]

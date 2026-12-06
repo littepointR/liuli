@@ -2280,11 +2280,12 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                 color,
                 width,
                 cap_round,
+                edge_width,
                 alpha,
             } => {
-                crate::vector::draw_arc_alpha(
+                crate::vector::draw_arc_edges(
                     target, band_rect, center, radius, start_deg, sweep_deg, width, cap_round,
-                    clip, color, alpha,
+                    clip, color, alpha, edge_width,
                 );
             }
             #[cfg(feature = "surfaces")]
@@ -2314,6 +2315,13 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                 crate::vector::draw_gradient_rect(
                     target, band_rect, rect, clip, start, end, direction, radius,
                 );
+            }
+            #[cfg(feature = "surfaces")]
+            PaintCmd::RampRect { .. }
+            | PaintCmd::RampArc { .. }
+            | PaintCmd::RampCorners { .. }
+            | PaintCmd::RampPath { .. } => {
+                crate::vector::draw_part_fill(target, band_rect, cmd);
             }
             #[cfg(feature = "surfaces")]
             PaintCmd::RadialGradient {

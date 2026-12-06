@@ -463,6 +463,122 @@ pub fn draw_arc_alpha<S: PixelSink>(
     color: Rgb565,
     alpha: u8,
 ) {
+    draw_arc_edges(
+        sink, buf_rect, center, radius, start_deg, sweep_deg, width, cap_round, clip, color, alpha,
+        0,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn draw_arc_edges<S: PixelSink>(
+    sink: &mut S,
+    buf_rect: Rect,
+    center: Point,
+    radius: u16,
+    start_deg: i16,
+    sweep_deg: i16,
+    width: u8,
+    cap_round: bool,
+    clip: Rect,
+    color: Rgb565,
+    alpha: u8,
+    edge_width: u8,
+) {
+    let raw = rgb565_to_u16(color);
+    raster_arc(
+        sink,
+        buf_rect,
+        center,
+        radius,
+        start_deg,
+        sweep_deg,
+        width,
+        cap_round,
+        clip,
+        alpha,
+        edge_width,
+        ArcInk::Solid(raw),
+    );
+}
+
+#[derive(Clone, Copy)]
+enum ArcInk {
+    Solid(u16),
+    #[cfg(feature = "surfaces")]
+    Ramp {
+        gradient: &'static liuli_core::fill::Gradient,
+        phase: Point,
+        start: i32,
+        sign: i32,
+        range: i64,
+    },
+}
+
+#[cfg(feature = "surfaces")]
+impl ArcInk {
+    fn color_at(
+        self,
+        point: Point,
+        center: Point,
+        radius: u16,
+        travel: i32,
+        angle: Option<i32>,
+    ) -> u16 {
+        use liuli_core::fill::GradientDirection;
+        let (gradient, phase, start, sign, range) = match self {
+            Self::Solid(color) => return color,
+            Self::Ramp {
+                gradient,
+                phase,
+                start,
+                sign,
+                range,
+            } => (gradient, phase, start, sign, range),
+        };
+        let (x, y) = (point.x, point.y);
+        let dx = x - center.x;
+        let dy = y - center.y;
+        let r = i64::from(radius);
+        let (pos, span) = match gradient.direction {
+            GradientDirection::Horizontal => (i64::from(dx) + r, 2 * r),
+            GradientDirection::Vertical => (i64::from(dy) + r, 2 * r),
+            GradientDirection::AlongTrack => {
+                let angle = ((angle.unwrap_or_else(|| atan2_deg_q4(dy, dx)) - start) * sign)
+                    .rem_euclid(360 * 16);
+                // Outside the painted sector, round caps take their nearest endpoint's color.
+                let pos = if angle > travel && 360 * 16 - angle < angle - travel {
+                    0
+                } else {
+                    angle.min(travel)
+                };
+                (i64::from(pos), range)
+            }
+        };
+        ramp_color(
+            gradient,
+            pos,
+            span,
+            x.wrapping_sub(phase.x),
+            y.wrapping_sub(phase.y),
+        )
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn raster_arc<S: PixelSink>(
+    sink: &mut S,
+    buf_rect: Rect,
+    center: Point,
+    radius: u16,
+    start_deg: i16,
+    sweep_deg: i16,
+    width: u8,
+    cap_round: bool,
+    clip: Rect,
+    alpha: u8,
+    edge_width: u8,
+    ink: ArcInk,
+) {
     let alpha = alpha.min(15);
     if width == 0 || sweep_deg == 0 || alpha == 0 {
         return;
@@ -481,7 +597,6 @@ pub fn draw_arc_alpha<S: PixelSink>(
         (x1 - x0).min(i64::from(u32::MAX)) as u32,
         (y1 - y0).min(i64::from(u32::MAX)) as u32,
     );
-    let fg = rgb565_to_u16(color);
     let stride = buf_rect.w as usize;
     let r_q4 = i64::from(radius) * 16;
     let half_w_q4 = i64::from(width) * 8;
@@ -535,20 +650,30 @@ pub fn draw_arc_alpha<S: PixelSink>(
             }
             let dist_q4 = isqrt_u64(dist_sq as u64) as i64;
             let radial_diff_q4 = (dist_q4 - r_q4).abs();
-            let radial_cov = (half_w_q4 + 8 - radial_diff_q4).clamp(0, 15) as u8;
+            let coverage = |distance: i64| {
+                let outer = (half_w_q4 + 8 - distance).clamp(0i64, 15);
+                if edge_width == 0 || u16::from(edge_width) * 2 >= u16::from(width) {
+                    return outer as u8;
+                }
+                let inner = (half_w_q4 - i64::from(edge_width) * 16 + 8 - distance).clamp(0, 15);
+                (outer - inner) as u8
+            };
+            let radial_cov = coverage(radial_diff_q4);
             if radial_cov == 0 && !cap_round {
                 continue;
             }
-            let in_sector = if full_ring {
-                true
+            let angle = if full_ring {
+                None
             } else {
-                let th_q4 = atan2_deg_q4(dy64 as i32, dx64 as i32);
+                Some(atan2_deg_q4(dy64 as i32, dx64 as i32))
+            };
+            let in_sector = angle.is_none_or(|th_q4| {
                 let mut rel_q4 = th_q4 - start_q4;
                 if rel_q4 < 0 {
                     rel_q4 += 360 * 16;
                 }
                 rel_q4 <= sweep_q4
-            };
+            });
             let cov = if in_sector {
                 radial_cov
             } else if cap_round {
@@ -562,7 +687,7 @@ pub fn draw_arc_alpha<S: PixelSink>(
                     continue;
                 }
                 let d_cap_q4 = isqrt_u64(d_cap_sq as u64) as i64;
-                (half_w_q4 + 8 - d_cap_q4).clamp(0, 15) as u8
+                coverage(d_cap_q4)
             } else {
                 0
             };
@@ -573,10 +698,221 @@ pub fn draw_arc_alpha<S: PixelSink>(
             };
             if cov > 0 {
                 let idx = row_off + (gx - buf_rect.x) as usize;
-                emit_px(sink, idx, fg, cov);
+                #[cfg(feature = "surfaces")]
+                let color = ink.color_at(Point::new(gx, gy), center, radius, sweep_q4, angle);
+                #[cfg(not(feature = "surfaces"))]
+                let ArcInk::Solid(color) = ink;
+                emit_px(sink, idx, color, cov);
             }
         }
     }
+}
+
+#[cfg(feature = "surfaces")]
+pub fn draw_part_fill<S: PixelSink>(sink: &mut S, band: Rect, cmd: &liuli_core::paint::PaintCmd) {
+    use liuli_core::composition::{BodySilhouette, CornerRadii, Outline};
+    use liuli_core::paint::PaintCmd;
+    let (rect, clip, gradient, outline, corners, smooth) = match *cmd {
+        PaintCmd::RampRect {
+            rect,
+            clip,
+            gradient,
+            span,
+            rtl,
+            radius,
+        } => return draw_ramp_rect(sink, band, rect, clip, gradient, span, rtl, radius),
+        PaintCmd::RampArc {
+            center,
+            clip,
+            gradient,
+            angles,
+            sweep,
+            radius,
+            width,
+        } => {
+            return draw_ramp_arc(
+                sink, band, center, clip, gradient, angles, sweep, radius, width,
+            );
+        }
+        PaintCmd::RampCorners {
+            rect,
+            clip,
+            gradient,
+            radii: [tl, tr, br, bl],
+            smooth,
+        } => (
+            rect,
+            clip,
+            gradient,
+            Outline::Surface,
+            Some(CornerRadii::new(tl, tr, br, bl)),
+            smooth,
+        ),
+        PaintCmd::RampPath {
+            rect,
+            clip,
+            gradient,
+            path,
+            rule,
+        } => (
+            rect,
+            clip.to_rect(),
+            gradient,
+            Outline::Path(path, rule),
+            None,
+            false,
+        ),
+        _ => return,
+    };
+    let shape = BodySilhouette {
+        bounds: rect,
+        radius: 0,
+        corners,
+        smooth,
+        outline,
+    };
+    let area = rect.intersect(clip).intersect(band);
+    let phase = if sink.local_gradient_phase() {
+        rect.top_left()
+    } else {
+        Point::zero()
+    };
+    for y in area.top64()..area.bottom64() {
+        for x in area.left64()..area.right64() {
+            let coverage = shape.coverage(Point::new(x as i32, y as i32));
+            if coverage != 0 {
+                let (pos, span) =
+                    if gradient.direction == liuli_core::fill::GradientDirection::Vertical {
+                        (y - rect.top64(), rect.h - 1)
+                    } else {
+                        (x - rect.left64(), rect.w - 1)
+                    };
+                let raw = ramp_color(
+                    gradient,
+                    pos,
+                    i64::from(span),
+                    (x as i32).wrapping_sub(phase.x),
+                    (y as i32).wrapping_sub(phase.y),
+                );
+                let index = ((y - band.top64()) * i64::from(band.w) + x - band.left64()) as usize;
+                emit_px(sink, index, raw, coverage);
+            }
+        }
+    }
+}
+
+#[cfg(feature = "surfaces")]
+fn ramp_color(
+    gradient: &liuli_core::fill::Gradient,
+    offset: i64,
+    span: i64,
+    x: i32,
+    y: i32,
+) -> u16 {
+    let span = span.max(1);
+    let pos = offset.clamp(0, span) * 255;
+    let stops = gradient.stops();
+    let upper = stops
+        .partition_point(|&(stop, _)| i64::from(stop) * span < pos)
+        .max(1);
+    let (a, start) = stops[upper - 1];
+    let (b, end) = stops[upper];
+    let t = (pos - i64::from(a) * span) * 256 / (i64::from(b - a) * span);
+    rgb565_lerp_dithered(rgb565_to_u16(start), rgb565_to_u16(end), t as u32, x, y)
+}
+
+#[cfg(feature = "surfaces")]
+#[allow(clippy::too_many_arguments)]
+fn draw_ramp_rect<S: PixelSink>(
+    sink: &mut S,
+    band: Rect,
+    rect: Rect,
+    clip: Rect,
+    gradient: &liuli_core::fill::Gradient,
+    span: u32,
+    rtl: bool,
+    radius: u16,
+) {
+    use liuli_core::fill::GradientDirection;
+    let area = rect.intersect(clip).intersect(band);
+    let r = u32::from(radius).min(rect.w / 2).min(rect.h / 2);
+    let origin = rect.left64()
+        - if rtl {
+            i64::from(span.saturating_sub(rect.w))
+        } else {
+            0
+        };
+    let scale = i64::from(span.saturating_sub(1));
+    let phase = if sink.local_gradient_phase() {
+        Point::new(origin as i32, rect.y)
+    } else {
+        Point::zero()
+    };
+    for y in area.top64()..area.bottom64() {
+        let dy = (y - rect.top64()) as u32;
+        let inset = i64::from(crate::raster::corner_inset(r, dy.min(rect.h - 1 - dy)));
+        for x in
+            area.left64().max(rect.left64() + inset)..area.right64().min(rect.right64() - inset)
+        {
+            let dx = x - origin;
+            let (pos, length) = match gradient.direction {
+                GradientDirection::Vertical => (i64::from(dy), i64::from(rect.h - 1)),
+                GradientDirection::AlongTrack if rtl => (scale - dx, scale),
+                _ => (dx, scale),
+            };
+            let raw = ramp_color(
+                gradient,
+                pos,
+                length,
+                (x as i32).wrapping_sub(phase.x),
+                (y as i32).wrapping_sub(phase.y),
+            );
+            sink.put_opaque(
+                ((y - band.top64()) * i64::from(band.w) + x - band.left64()) as usize,
+                raw,
+            );
+        }
+    }
+}
+
+#[cfg(feature = "surfaces")]
+#[allow(clippy::too_many_arguments)]
+fn draw_ramp_arc<S: PixelSink>(
+    sink: &mut S,
+    band: Rect,
+    center: Point,
+    clip: Rect,
+    gradient: &'static liuli_core::fill::Gradient,
+    angles: liuli_core::composition::DialAngles,
+    sweep: i16,
+    radius: u16,
+    width: u8,
+) {
+    let phase = if sink.local_gradient_phase() {
+        center
+    } else {
+        Point::zero()
+    };
+    raster_arc(
+        sink,
+        band,
+        center,
+        radius,
+        angles.start_deg(),
+        sweep,
+        width,
+        true,
+        clip,
+        15,
+        0,
+        ArcInk::Ramp {
+            gradient,
+            phase,
+            start: i32::from(angles.start_deg()) * 16,
+            sign: i32::from(angles.sweep_deg().signum()),
+            range: i64::from(angles.sweep_deg().unsigned_abs()) * 16,
+        },
+    );
 }
 
 /// Rasterize a linear upper boundary a row at a time. The visible interval of

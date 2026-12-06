@@ -171,6 +171,8 @@ pub enum PaintCmd {
         color: Rgb565,
         width: u8,
         cap_round: bool,
+        /// Zero fills the arc; a positive width paints its inner outline only.
+        edge_width: u8,
         alpha: u8,
     } = 15,
     InlineText {
@@ -191,6 +193,42 @@ pub enum PaintCmd {
         direction: u8,
         radius: u8,
     } = 17,
+    /// The indicator may occupy only a prefix of the whole track (`span`).
+    #[cfg(feature = "surfaces")]
+    RampRect {
+        rtl: bool,
+        radius: u16,
+        span: u32,
+        rect: Rect,
+        clip: Rect,
+        gradient: &'static crate::fill::Gradient,
+    } = 37,
+    #[cfg(feature = "surfaces")]
+    RampArc {
+        width: u8,
+        radius: u16,
+        sweep: i16,
+        angles: crate::composition::DialAngles,
+        center: Point,
+        clip: Rect,
+        gradient: &'static crate::fill::Gradient,
+    } = 38,
+    #[cfg(feature = "surfaces")]
+    RampCorners {
+        smooth: bool,
+        radii: [u8; 4],
+        rect: Rect,
+        clip: Rect,
+        gradient: &'static crate::fill::Gradient,
+    } = 39,
+    #[cfg(feature = "surfaces")]
+    RampPath {
+        rule: crate::path::FillRule,
+        rect: Rect,
+        clip: crate::geometry::CompactRect,
+        path: &'static crate::path::Path<'static>,
+        gradient: &'static crate::fill::Gradient,
+    } = 40,
     /// Vertical gradient below a linear upper edge, with the rightmost X excluded.
     #[cfg(feature = "surfaces")]
     GradientArea {
@@ -374,6 +412,17 @@ pub const GRADIENT_DIAGONAL: u8 = 2;
 /// Sentinel alpha for `PaintCmd::Overlay` and `PaintCmd::RoundedOverlay` that performs
 /// bitwise 1-bit/RGB565 pixel inversion (`*px ^= 0xFFFF`).
 pub const INVERT_ALPHA: u8 = 0xFF;
+
+fn arc_bounds(center: Point, radius: u16, width: u8) -> Rect {
+    let r = i32::from(radius) + i32::from(width) + 2;
+    let size = (r * 2 + 1) as u32;
+    Rect::new(
+        center.x.saturating_sub(r),
+        center.y.saturating_sub(r),
+        size,
+        size,
+    )
+}
 
 const _: () = assert!(core::mem::size_of::<PaintCmd>() <= 48);
 
@@ -613,6 +662,16 @@ impl PaintCmd {
                 point(pos);
                 clip
             }
+            #[cfg(feature = "surfaces")]
+            PaintCmd::RampArc { center, clip, .. } => {
+                point(center);
+                clip
+            }
+            #[cfg(feature = "surfaces")]
+            PaintCmd::RampRect { rect, clip, .. } => {
+                *rect = rect.translate(dx, dy);
+                clip
+            }
             PaintCmd::Circle { center, clip, .. } | PaintCmd::Arc { center, clip, .. } => {
                 point(center);
                 clip
@@ -669,6 +728,7 @@ impl PaintCmd {
             }
             #[cfg(feature = "surfaces")]
             PaintCmd::RadialGradient { rect, clip, .. }
+            | PaintCmd::RampPath { rect, clip, .. }
             | PaintCmd::PathRadial { rect, clip, .. } => {
                 *rect = rect.translate(dx, dy);
                 let expanded = clip.to_rect();
@@ -680,6 +740,7 @@ impl PaintCmd {
             }
             #[cfg(feature = "surfaces")]
             PaintCmd::SmoothRoundedRect { rect, clip, .. }
+            | PaintCmd::RampCorners { rect, clip, .. }
             | PaintCmd::GradientBorder { rect, clip, .. } => {
                 *rect = rect.translate(dx, dy);
                 clip
@@ -736,12 +797,14 @@ impl PaintCmd {
             | Self::AlphaMask { rect, clip, .. } => rect.intersect(clip),
             #[cfg(feature = "surfaces")]
             Self::SmoothRoundedRect { rect, clip, .. }
+            | Self::RampCorners { rect, clip, .. }
+            | Self::RampRect { rect, clip, .. }
             | Self::RevealGroup { rect, clip, .. }
             | Self::GradientBorder { rect, clip, .. } => rect.intersect(clip),
             #[cfg(feature = "surfaces")]
-            Self::RadialGradient { rect, clip, .. } | Self::PathRadial { rect, clip, .. } => {
-                rect.intersect(clip.to_rect())
-            }
+            Self::RadialGradient { rect, clip, .. }
+            | Self::RampPath { rect, clip, .. }
+            | Self::PathRadial { rect, clip, .. } => rect.intersect(clip.to_rect()),
             Self::BitMatrix {
                 x,
                 y,
@@ -804,17 +867,15 @@ impl PaintCmd {
                 radius,
                 width,
                 ..
-            } => {
-                let r = i32::from(radius) + i32::from(width) + 2;
-                let size = (r * 2 + 1).max(0) as u32;
-                Rect::new(
-                    center.x.saturating_sub(r),
-                    center.y.saturating_sub(r),
-                    size,
-                    size,
-                )
-                .intersect(clip)
-            }
+            } => arc_bounds(center, radius, width).intersect(clip),
+            #[cfg(feature = "surfaces")]
+            Self::RampArc {
+                center,
+                radius,
+                width,
+                clip,
+                ..
+            } => arc_bounds(center, radius, width).intersect(clip),
         }
     }
 }
@@ -1180,7 +1241,18 @@ impl CommandList {
                 return Err(BuildError::UnsupportedEffect);
             }
             #[cfg(feature = "surfaces")]
-            PaintCmd::GradientArea { .. } if !VECTORS => return Err(BuildError::UnsupportedEffect),
+            PaintCmd::GradientArea { .. }
+            | PaintCmd::RampArc { .. }
+            | PaintCmd::RampRect { .. }
+            | PaintCmd::RampCorners { .. }
+                if !VECTORS =>
+            {
+                return Err(BuildError::UnsupportedEffect);
+            }
+            #[cfg(feature = "surfaces")]
+            PaintCmd::RampPath { .. } if !VECTORS || !PATHS => {
+                return Err(BuildError::UnsupportedEffect);
+            }
             PaintCmd::StaticPath { .. }
             | PaintCmd::PathRing { .. }
             | PaintCmd::PathRun { .. }
@@ -3186,6 +3258,7 @@ impl<'a> WidgetCanvas<'a> {
             color,
             width,
             cap_round,
+            edge_width: 0,
             alpha,
         };
         if !cmd.bounds().is_empty() {

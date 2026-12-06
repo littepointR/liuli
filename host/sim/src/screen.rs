@@ -1851,9 +1851,10 @@ fn reference_range_with_source<S: SimTextSource>(
                 color,
                 width,
                 cap_round,
+                edge_width,
                 alpha,
             } => {
-                liuli::render::vector::draw_arc_alpha(
+                liuli::render::vector::draw_arc_edges(
                     &mut screen,
                     full,
                     center,
@@ -1865,6 +1866,7 @@ fn reference_range_with_source<S: SimTextSource>(
                     clip,
                     color,
                     alpha,
+                    edge_width,
                 );
             }
             PaintCmd::GradientArea {
@@ -1928,6 +1930,12 @@ fn reference_range_with_source<S: SimTextSource>(
                     direction,
                     radius,
                 );
+            }
+            PaintCmd::RampRect { .. }
+            | PaintCmd::RampArc { .. }
+            | PaintCmd::RampCorners { .. }
+            | PaintCmd::RampPath { .. } => {
+                liuli::render::vector::draw_part_fill(&mut screen, full, cmd);
             }
             PaintCmd::RadialGradient {
                 inner_alpha,

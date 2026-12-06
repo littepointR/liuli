@@ -271,7 +271,11 @@ impl Capture<'_> {
                 #[cfg(all(liuli_output_widget, feature = "owned-images"))]
                 PaintCmd::Surface { .. } => true,
                 #[cfg(feature = "surfaces")]
-                PaintCmd::SmoothRoundedRect { .. } => true,
+                PaintCmd::SmoothRoundedRect { .. }
+                | PaintCmd::RampRect { .. }
+                | PaintCmd::RampArc { .. }
+                | PaintCmd::RampCorners { .. }
+                | PaintCmd::RampPath { .. } => true,
                 PaintCmd::Bitmap { .. }
                 | PaintCmd::GradientRect { .. }
                 | PaintCmd::FillRect { .. }

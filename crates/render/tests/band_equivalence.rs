@@ -887,6 +887,7 @@ fn vector_line_circle_arc_match_reference_across_band_heights() {
         color: Rgb565::new(4, 48, 31),
         width: 6,
         cap_round: true,
+        edge_width: 1,
         alpha: 15,
     })
     .unwrap();
@@ -899,6 +900,7 @@ fn vector_line_circle_arc_match_reference_across_band_heights() {
         color: Rgb565::new(31, 40, 0),
         width: 4,
         cap_round: false,
+        edge_width: 0,
         alpha: 15,
     })
     .unwrap();
@@ -911,6 +913,7 @@ fn vector_line_circle_arc_match_reference_across_band_heights() {
         color: Rgb565::new(24, 63, 24),
         width: 3,
         cap_round: false,
+        edge_width: 0,
         alpha: 15,
     })
     .unwrap();
@@ -960,10 +963,11 @@ fn vector_line_circle_arc_match_reference_across_band_heights() {
                 color,
                 width,
                 cap_round,
+                edge_width,
                 alpha,
-            } => liuli_render::vector::draw_arc_alpha(
+            } => liuli_render::vector::draw_arc_edges(
                 &mut sink, screen, center, radius, start_deg, sweep_deg, width, cap_round, clip,
-                color, alpha,
+                color, alpha, edge_width,
             ),
             _ => {}
         }
@@ -1024,6 +1028,81 @@ fn inline_text_matches_reference_across_band_heights() {
     for bh in [1u32, 3, 8, 17] {
         let got = render_with_band_height(&cmds, &resources, &fonts, bh);
         assert_eq!(got, ref_full, "inline text mismatch at band_h={bh}");
+    }
+}
+
+#[test]
+#[cfg(feature = "surfaces")]
+fn straight_and_bent_spectra_keep_their_scale_when_clipped() {
+    use liuli_core::composition::DialAngles;
+    use liuli_core::fill::{Gradient, GradientDirection};
+    use liuli_core::geometry::rgb565_to_u16;
+    const RED: Rgb565 = Rgb565::new(31, 0, 0);
+    const GREEN: Rgb565 = Rgb565::new(0, 63, 0);
+    const BLUE: Rgb565 = Rgb565::new(0, 0, 31);
+    const COLORS: Gradient = Gradient::new(
+        GradientDirection::AlongTrack,
+        &[
+            (0, RED),
+            (62, GREEN),
+            (65, GREEN),
+            (126, BLUE),
+            (129, BLUE),
+            (255, RED),
+        ],
+    );
+    let mut cmds = CommandList::new();
+    let screen = Rect::new(0, 0, 110, 72);
+    cmds.screen = screen;
+    for (x, sweep) in [(24, 360), (78, -360)] {
+        cmds.push(PaintCmd::RampArc {
+            center: Point::new(x, 25),
+            radius: 20,
+            width: 4,
+            angles: DialAngles::new(-90, sweep),
+            sweep: sweep / 2,
+            clip: screen,
+            gradient: &COLORS,
+        })
+        .unwrap();
+    }
+    for (x, rtl) in [(0, false), (55, true)] {
+        cmds.push(PaintCmd::RampRect {
+            rect: Rect::new(x, 54, 33, 8),
+            clip: screen,
+            rtl,
+            span: 65,
+            radius: 0,
+            gradient: &COLORS,
+        })
+        .unwrap();
+    }
+    let fonts = FontSet::single(Lf4Font::from_bytes(SETTINGS_LF4).unwrap());
+    let pixels = render_with_band_height(&cmds, &SliceSceneResources::EMPTY, &fonts, 72);
+    let px = |x: usize, y: usize| pixels[y * 110 + x];
+    for (x, y, color) in [
+        (24, 5, RED),
+        (44, 25, GREEN),
+        (24, 45, BLUE),
+        (78, 5, RED),
+        (58, 25, GREEN),
+        (78, 45, BLUE),
+        (0, 56, RED),
+        (16, 56, GREEN),
+        (32, 56, BLUE),
+        (87, 56, RED),
+        (71, 56, GREEN),
+        (55, 56, BLUE),
+    ] {
+        assert_eq!(px(x, y), rgb565_to_u16(color), "at {x},{y}");
+    }
+    assert_eq!(px(4, 25), rgb565_to_u16(cmds.root_bg));
+    assert_eq!(px(98, 25), rgb565_to_u16(cmds.root_bg));
+    for height in [1, 5, 19] {
+        assert_eq!(
+            render_with_band_height(&cmds, &SliceSceneResources::EMPTY, &fonts, height),
+            pixels
+        );
     }
 }
 
