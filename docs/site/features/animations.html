@@ -57,7 +57,7 @@ frame.apply(ui, K_PAGE_BODY)?;</code></pre></div></div><div class="tab-panel" da
         <span class="tok-ty">Custom</span>(K_WAVE) { size: (<span class="tok-ty">Fill</span>, <span class="tok-ty">Px</span>(<span class="tok-num">80</span>)); }
         <span class="tok-ty">Button</span>(K_BTN) {
             text: <span class="tok-str">&quot;弹性按键&quot;</span>;
-            state_motion: <span class="tok-ty">StateMotion</span>::new(<span class="tok-ty">MotionState</span>::<span class="tok-ty">Pressed</span>, <span class="tok-num">180</span>, <span class="tok-ty">Easing</span>::<span class="tok-ty">EaseOutCubic</span>);
+            state pressed { transition: 180ms <span class="tok-ty">EaseOutCubic</span>; }
             activated =&gt; <span class="tok-ty">Msg</span>::<span class="tok-ty">Ping</span>;
         }
         <span class="tok-ty">Custom</span>(K_CARD) {

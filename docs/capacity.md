@@ -88,15 +88,19 @@ ui.slider(Key(5), Props::new()
 
 ## 选择产品能力
 
-Cargo 特性 `output-routing`、`owned-images`、`layers`、`layer-pool`、`multitouch`、`complex-text`、`text-field`、`overlays`、`surfaces`、`part-painters`、`interactions`、`layout-plus`、`grid-tracks`、`responsive-grid`、`bitmap-pivot`、`scroll-coord`、`scroll-copy`、`sparse-repair`、`controlled-scroll`、`mono`、`misc-fixed`、`widget-behaviors`、`drivers`、`platform-blend`、`inspector`、`input-trace`、`replay-reference` 可以按需分别启用，`enhanced` 与 `mono-design-system` 提供常用预设，`design-system` 组合完整第三方设计系统扩展缝（背景缩放、色相/颗粒/混合模式由 `layers` 提供；径向/渐变描边与状态圆角插值由 `surfaces` 提供；悬停邻近与边缘滑动抢占由 `interactions` 提供；`--no-default-features` 下体积与静态 RAM 保持零增长，`liuli` 默认仅启用 `drivers`）。启用 `part-painters` 后，可在主题和实例的 `WidgetPartStyle` 中注册静态 `PartPainter` 与 `WidgetBehavior`。回调获得部件角色（含 `Background` / `Foreground`）、实测边界、当前状态和受裁剪的画布。渲染后端可通过 `Engine::present_with_accel` 和 `poll_dma_with_accel` 注入 `DrawAccel`。
+Cargo 特性 `output-routing`、`owned-images`、`layers`、`layer-pool`、`multitouch`、`complex-text`、`text-field`、`overlays`、`surfaces`、`part-painters`、`interactions`、`layout-plus`、`grid-tracks`、`responsive-grid`、`bitmap-pivot`、`scroll-coord`、`scroll-copy`、`sparse-repair`、`controlled-scroll`、`mono`、`misc-fixed`、`widget-behaviors`、`drivers`、`platform-blend`、`inspector`、`input-trace`、`replay-reference` 可以按需分别启用，`enhanced` 与 `mono-design-system` 提供常用预设，`design-system` 组合完整第三方设计系统扩展缝（背景缩放、色相/颗粒/混合模式由 `layers` 提供；径向/渐变描边与状态圆角插值由 `surfaces` 提供；悬停邻近与边缘滑动抢占由 `interactions` 提供；`liuli` 默认仅启用 `drivers`）。启用 `part-painters` 后，主题和实例可用 `Button::parts().paint_with(&PAINTER)` 注册静态 `PartPainter`；自绘控件可通过 `WidgetGeometry::with_behavior` 注册 `WidgetBehavior`。回调获得部件角色（含 `Background` / `Foreground`）、实测边界、当前状态和受裁剪的画布。渲染后端可通过 `Engine::present_with_accel` 和 `poll_dma_with_accel` 注入 `DrawAccel`。
 
-可用 `AuxDemand`（`effects`、`part_styles`、`layout_extras`、`overlays`）与 `python tools/build-ui.py --plan-aux` 估算辅助池容量，并在 `[env]` 中单独调优 `LIULI_MAX_EFFECTS` 等可选预算。
+可用 `AuxDemand`（`effects`、`part_styles`、`part_states`、`theme_overrides`、`layout_extras`、`overlays`）与 `python tools/build-ui.py --plan-aux` 估算辅助池容量，并在 `[env]` 中单独调优 `LIULI_MAX_EFFECTS` 等可选预算。
+
+`MAX_PART_STYLES` 是场景中不同样式的槽位数；`MAX_PART_STATES` 是每份样式所需的最大「部件、状态」组合数。两者独立：主题和页面分别设置同一个手柄按下时的填充、描边，只用一条状态规则。默认每份样式可容纳 6 条规则；产品计划为 0 时不保留规则数组。挂载时超过任一预算均返回 `BuildError::PartStyles`。
+
+`MAX_THEME_OVERRIDES` 是一份主题中通过 `ComponentParts::merge` 覆盖的控件类别数。`ComponentParts::from_defaults` 引用的静态默认表不占这个预算，多次覆盖同一类也只占一个槽。场景规划器记录已访问主题的峰值；应遍历产品支持的主题和局部作用域。没有提供该项的手写计划沿用全部 13 类的容量；超额的控件样式在装入场景时返回 `BuildError::PartStyles`。
 
 产品可在 Cargo 配置的 `[env]` 中设置带 `LIULI_` 前缀的预算和开关。完整范围和独立预算默认值见[构建定义](../crates/core/build.rs)。
 
 | 类别 | 参数 |
 |---|---|
-| 资源预算 | `MAX_NODES`、`MAX_DEPTH`、`TEXT_SLOTS_LIMIT`、`MAX_COMMANDS`、`MAX_TEXT_BYTES`、`MAX_DAMAGE`、`MAX_EFFECTS`、`MAX_ANIMATIONS`、`MAX_PART_STYLES`、`MAX_LAYOUT_EXTRAS`、`MAX_MODALS`、`MAX_SPARKLINES`、`MAX_SPARKLINE_SAMPLES`、`MAX_PROPERTY_BINDINGS`、`MAX_OUTPUT_SOURCES`、`PLAN_MAX_NODES` |
+| 资源预算 | `MAX_NODES`、`MAX_DEPTH`、`TEXT_SLOTS_LIMIT`、`MAX_COMMANDS`、`MAX_TEXT_BYTES`、`MAX_DAMAGE`、`MAX_EFFECTS`、`MAX_ANIMATIONS`、`MAX_PART_STYLES`、`MAX_PART_STATES`、`MAX_THEME_OVERRIDES`、`MAX_LAYOUT_EXTRAS`、`MAX_MODALS`、`MAX_SPARKLINES`、`MAX_SPARKLINE_SAMPLES`、`MAX_PROPERTY_BINDINGS`、`MAX_OUTPUT_SOURCES`、`PLAN_MAX_NODES` |
 | 0 或 1 开关 | `PLANNED`、`MASKS`、`SHADOWS`、`ICONS`、`PATHS`、`BITMAPS`、`VECTORS`、`TAB_INDICATOR`（滑动标记）、`SCROLL`（滚动物理）、`POINTER`、`REPEAT`、`METRICS`、`DMA`（引擎异步传输会话）、`OUTPUT_PALETTE`、`OUTPUT_SELECTORS`、`OUTPUT_ANIMATION_TAIL` |
 | 位掩码裁剪 | `USED_NODE_KINDS`、`USED_CONTENT_ICON_KINDS`、`USED_OUTPUT_KINDS`、`USED_PALETTE_KINDS`、`USED_BEHAVIOR_KINDS`、`USED_WIDGET_KINDS`、`USED_OUTPUT_SOURCES` |
 | 交互和布局 | `DRAG_THRESHOLD_PX`、`REPEAT_DELAY_MS`、`REPEAT_PERIOD_MS`、`SAMPLE_INTERVAL_MS`、`FRICTION_NUM`、`MAX_CUSTOM_CHILDREN`、`MAX_CLIP_DEPTH`、`FOCUS_HISTORY` |

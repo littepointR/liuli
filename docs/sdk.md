@@ -402,25 +402,17 @@ Tabs 把栏底线映射到轨道部件，把选中标记映射到指示器部件
 
 ```rust
 use liuli::prelude::*;
-use liuli_widgets::{PartRule, Theme, WidgetClass};
+use liuli_widgets::Theme;
 
-const RULES: &[PartRule] = &[PartRule {
-    class: WidgetClass::TAB,
-    parts: WidgetPartStyle::new()
-        .with_indicator_layout(IndicatorLayout {
-            span: IndicatorSpan::Content,
-            edge_offset: 2,
-            ..IndicatorLayout::UNDERLINE
-        })
-        .with_indicator_radius(2)
-        .with_indicator_motion(IndicatorMotion::Slide),
-}];
-let theme = Theme::DARK.map_parts(|p| p.with_rules(RULES));
+const TABS: Parts<Tab> = Tab::parts().indicator(PartStyle::new()
+    .layout(IndicatorLayout {span: IndicatorSpan::Content, edge_offset: 2, ..IndicatorLayout::UNDERLINE})
+    .radius(2).motion(IndicatorMotion::Slide));
+let theme = Theme { parts: Theme::DARK.parts.merge(TABS), ..Theme::DARK };
 ```
 
-`IndicatorShape` 提供底线、顶线、填充和隐藏。`with_track_size(0)` 单独隐藏分隔线。`IndicatorMotion` 提供居中展开、淡变、平移和即时切换，持续时间和缓动取自主题的选中态动效。平移由页签栏统一绘制，换行和滚动使用同一组逻辑坐标。减少动态效果时直接呈现最终状态。
+`IndicatorShape` 提供底线、顶线、填充和隐藏。`track(PartStyle::new().thickness(0))` 单独隐藏分隔线。`IndicatorMotion` 提供居中展开、淡变、平移和即时切换，持续时间和缓动取自主题的选中态动效。平移由页签栏统一绘制，换行和滚动使用同一组逻辑坐标。减少动态效果时直接呈现最终状态。
 
-**主题与实例的覆盖顺序。** 控件类别默认值先应用，同一主题中匹配该 `WidgetClass` 的规则按声明顺序合并，最后合并 `NodeProps::with_parts` 或声明后的 `Children::style_parts(key, parts)`。每次合并只覆盖显式提供的属性。`with_rules` 安装整张规则表。对子树使用派生的主题，对某个实例使用按键覆盖。文本、指示器和焦点环分别取色。
+**主题与实例的覆盖顺序。** 控件类别默认值先应用，同一主题中匹配该 `WidgetClass` 的规则按声明顺序合并，最后合并页面 `parts:` 中声明的 `Parts<控件>`，或通过 `Children::style_parts(key, parts)` 设置的实例样式。每次合并只覆盖显式提供的属性。`with_rules` 安装整张规则表。对子树使用派生的主题，对某个实例使用按键覆盖。文本、指示器和焦点环分别取色。
 
 **第三方控件。** 控件包可以定义 `const METER: WidgetClass = WidgetClass("vendor.meter");`。声明自绘节点时使用 `NodeProps::new().with_parts(theme.parts.resolve(METER))`。在 `App::measure_custom` 中通过第 5 个参数 `metrics: PartMetrics` 读取固有尺寸（默认实现可忽略 `_metrics`），在 `paint_custom` 中通过 `canvas.parts()`、`foreground()`、`background()` 和 `selection_indicator(control, content)` 读取相同样式和状态。颜色和指示器几何变动只需重绘，参与自绘测量的部件尺寸变动会触发重新测量。
 
@@ -445,7 +437,7 @@ ui.raw().custom(key, props)?;
 
 
 - 可在主题上使用 `Motion::STANDARD`、`SNAPPY` 或 `REDUCED`，也可用 `ThemedUi::with_style` 为一组控件覆盖 `Style.motion`。根主题启用 `with_reduced(true)` 后，子作用域继承该偏好。当前控件在下次提交抵达终态，仍会显示选中、按下和焦点反馈。
-- 控件可选内置缓动，或用 `StateMotion::with_curve` / `Motion::with_state_curve` 引用静态 `StyleCurve`。可自定义三次贝塞尔控制点或提供 17 个等间距采样值。每棵树可引用 `MAX_ANIMATIONS` 条不同的自定义曲线，重复引用共用一项，超限返回 `BuildError::MotionCurves`。内置缓动和时长不占这个配额。
+- 控件可选内置缓动，或用 `StateMotion::with_curve` / `Motion::with_state_curve` 引用静态 `StyleCurve`。可自定义三次贝塞尔控制点或提供 17 个等间距采样值。[页面 DSL](manual/features/page-dsl.md) 还可分别声明状态进入、退出的时序。每棵树共用 `MAX_ANIMATIONS` 个时序槽，自定义曲线及非统一时序配置占用该配额；相同配置可复用，超限返回 `BuildError::MotionCurves`。所有通道使用同一内置缓动和时长时不占槽。
 - 页面、入场、退场使用 `Motion.page`、`entrance`、`exit`。调用 `PageTransition::play_styled(motion, role, local, now)` 解析预设、时长和曲线。退场自动倒放，节点需保留到结束。应用持有的转场在偏好改变时调用 `apply_motion(motion, now)`，即可在同一事务抵达对应的终帧。业务采样周期和提示停留时间由应用独立设置。
 
 ### 模型持有的动画
@@ -707,7 +699,7 @@ try_message、try_dispatch 和 try_advance 提供事务结果。Busy 会交还�
 ### 8. 第三方设计系统扩展缝（`design-system` 特性）
 启用 `design-system`（或按需开启 `overlays`、`surfaces`、`part-painters`、`interactions`、`layout-plus`、`scroll-coord`）后，应用与控件包可完全通过公开接口构建任意风格规范（含 MD1 等）：
 - **多层弹层与锚定气泡**：`Children::overlay(key, OverlayPolicy::{Modal, LightDismiss, Modeless}, ...)`、`Children::set_anchor(key, AnchorSpec)`、`Children::set_z_index(key, z)` 与嵌套模态焦点栈。
-- **质感表面与圆角**：`CornerRadii` 四角独立圆角、`SurfaceStyle::with_dual_shadow`、`PressDepth::lift`、`SurfaceStyle::reveal`、`BitmapView::cropped` + `ImageFit`、`WidgetPartStyle::{with_pressed_radii, with_checked_radii}` 按状态插值圆角，以及 `WidgetCanvas::{radial_gradient, radial_border, gradient_border}`（`RadialGradient` / `GradientBorder` 命令）。
+- **质感表面与圆角**：`CornerRadii` 四角独立圆角、`SurfaceStyle::with_dual_shadow`、`PressDepth::lift`、`SurfaceStyle::reveal`、`BitmapView::cropped` + `ImageFit`、`PartStyle::on(state, PartStyle::new().corners(radii))` 按状态插值圆角，以及 `WidgetCanvas::{radial_gradient, radial_border, gradient_border}`（`RadialGradient` / `GradientBorder` 命令）。
 - **离屏图层变换与背景材质**：`layers` 特性支持 `Layer::{with_scale_permille, with_saturation_q3, with_noise, with_blend_mode}`、`LayerBlend::{Normal, PlusLighter, Multiply}`，以及 `Children::animate_layer_transform`（缩放到 250‰..=2000‰ 并联动命中反投影与高斯背景模糊最高 `r=24`）。
 - **Part 定制与交互扩展**：`WidgetPart::{Background, Foreground}`、`WidgetBehavior`（`measure` / `layout` / `paint` / `on_pointer`）、`WidgetCanvas::{measure_text, ascent, line_height, line_text}`、`RawInput::PointerHover` / `VisualState::HOVERED`、`Children::set_proximity_hover` + `WidgetCanvas::hover_origin()` 邻近悬停感知、`Children::set_edge_pan(key, EdgeMask, width_px)` 边缘拖拽抢占、`StateMotionMask` 多通道并发状态动效、`Children::set_hit_slop` / `set_paint_overflow` 与抬手保留 `PaintState::press_origin`。
 - **高级布局与物理联动**：`Align::Baseline`、`AspectRatio`（`set_aspect_ratio`）、`ScrollY` 粘性吸顶（`set_sticky`）、`HeroTransition` + `LayoutContext::{previous_rect, current_rect}`、`Presence` / `presence(...)`、`SpringDetents` 与 `App::NESTED_SCROLL`（`on_pre_scroll` / `on_overscroll` / `on_scroll_update`）。

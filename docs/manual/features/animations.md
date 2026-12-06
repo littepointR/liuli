@@ -62,7 +62,7 @@ page! { page MOTION_PAGE(Key(1)) {
         Custom(K_WAVE) { size: (Fill, Px(80)); }
         Button(K_BTN) {
             text: "弹性按键";
-            state_motion: StateMotion::new(MotionState::Pressed, 180, Easing::EaseOutCubic);
+            state pressed { transition: 180ms EaseOutCubic; }
             activated => Msg::Ping;
         }
         Custom(K_CARD) {

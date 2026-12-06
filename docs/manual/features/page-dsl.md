@@ -168,17 +168,17 @@ pub fn accessory_bar(
     trailing(ui)
 }
 
-// 3. 在页面中调用具名参数控件、slot!、ThemedUi 作用域与片段引入
+// 3. 在页面中组合具名内容槽、主题作用域和带业务键的列表行
 page! { page PANEL(Key(1)) {
     inputs: Fields;
     theme: Theme::DARK;
     Column {
         include details(model, model.selected);
         AccessoryBar {
-            leading: slot! { Label { text: "记录"; } };
-            trailing: slot! { Button { text: "保存"; activated => Msg::Save(model.selected); } };
+            leading: { Label { text: "记录"; } };
+            trailing: { Button { text: "保存"; activated => Msg::Save(model.selected); } };
         }
-        ThemeScope { style: Theme::LIGHT; content: slot! {
+        ThemeScope { style: Theme::LIGHT; content: {
             Label(Key(901)) { text: "亮色局部作用域"; }
         }; }
         VirtualList {
@@ -225,6 +225,39 @@ pub const FLOW_PAGE: liuli_widgets::flow::FlowLayout<6> = liuli_widgets::flow::p
 ```
 :::
 
+### 从默认控件到局部定制
+
+默认主题下，Wi-Fi 开关只需要 `checked: wifi_enabled;` 和 `toggled => Msg::ToggleWifi;`。前者读取模型，后者把用户的切换意图交给应用。程序同步 `wifi_enabled` 时不会派发 `toggled`。多个控件的间距写在父容器的 `gap:` 上；给设置行增加开关则写在它的 `trailing: { Toggle { … } };` 内容槽里。
+
+改控件自身的外观时，在部件路径上赋值。`state` 块使用相同的路径，只声明状态成立时的差异：
+
+```rust
+Button(K_FAVORITE) {
+    text: "收藏";
+    checked: favorite;
+    activated => Msg::ToggleFavorite;
+    background.radius: 12;
+    state checked {
+        background.radius: 20;
+        transition: { exit: 100ms EaseInQuad; };
+    }
+}
+
+ProgressBar(K_DOWNLOAD) {
+    value: percent;
+    indicator.color: theme.accent;
+    transition: 200ms EaseOutCubic;
+}
+```
+
+每个控件只接受它公开的部件：`Slider` 有 `track`、`indicator`、`knob`，`ProgressBar` 没有 `knob`。库或应用控件可以像 `liuli_widgets::dsl::Gauge` 那样公开同名的 `parts()` 类型入口及 `parts` 参数；页面仍写 `indicator.color: …;`。Rust 主题可以继续用类型化的 `parts()` 声明可复用的样式。
+
+仪表盘的最小用法是 `liuli_widgets::dsl::Gauge { value: load; }`。需要偏离默认的 `0..=100` 量程时加 `range: 20..=90;`；还可单独指定 `dial`、`diameter`、`ticks`、`label` 或 `transition`。`#[page_widget]` 的 `Option<T>` 参数允许省略，页面提供具体值时不用包 `Some(…)`。
+
+`checked`、`pressed`、`focused` 可以声明过渡；`disabled`、`hovered`、`editing` 可以覆盖绘制属性。控件上的 `transition:` 给出默认节奏，状态块里的单行设置同时覆盖进入和退出，`{ enter: …; exit: …; }` 可以只覆盖一个方向。省略的方向继承控件设置，再继承主题；`theme` 显式选择主题。减少动画时直接呈现目标。`value` 是数值属性，平滑显示它时把 `transition:` 写在控件上。
+
+过渡驱动控件已有的绘制通道，例如开关手柄、进度值和按钮背景圆角（`surfaces`）；颜色规则直接切换，布局不参与插值。同时播放多个独立状态需要 `interactions`。固定页的字面样式和时序表可放在 ROM；部件值也可以在动态页面读取当前主题。
+
 ## 配置速查
 
 ### 入口形态与主题规则
@@ -263,7 +296,7 @@ pub const FLOW_PAGE: liuli_widgets::flow::FlowLayout<6> = liuli_widgets::flow::p
 | `sticky` / `anchor` / `z_index` | `set_sticky`（滚动吸顶）、`set_anchor`（`AnchorSpec` 防裁切停靠）、`set_z_index`（堆叠次序 `i8`） |
 | `hit_slop` / `paint_overflow` / `proximity_hover` / `edge_pan` | `set_hit_slop`（扩大触控热区）、`set_paint_overflow`（越界描边/阴影像素）、`set_proximity_hover`（邻近微光半径）、`set_edge_pan`（边缘拖拽触发） |
 | `surface` / `layout_motion` / `flow_collapse_y` | `decorate`（注入 `SurfaceStyle` 材质与投影）、`set_layout_motion`、`set_flow_collapse_y`（`CollapsingHeader` 折叠联动） |
-| `part_overlay` | `style_parts`（在节点已有的部件样式之上合并覆盖） |
+| `parts` | 控件部件（按属性合并，例如 `Slider::parts().knob(HANDLE)`） |
 | `layer` / `layer_transform` | `animate_layer(opacity, turn)` 与 `animate_layer_transform`（`layers` 特性下驱动透明度与 3D/矩阵变换） |
 | `revision` / `custom_target` | `set_custom_rev`（标定自绘内容版本号）与 `set_custom_target` |
 | `apply` | 在节点挂载后执行修饰调用 `apply: model.swipe_back.attach(interactive);`（宏自动在首位注入 `(ui, node_key, ...)`） |
@@ -272,7 +305,7 @@ pub const FLOW_PAGE: liuli_widgets::flow::FlowLayout<6> = liuli_widgets::flow::p
 
 - **局部可路由属性**：`text: "亮度 {brightness:>3}%";`（遵循 Rust 格式化，字面花括号写 `{{`/`}}`）、`value`、`checked`、`fg`、`palette`、`samples`、`widget: LeafUpdate::new().value(v).checked(on)`、`output: &PROGRAM`、`outputs: [&A, &B]`（两个输出不得写同一属性），以及独立语句 `bind target_key => &PROGRAM;`。当 `props:` 与绑定混用时，按 `主题预设 < 显式属性 < 输出绑定` 生效。
 - **9 类内联事件与自动输入标志**：在控件块内直接写 `activated => Msg::...;`、`changed(v) => Msg::...(v);`、`toggled => ...;`、`dismissed => ...;`、`swiped_left => ...;`、`swiped_right => ...;`、`long_pressed => ...;`、`adjusted(delta) => ...;`、`navigated(dir) => ...;`。若节点未显式覆盖 `input:`，声明 `long_pressed`、`swiped_*`、`toggled`（非 `Toggle` 节点）或 `navigated` 会自动为 `InputSpec` 开启对应标志；`Button` 与 `Label` 不允许声明 `changed(v)`。
-- **复合控件命名与槽位语法**：`ControlName { param: expr; ... } => decoder;` 按公开函数参数名传递，支持 `theme` 省略继承；内容回调传 `slot! { ... }` 或带业务反查的行槽 `slot! { |idx| from lookup_fn; ... }`（行根须显式提供稳定业务键）。`include` 复用已经声明的片段并转发其事件；`bind` 给已有节点绑定输出。
+- **复合控件命名与槽位语法**：`ControlName { param: expr; ... } => decoder;` 按公开函数参数名传递，省略 `theme` 时继承当前主题。普通内容槽写 `trailing: { Button { … } };`；带业务键反查的行槽写 `row: { |idx| from lookup_fn; … };`（行根须显式提供稳定业务键）。也可用 `slot! { … }` 显式标记槽内容。`include` 复用片段并转发其事件；`bind` 给已有节点绑定输出。
 
 ### 应用交互钩子速查
 

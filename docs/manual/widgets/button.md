@@ -83,10 +83,10 @@ badge_button(
 ```
 @tab 局部定制与波纹
 ```rust
-let parts = ComponentParts::DEFAULT.with_button(
-    WidgetPartStyle::new().with_pressed_bg(rgb8(210, 120, 40)),
-);
-ui.with_parts(parts, |u| {
+let parts = ui.theme().parts.merge(Button::parts().background(
+    PartStyle::new().on(VisualState::PRESSED, PartStyle::new().solid(rgb8(210, 120, 40)))
+));
+ui.with_theme(Theme { parts, ..ui.theme() }, |u| {
     let props = with_ink_ripple(
         NodeProps {
             text: TextRef::Static("急停"),
@@ -108,7 +108,7 @@ ui.with_parts(parts, |u| {
 ### 特殊属性与语义约束
 
 - **默认输入角色**：原生 `Button` 默认携带 `InputSpec::TRIGGER`（点击、键盘/旋钮确认均可激活）。未显式覆盖 `input:` 时，声明 `long_pressed`、`swiped_left`/`swiped_right` 或 `toggled` 会自动补齐相应手势标志；`enabled: false` 自动跳过焦点环并屏蔽按压。
-- **专有属性**：`variant`（`Surface`/`Primary`/`Secondary`/`Outline`/`Ghost`/`Danger`，切换变体或禁用态会刷新主题预设解析）、`checked`（切换/选中态外观）、`icon`（27 类 `IconKind`）、`text`（支持 `"{field}"` 局部订阅，不可声明 `changed(v)`）、`max_lines` / `wrap` / `ellipsis` / `fit_font` / `font` / `text_align`、`fg` / `palette`、`focus_ring: (color, style)`、`press_feedback`、`parts`（可注入 `WidgetPartStyle::with_icon_painter` 替换图标画法）。
+- **专有属性**：`variant`（`Surface`/`Primary`/`Secondary`/`Outline`/`Ghost`/`Danger`，切换变体或禁用态会刷新主题预设解析）、`checked`（切换/选中态外观）、`icon`（27 类 `IconKind`）、`text`（支持 `"{field}"` 局部订阅，不可声明 `changed(v)`）、`max_lines` / `wrap` / `ellipsis` / `fit_font` / `font` / `text_align`、`fg` / `palette`、`focus_ring: (color, style)`、`press_feedback`、`parts`（可注入 `PartStyle::painter` 替换图标画法）。
 - **复合按钮键规划**：`badge_button` 必须提供 3 个互不冲突的 `keys: [容器键, 按钮键, 角标键]`，用户触发的 `ActionKind::Activate` 来自 `keys[1]`。
 
 ### 页面 DSL 语法
@@ -145,4 +145,4 @@ BadgeButton {
 | `ThemedUi::elevated_button` | 带抬升表面与投影的按钮 | `(key, text, icon, ButtonVariant, Elevation)` |
 | `ThemedUi::button_props` | 挂载已设置主题或绑定的按钮 | `(key, props)` 返回 `Result<(), BuildError>` |
 | `badge_button` | 带计数角标的复合按钮 | 需传入 3 个互不冲突的连续 `Key`；支持 `BadgeButton { ... }` |
-| `ComponentParts::with_button` / `IconPainter` | 覆写按压底色、圆角、波纹或自定义图标画法 | 搭配 `WidgetPartStyle`（`with_icon_painter`）与 `with_ink_ripple` |
+| `Button::parts` / `IconPainter` | 覆写按压底色、圆角、波纹或自定义图标画法 | 搭配 `PartStyle::painter`与 `with_ink_ripple` |

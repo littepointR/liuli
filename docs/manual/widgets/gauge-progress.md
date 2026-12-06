@@ -30,6 +30,8 @@
 
 ## 接入示例
 
+想让报警色固定在对应量程，可以把渐变设在已点亮的 `Indicator` 上。在页面的 `Gauge` 中写 `parts: Gauge::parts().indicator(PartStyle::new().fill(&SCALE));`，其中 `SCALE` 是静态的 `PartFill::along_track` 色表。指针转动时不会拉伸色表。详见[部件填充](../features/styles-and-themes.md)。
+
 页面示例使用 `use liuli_widgets::dsl::*;` 导入控件名。
 
 :::tabs
@@ -115,5 +117,5 @@ Spinner(Key(402)) { diameter: 28; now: now; }
 | `meter` / `meter_component` / `paint_meter` | 自完备极简数值条/指示表与绘制函数 | `range` 与 `value`，自动响应单色继承；含声明式组件封装 |
 | `radial::{RadialScale, DialFace}` | 可配置角度扫角、主次刻度与指针的圆形仪表基础几何 | 用于定制刻度密度、多弧轨或位图指针仪表 |
 | `paint_segmented_arc_gauge` | 分段告警阈值弧形仪表 | 设定 `warn_from`、`danger_from` 与标签文字，自动读取 `canvas.is_monochrome()` |
-| `ThemedUi::progress_bar` / `progress_bar` / `ThemedUi::progress_bar_styled` | `0..=100` 百分比进度条 | `progress_bar_styled` 接收 `WidgetPartStyle` 定制局部外观 |
+| `ThemedUi::progress_bar` / `progress_bar` / `ThemedUi::progress_bar_styled` | `0..=100` 百分比进度条 | `progress_bar_styled` 接收 `Parts<ProgressBar>` 定制局部外观 |
 | `ThemedUi::spinner` / `spinner` / `paint_spinner` | 毫秒时间驱动加载圈 | 建议注册 `App::animation_paints_only` 配 `state_motion(MotionState::Value)` |

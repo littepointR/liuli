@@ -34,6 +34,8 @@
 
 页面示例使用 `use liuli_widgets::dsl::*;` 导入控件名。
 
+要设置底板、轨道、已选段或手柄，请参见[部件填充对照表](../features/styles-and-themes.md)。同一份沿轨道渐变可用于直线和圆弧。
+
 :::tabs
 @tab 页面 DSL
 ```rust

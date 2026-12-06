@@ -32,6 +32,8 @@
 
 从 `liuli_widgets` 导入 `SliderTrack`。`Slider` 是原生节点；改变轨道不会改变键、绑定或事件。
 
+本页示例的 GAIN 使用彩虹底轨。启用 `surfaces` 后，给 `Slider` 写 `parts: Slider::parts().track(PartStyle::new().fill(&PartFill::SPECTRUM)).indicator(PartStyle::new().fill(&PartFill::Transparent));` 即可保留完整光谱，只移动手柄。底板、已选段和手柄可以[分别填色](../features/styles-and-themes.md)。
+
 :::tabs
 @tab 页面 DSL
 ```rust

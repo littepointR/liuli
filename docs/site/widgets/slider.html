@@ -41,6 +41,7 @@
 <h2 id="接入示例"><a class="anchor-link" href="#接入示例" title="复制小节链接">#</a>接入示例</h2>
 <p><code>Slider</code> 默认沿横轴取值。设置 <code>track: SliderTrack::ARC;</code> 即切换为<a href="arc-knob.html">圆弧轨道</a>，仍使用相同的 <code>range</code>、<code>step</code>、<code>value</code> 和 <code>changed(v)</code>。</p>
 <p>页面示例使用 <code>use liuli_widgets::dsl::*;</code> 导入控件名。</p>
+<p>要设置底板、轨道、已选段或手柄，请参见<a href="../features/styles-and-themes.html">部件填充对照表</a>。同一份沿轨道渐变可用于直线和圆弧。</p>
 <div class="tabs-box"><div class="tabs-bar"><button type="button" class="tab-btn active" data-tidx="0" data-tlabel="页面 DSL">页面 DSL</button><button type="button" class="tab-btn" data-tidx="1" data-tlabel="模型与局部更新">模型与局部更新</button><button type="button" class="tab-btn" data-tidx="2" data-tlabel="Rust 构建器与绘制">Rust 构建器与绘制</button></div><div class="tab-panel active" data-pidx="0"><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust">page! { page SLIDERS(<span class="tok-ty">Key</span>(<span class="tok-num">1</span>)) {
     inputs: <span class="tok-ty">Fields</span>;
     theme: <span class="tok-ty">Theme</span>::DARK;
