@@ -309,14 +309,14 @@ ProgressBar(K_DOWNLOAD) {
 
 ### 应用交互钩子速查
 
-在 `impl App` 中编写 `page! { interactions(m) { ... } }`，共支持以下 29 类钩子（同一钩子的多条匹配分支按顺序生成 `match`）：
+在 `impl App` 中编写 `page! { interactions(m) { ... } }`，共支持以下 32 类钩子（同一钩子的多条匹配分支按顺序生成 `match`）：
 
 | 类别 | 可用钩子名称 | 自动联动与说明 |
 |---|---|---|
 | 输入与焦点导航 | `action(ev)`、`back(focus)`、`pointer(key, ev)`、`transform(key, g)`、`text(key, input, now)`、`text_message(key, input)`、`text_target(focus_key)`、`focus_lost(scope, lost, next, now)`、`tab_key(key)` | `text`/`text_message` 与 `transform` 自动使用相同的 `key` 和 `if` 守卫生成 `accepts_text` 与 `accepts_transform`；`text` 返回 `Option<Change>`，`text_message` 返回 `Option<Msg>` |
 | 滚动与嵌套联动 | `scroll(key, offset)`、`scroll_controller(key)`、`pre_scroll(key, delta, phase, now)`、`overscroll(key, unconsumed, at_end, phase, now)`、`scroll_update(update, now)` | 声明 `pre_scroll`、`overscroll` 或 `scroll_update` 时自动设置 `const NESTED_SCROLL: bool = true;` |
 | 自适应布局与自绘 | `layout(cx)`、`layout_committed()`、`measure(key, font, available, metrics)`、`layout_custom(key, child_sizes, available, out_rects)`、`paint(key, props, canvas)`、`paint_override(key, kind, props, state, canvas)`、`sources(key)` | 声明 `layout` 时自动设置 `const ADAPTIVE_LAYOUT: bool = true;`；`sources(key)` 对应 `App::custom_view_sources`（返回字段脏掩码或 `0`） |
-| 页面记忆生命周期 | `page_id()`、`page_restore(id)`、`page_committed(id, focus, scroll_key, offset)` | 与 `Tabs`、`Navigator` 及跨页焦点/滚动恢复协同 |
+| 页面记忆与双页转场 | `page_id()`、`current_page()`、`transition()`、`build_page(page, out)`、`page_restore(id)`、`page_committed(id, focus, scroll_key, offset)` | 与 `Tabs`、`Navigator`、`NavigationTransition`、`TabTransition`、`PageStage` 及跨页焦点/滚动恢复协同（`current_page`/`transition`/`build_page` 需 `page-transitions`） |
 | 动画与定时器 | `animate(key) => &mut m.anim;`、`animate_with(visitor);`、`paint_only(key)`、`animation_change(key)`、`deadline(now)`、`timer(now)` | `paint_only`（`animation_paints_only`）可跳过动画布局重排；`animate_with` 适于委托多个子控制器批量注册 |
 
 > [!TIP]

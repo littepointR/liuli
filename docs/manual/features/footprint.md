@@ -84,5 +84,5 @@ page! { page PLANNED(ROOT) {
 | 核心开关 (0/1 裁剪) | `LIULI_PLANNED`、`LIULI_MASKS`、`LIULI_SHADOWS`、`LIULI_ICONS`、`LIULI_PATHS`、`LIULI_BITMAPS`、`LIULI_VECTORS`、`LIULI_TAB_INDICATOR`、`LIULI_SCROLL`、`LIULI_POINTER`、`LIULI_REPEAT`、`LIULI_METRICS`、`LIULI_DMA`、`LIULI_OUTPUT_PALETTE`、`LIULI_OUTPUT_SELECTORS`、`LIULI_OUTPUT_ANIMATION_TAIL` |
 | 位掩码裁剪 | `LIULI_USED_NODE_KINDS`、`LIULI_USED_CONTENT_ICON_KINDS`、`LIULI_USED_OUTPUT_KINDS`、`LIULI_USED_PALETTE_KINDS`、`LIULI_USED_BEHAVIOR_KINDS`、`LIULI_USED_WIDGET_KINDS`、`LIULI_USED_OUTPUT_SOURCES` |
 | 手感与缓存调优 | `LIULI_DRAG_THRESHOLD_PX`、`LIULI_REPEAT_DELAY_MS`、`LIULI_REPEAT_PERIOD_MS`、`LIULI_SAMPLE_INTERVAL_MS`、`LIULI_FRICTION_NUM`、`LIULI_FOCUS_HISTORY`、`LIULI_FONT_SLOTS`、`LIULI_KERN_CACHE_SLOTS`、`LIULI_IME_DISPLAY_BYTES`、`LIULI_IME_PREEDIT_BYTES`、`LIULI_IME_CANDIDATES` |
-| 可选 Cargo 特性 | `output-routing`、`grid-tracks`、`responsive-grid`、`bitmap-pivot`、`shaped-inline`、`ime-zh-font`、`layers`、`layer-pool`、`surfaces`、`overlays`、`interactions`、`scroll-copy`、`sparse-repair`、`mono`、`misc-fixed`、`enhanced`、`design-system` |
+| 可选 Cargo 特性 | `output-routing`、`grid-tracks`、`responsive-grid`、`bitmap-pivot`、`shaped-inline`、`ime-zh-font`、`layers`、`layer-pool`、`surfaces`、`overlays`、`interactions`、`page-transitions`（复用双槽保留树与命令表实现 1× `MAX_NODES` 零全屏缓冲双页转场，关闭时零开销）、`scroll-copy`、`sparse-repair`、`mono`、`misc-fixed`、`enhanced`、`design-system` |
 :::

@@ -24,8 +24,8 @@
 :::cards
 @item 轻点切页与旋钮横移 | 输入切换
 点击或左右浏览选定页签后直接一步映射为强类型页标识；构建期间若检测到重复键号则立刻触发原子报错防串页。
-@item 强类型栈出栈回传 | 页面路由
-定长堆栈无需动态分配即可入栈编辑明细页，完成或按下返回键出栈时直接把确认或修改结果精确交还上级页面。
+@item 强类型栈出栈回传与双页转场 | 页面路由
+定长堆栈无需动态分配即可入栈编辑明细页，完成或按下返回键出栈时直接把确认或修改结果精确交还上级页面；开启双页转场后可在不增加节点预算与全屏缓冲的前提下实现真双页推拉、视差覆盖与拖动中两页内容同步实时更新。
 :::
 
 ## 接入示例
@@ -132,4 +132,5 @@ Tabs(K_TABS) { items: ITEMS; selected: sel; layout: TabLayout::Wrap { max_rows: 
 | `TabController::new` / `.with_policy` / `.view` / `.selection` | 统一声明页签表头与惰性面板 | 不同页签共享 `id` 或 `key` 返回 `BuildError::DuplicateKey` |
 | `TabsPolicy` / `TabActivation` / `FocusScope` | 页签激活时机（`Immediate`/`OnConfirm`）、边界夹紧与面板焦点域 | `CYCLIC_PANEL`、`DIRECTIONAL_PANEL` 等由产品策略显式选定 |
 | `Tabs` / `TabPage` / `TabLayout` / `components::tabs` / `components::tab_panel` | 三模式自适应页签条构建器与静态容量辅助 | `Scroll` / `Wrap` / `Columns(n)` 布局（默认 `Scroll`）；面板容器亦可在 `Children::tab_panel` 挂载 |
-| `Navigator::<R, N>` / `RouteReturn` / `KeyedState` / `StateCapacity` | 定长零堆页面栈与页局部缓存 | 与 `App::page_id` / `is_tab_key` / `page_restore` / `on_page_committed` 联动；`KeyedState` 满时返回 `StateCapacity` |
+| `Navigator::<R, N>` / `RouteReturn` / `KeyedState` / `StateCapacity` | 定长零堆页面栈（含 `depth`/`can_pop`/`previous`）与页局部缓存 | 与 `App::page_id` / `is_tab_key` / `page_restore` / `on_page_committed` 联动；`KeyedState` 满时返回 `StateCapacity` |
+| `NavigationTransition` / `TabTransition` / `PageStage` | 双页推栈/退栈/边缘侧滑返回、方向标签转场与静止 Chrome 舞台标记（`page-transitions`） | `TabPanel` 自动作为舞台；`live_underlay` 控制拖动中是否持续刷新底页 |

@@ -256,7 +256,7 @@ page! { interactions(m) {
 | 输入与导航 | `action`（自行组合 `App::view` 时使用）、`back`、`pointer`、`transform`、`text`、`text_message`、`text_target`、`focus_lost`、`tab_key` |
 | 滚动 | `scroll`、`scroll_controller`、`pre_scroll`、`overscroll`、`scroll_update` |
 | 布局与绘制 | `layout`、`layout_committed`、`measure`、`layout_custom`、`paint`、`paint_override`、`sources` |
-| 页面生命周期 | `page_id`、`page_restore`、`page_committed` |
+| 页面生命周期与双页转场 | `page_id`、`current_page`、`transition`、`build_page`、`page_restore`、`page_committed` |
 | 动画与时钟 | `animate`、`animate_with`、`paint_only`、`animation_change`、`deadline`、`timer` |
 
 参数顺序与 `App` 对应钩子相同，省去模型参数；同一钩子的匹配项按声明顺序处理。`text` 直接更新模型；未匹配的文本可通过 `text_message` 返回业务消息，交给 `update`。`layout` 自动启用自适应布局，声明嵌套滚动处理时自动启用相应回调。`apply: model.swipe_back.attach(interactive);` 在节点挂载后把该节点的键传给控制器。设备输入采集、显示驱动和绘制原语使用原有 Rust 接口。
@@ -675,7 +675,7 @@ try_message、try_dispatch 和 try_advance 提供事务结果。Busy 会交还�
 - **表单与数值日时**（`inputs`、`numeric`、`datetime`、`date_field`）：`Checkbox` / `paint_checkbox`、`radio` / `paint_radio`、`Dropdown`（`DropdownState`）、`roller`（`RollerState`）、多行文本编辑器 `multi_line_editor` / `paint_multi_line_editor`（`MultiLineState`）、`SpinBox`、`PinInput`、`Ipv4Input`、`HexInput`、`RangeSlider`、`color_temp_slider`、`slider_readout`、`DatePicker`、`Calendar`、`TimePicker`、`DurationPicker`、`WeekdayRepeat` 与 `date_field::DateField`。
 - **数据展示与仪表**（`data`、`charts`、`radial`）：`data_table`、`SelectableTable`（`output-routing`）、`Gauge` / `paint_gauge`（`GaugeDial`）、`spinner`、`radial::{RadialScale, DialFace}`、`RichText` / `paint_rich_text`（`TextSpan`）、`Marquee`、`QrCode`、`CartesianChart` 以及 `paint_area_chart` / `paint_bar_chart` / `paint_stacked_bar_chart` / `paint_horizontal_bar_chart` / `paint_multi_line_chart` / `paint_donut_chart` / `paint_waveform` / `paint_status_grid` / `paint_telemetry_chart`（`ChartSeries`）。
 - **HMI 与弹层**（`hmi`、`overlays`）：`FormRow`、`accordion_header`、`TreeRow`、`wizard_steps`、`banner`、`empty_state`、`softkey_bar`、`BottomSheet`、`NavigationDrawer` 与 `AnchoredPopover`。
-- **页面转场**使用 `PageTransition` 和 `TransitionFrame`。预设、组合与自定义用法见本页“控件状态动画与主题”与“模型持有的动画”。
+- **页面转场**：单页预设与自定义动效使用 `PageTransition` 和 `TransitionFrame`；启用 `page-transitions`（已包含在 `design-system` 中）后，使用 `NavigationTransition`（组合 `Navigator` 与可打断边缘侧滑返回）、`TabTransition`、`PageStage` 及 `App::{current_page, transition, build_page}`（`ActiveTransition`、`DualTransitionStyle`、`PageToken`）复用双槽树与双命令表进行条带级并发双页合成（1× `MAX_NODES`、零全屏像素帧缓冲、支持拖动停在半途时两页控件内容同步实时更新与固定页眉/底栏静止）。
 
 ### 4. L565 v1/v2 压缩纹理、渐变、旋转与硬件 2D 加速
 - **位图打包 v1/v2**：`liuli-image` 支持 `--v2`、`--rle`（行索引行程压缩）、`--alpha4`、`--mask-a4`、`--indexed4`、`--indexed8`、`--dither` 与 `--chroma-key <hex>`；对应渲染标志 `L565_FLAG_CHROMA_KEY`、`L565_FLAG_ALPHA4`、`L565_FLAG_RLE`、`L565_FLAG_MASK_A4`、`L565_FLAG_INDEXED4`、`L565_FLAG_INDEXED8`。
@@ -703,6 +703,7 @@ try_message、try_dispatch 和 try_advance 提供事务结果。Busy 会交还�
 - **离屏图层变换与背景材质**：`layers` 特性支持 `Layer::{with_scale_permille, with_saturation_q3, with_noise, with_blend_mode}`、`LayerBlend::{Normal, PlusLighter, Multiply}`，以及 `Children::animate_layer_transform`（缩放到 250‰..=2000‰ 并联动命中反投影与高斯背景模糊最高 `r=24`）。
 - **Part 定制与交互扩展**：`WidgetPart::{Background, Foreground}`、`WidgetBehavior`（`measure` / `layout` / `paint` / `on_pointer`）、`WidgetCanvas::{measure_text, ascent, line_height, line_text}`、`RawInput::PointerHover` / `VisualState::HOVERED`、`Children::set_proximity_hover` + `WidgetCanvas::hover_origin()` 邻近悬停感知、`Children::set_edge_pan(key, EdgeMask, width_px)` 边缘拖拽抢占、`StateMotionMask` 多通道并发状态动效、`Children::set_hit_slop` / `set_paint_overflow` 与抬手保留 `PaintState::press_origin`。
 - **高级布局与物理联动**：`Align::Baseline`、`AspectRatio`（`set_aspect_ratio`）、`ScrollY` 粘性吸顶（`set_sticky`）、`HeroTransition` + `LayoutContext::{previous_rect, current_rect}`、`Presence` / `presence(...)`、`SpringDetents` 与 `App::NESTED_SCROLL`（`on_pre_scroll` / `on_overscroll` / `on_scroll_update`）。
+- **双页并发转场（`page-transitions` 特性）**：`ActiveTransition`、`DualTransitionStyle::{PushLeft, PushRight, PushUp, PushDown, CoverLeft, CoverRight, CrossFade}`、`PageToken`、`Children::{page_stage, set_page_stage}`、`Engine::{is_transitioning, render_frame}`、`RenderFrame` / `DualTransitionFrame` / `EdgeShadow` / `EdgeSide` / `LayerSlice`，以及高层控制器 `NavigationTransition`、`TabTransition`、`PageStage`（同步刷屏与异步 DMA 均零全屏缓冲支持）。
 - **设计系统控件扩展与解耦主题包**：`liuli_widgets::{ink, scroll_ext, overlays, physics}` 提供基础语义控件；可选包 `liuli-themes` 通过公开接口实现 MD1、MD2、MD3（Material You）、iOS、Fluent 和单色六套主题。交互示例使用 `liuli_widget_demo::theme_showcase::ThemeShowcaseApp`。可通过 `cargo test --release -p liuli-widget-demo --features desktop,enhanced --test theme_showcase` 在仓库回放指针、按键和旋钮。
 
 ## 版本与兼容性

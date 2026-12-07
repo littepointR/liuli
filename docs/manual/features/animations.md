@@ -5,7 +5,7 @@
 :::
 
 :::specs
-模块: 物理动效与页面转场 | 特性门: 默认基础缓动 (图层/弹簧可选) | 默认周期: 16 ms
+模块: 物理动效与页面转场 | 特性门: 默认基础缓动 (`layers` / `page-transitions` 可选) | 默认周期: 16 ms
 :::
 
 :::playground motion-transition-lab
@@ -54,6 +54,22 @@ impl App for ScopeApp {
     fn animation_paints_only(key: Key) -> bool { key == K_WAVE }
 }
 ```
+@tab 双页实时并发转场（`page-transitions`）
+```rust
+// 复用 Storage 双槽树/命令缓冲：保持 1x MAX_NODES、零全屏像素帧缓冲，
+// 且拖动停在半途时底页与顶页控件内容均可实时更新，顶/底固定栏静止不动。
+page! { interactions(m) {
+    current_page() => PageToken::from_page_id(m.nav.current() as u8);
+    transition() => m.nav.active_transition(|r| PageToken::from_page_id(r as u8));
+    build_page(page, out) => Some(build_route(m, page, out));
+    deadline(now) => match m.nav.next_wakeup(now) {
+        NextWakeup::Now => Some(now),
+        NextWakeup::At(t) => Some(t),
+        NextWakeup::OnEvent => None,
+    };
+    timer(now) => { let _ = m.nav.tick(now); Change::Unchanged };
+}}
+```
 @tab 页面 DSL 动效绑定
 ```rust
 page! { page MOTION_PAGE(Key(1)) {
@@ -86,7 +102,8 @@ page! { interactions(m) {
 
 | 类型与配置 | 含义 | 适用说明 |
 |---|---|---|
-| `TransitionKind` (16 种) / `TransitionRole` / `PageTransition` | Slide / Float / Zoom / Pop / Bounce / Shake / Flip 转场 | 页面切换与视图挂载 |
+| `TransitionKind` (16 种) / `TransitionRole` / `PageTransition` | Slide / Float / Zoom / Pop / Bounce / Shake / Flip 单页转场 | 单页入场/退场与子树挂载 |
+| `ActiveTransition` / `DualTransitionStyle` / `NavigationTransition` / `TabTransition` / `PageStage` | 双页条带并发合成转场（`PushLeft/Right/Up/Down`、`CoverLeft/Right`、`CrossFade`） | `page-transitions` 特性；1× 单页节点预算、零全屏缓冲、支持拖动期间双页实时更新与固定 Chrome |
 | `SpringConfig` / `SpringDetents` / `SpringCursor` / `AnimatedSeries` | 阻尼弹簧配置、吸附挡位、双缘游标与多曲线平滑数值过渡 | 滚动滑行、抽屉、单色反白条与仪表 |
 | `OverlayPresence` | 管理弹窗打开/退场动画周期及半透明遮罩透明度 | 避免退场过程挡住下一次点击 |
 | `LIULI_MAX_ANIMATIONS=0` / `motion.reduced` | 全局编译裁剪掉动效状态机或运行时瞬切无动效 | 极低功耗 E-Ink 或极致尺寸 |
