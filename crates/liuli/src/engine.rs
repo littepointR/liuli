@@ -267,9 +267,8 @@ fn active_scope_id(tree: &RetainedTree) -> Option<NodeId> {
 pub struct PresentContext<'a> {
     screen: Rect,
     band_height: u32,
-    cmds: &'a CommandList,
+    frame: liuli_render::RenderFrame<'a, RetainedTree>,
     damage: &'a mut DamageSet,
-    tree: &'a RetainedTree,
     #[cfg(feature = "platform-blend")]
     blend: fn(&mut [u16], Rgb565, u8),
 }
@@ -282,14 +281,13 @@ impl<'a> PresentContext<'a> {
         fonts: &P,
     ) -> Result<(PresentStatus, FrameMetrics), liuli_render::sync::FrameError<S::Error, P::Error>>
     {
-        liuli_render::sync::present_sink_with_accel(
+        liuli_render::sync::present_frame_sink_with_accel(
             sink,
             scratch,
             self.screen,
             self.band_height,
-            self.cmds,
+            &self.frame,
             self.damage,
-            self.tree,
             fonts,
             #[cfg(feature = "platform-blend")]
             self.blend,
@@ -298,6 +296,59 @@ impl<'a> PresentContext<'a> {
             &mut liuli_render::SoftAccel,
         )
     }
+}
+
+#[cfg(feature = "page-transitions")]
+#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+struct TransitionSlot {
+    token: liuli_core::view::PageToken,
+    tree_idx: u8,
+    cmd_idx: u8,
+    sources_mask: u32,
+    has_custom_paint: bool,
+}
+
+#[cfg(feature = "page-transitions")]
+#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+struct TransitionSession {
+    underlay: TransitionSlot,
+    overlay: TransitionSlot,
+    overlay_is_primary: bool,
+    style: liuli_core::view::DualTransitionStyle,
+    progress_permille: u16,
+    live_underlay: bool,
+}
+
+fn build_render_frame<'a>(
+    cmds: &'a [CommandList],
+    trees: &'a [RetainedTree; 2],
+    active_tree_idx: u8,
+    active_cmd_idx: u8,
+    #[cfg(feature = "page-transitions")] transition: Option<&TransitionSession>,
+) -> liuli_render::RenderFrame<'a, RetainedTree> {
+    #[cfg(feature = "page-transitions")]
+    if let Some(tr) = transition {
+        let chrome_t = active_tree_idx as usize;
+        let chrome_c = active_cmd_idx as usize;
+        let u_t = tr.underlay.tree_idx as usize;
+        let u_c = tr.underlay.cmd_idx as usize;
+        let o_t = tr.overlay.tree_idx as usize;
+        let o_c = tr.overlay.cmd_idx as usize;
+        return liuli_render::RenderFrame::Dual(liuli_render::DualTransitionFrame::from_active(
+            &cmds[chrome_c],
+            &trees[chrome_t],
+            &cmds[u_c],
+            &trees[u_t],
+            &cmds[o_c],
+            &trees[o_t],
+            tr.style,
+            tr.progress_permille,
+        ));
+    }
+    liuli_render::RenderFrame::single(
+        &cmds[active_cmd_idx as usize],
+        &trees[active_tree_idx as usize],
+    )
 }
 
 pub struct Engine<'s, 'f, A: App, F: FontProvider + TextMeasurer = FontSet<'f>> {
@@ -342,6 +393,10 @@ pub struct Engine<'s, 'f, A: App, F: FontProvider + TextMeasurer = FontSet<'f>> 
     used_external_font: bool,
     input_profile: InputProfile,
     active_page: u8,
+    #[cfg(feature = "page-transitions")]
+    active_page_token: liuli_core::view::PageToken,
+    #[cfg(feature = "page-transitions")]
+    transition: Option<TransitionSession>,
     last_content_focus: Option<Key>,
     _font_lt: core::marker::PhantomData<&'f ()>,
 }
@@ -476,6 +531,8 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         storage.focus.ring_visible = profile.focus_nav && profile.initial_focus_ring;
         let _ = storage.clock.advance_to(now);
         let active_page = A::page_id(&model);
+        #[cfg(feature = "page-transitions")]
+        let active_page_token = A::current_page(&model);
 
         let mut engine = Self {
             storage,
@@ -519,12 +576,27 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             scroll: crate::scroll::TouchScroll::default(),
             input_profile: profile,
             active_page,
+            #[cfg(feature = "page-transitions")]
+            active_page_token,
+            #[cfg(feature = "page-transitions")]
+            transition: None,
             last_content_focus: None,
             _font_lt: core::marker::PhantomData,
         };
         engine.commit_view_inner(now)?;
+        #[cfg(feature = "page-transitions")]
+        if A::transition(&engine.model).is_some() {
+            let _ = engine.sync_transition(now, Change::View)?;
+        }
         engine.storage.damage.mark_full_screen(screen);
         Ok(engine)
+    }
+
+    /// Returns whether a dual-page transition is currently active.
+    #[cfg(feature = "page-transitions")]
+    #[inline]
+    pub const fn is_transitioning(&self) -> bool {
+        self.transition.is_some()
     }
 
     #[inline]
@@ -865,6 +937,19 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         self.storage.active_cmds()
     }
 
+    /// Returns the current frame descriptor (single command list, or active dual-page transition frame).
+    #[inline]
+    pub fn render_frame(&self) -> liuli_render::RenderFrame<'_, RetainedTree> {
+        build_render_frame(
+            &self.storage.cmds,
+            &self.storage.trees,
+            self.storage.active_tree_idx,
+            self.storage.active_cmd_idx,
+            #[cfg(feature = "page-transitions")]
+            self.transition.as_ref(),
+        )
+    }
+
     #[inline]
     pub fn damage(&self) -> &DamageSet {
         &self.storage.damage
@@ -1116,6 +1201,14 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
     }
 
     fn commit_full_change(&mut self, now: InstantMs, change: Change) -> Result<(), BuildError> {
+        #[cfg(feature = "page-transitions")]
+        if self.has_committed_once
+            && (self.transition.is_some() || A::transition(&self.model).is_some())
+        {
+            self.sync_transition(now, change)?;
+            self.sync_animations(now, false);
+            return Ok(());
+        }
         // A jump or a kinetic step may change the materialized rows. Build the
         // candidate with the new window, just as for a direct drag.
         if self.has_committed_once && A::page_id(&self.model) == self.active_page {
@@ -1576,6 +1669,14 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
     }
 
     fn commit_model_view(&mut self, now: InstantMs, change: Change) -> Result<(), BuildError> {
+        #[cfg(feature = "page-transitions")]
+        if self.has_committed_once
+            && (self.transition.is_some() || A::transition(&self.model).is_some())
+        {
+            self.sync_transition(now, change)?;
+            self.sync_animations(now, false);
+            return Ok(());
+        }
         if self.try_property_view(
             now,
             change,
@@ -2152,6 +2253,10 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         self.scene_version = self.scene_version.wrapping_add(1);
         self.has_committed_once = true;
         self.active_page = new_page;
+        #[cfg(feature = "page-transitions")]
+        {
+            self.active_page_token = A::current_page(&self.model);
+        }
 
         if page_switched {
             self.last_content_focus = self
@@ -2317,12 +2422,19 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         sync_styles: Option<InstantMs>,
     ) -> Result<(), BuildError> {
         let active_t_idx = self.storage.active_tree_idx as usize;
-        #[cfg(feature = "layers")]
+        #[cfg(feature = "page-transitions")]
+        let in_transition = self.transition.is_some();
+        #[cfg(not(feature = "page-transitions"))]
+        let in_transition = false;
         let active_c_idx = self.storage.active_cmd_idx as usize;
         #[cfg(feature = "layers")]
-        let cand_c_idx = 1 - active_c_idx;
+        let cand_c_idx = if in_transition {
+            active_c_idx
+        } else {
+            1 - active_c_idx
+        };
         #[cfg(not(feature = "layers"))]
-        let cand_c_idx = 0usize;
+        let cand_c_idx = if in_transition { active_c_idx } else { 0usize };
         let tree = &self.storage.trees[active_t_idx];
         let focus_info =
             Self::paint_focus_info_for(tree, &self.storage.focus, self.storage.pointer_state());
@@ -2390,7 +2502,9 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             return Err(err);
         }
         #[cfg(feature = "layers")]
-        liuli_core::layers::reuse_groups(&mut self.storage.cmds, active_c_idx, tree, tree);
+        if !in_transition {
+            liuli_core::layers::reuse_groups(&mut self.storage.cmds, active_c_idx, tree, tree);
+        }
         self.storage.anims.copy_from(&self.storage.cand_anims);
         if sync_styles.is_some() {
             self.storage.trees[active_t_idx]
@@ -2696,7 +2810,13 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         let press_eligible = !pressed.any() || tree.effects.is_empty();
         #[cfg(not(all(feature = "output-routing", liuli_output_widget)))]
         let press_eligible = !dirty || tx.pressed_mask == Self::pressed_mask(tree);
-        let commit = if self.property_layout.is_some()
+        #[cfg(feature = "page-transitions")]
+        let transition_active = self.has_committed_once
+            && (self.transition.is_some() || A::transition(&self.model).is_some());
+        #[cfg(not(feature = "page-transitions"))]
+        let transition_active = false;
+        let commit = if !transition_active
+            && self.property_layout.is_some()
             && tx.scroll_log.entries().0.is_empty()
             && previous_focus == current_focus
             && press_eligible
@@ -3475,6 +3595,14 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                 return Err(TransactionError::Build(err));
             }
         }
+        #[cfg(feature = "page-transitions")]
+        if self.has_committed_once
+            && (self.transition.is_some() || A::transition(&self.model).is_some())
+            && let Err(err) = self.sync_transition(now, Change::Unchanged)
+        {
+            self.view_pending = true;
+            return Err(TransactionError::Build(err));
+        }
         Ok(consumed)
     }
 
@@ -3509,6 +3637,12 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         if change != Change::Unchanged || self.view_pending {
             self.commit_model_view(now, change)?;
         } else {
+            #[cfg(feature = "page-transitions")]
+            if self.has_committed_once
+                && (self.transition.is_some() || A::transition(&self.model).is_some())
+            {
+                self.sync_transition(now, Change::Unchanged)?;
+            }
             self.sync_animations(now, false);
         }
         Ok(())
@@ -3645,6 +3779,23 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                 }
                 match self.commit_commands(true, Some(now)) {
                     Ok(()) => any_change = true,
+                    Err(err) => {
+                        self.view_pending = true;
+                        build_err = Some(err);
+                    }
+                }
+            }
+        } else {
+            #[cfg(feature = "page-transitions")]
+            if self.has_committed_once
+                && (self.transition.is_some() || A::transition(&self.model).is_some())
+            {
+                match self.sync_transition(now, Change::Unchanged) {
+                    Ok(changed) => {
+                        if changed {
+                            any_change = true;
+                        }
+                    }
                     Err(err) => {
                         self.view_pending = true;
                         build_err = Some(err);
@@ -3977,12 +4128,13 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             self.used_external_font = external;
             #[cfg(feature = "layers")]
             {
-                let active_c_idx = self.storage.active_cmd_idx as usize;
-                if let Some(layers) = self.storage.cmds[active_c_idx].layers.as_mut() {
-                    for layer in layers {
-                        layer.group.get_mut().ready = false;
-                        layer.retained = Rect::ZERO;
-                        layer.backdrop.get_mut().clear = None;
+                for cmd in &mut self.storage.cmds {
+                    if let Some(layers) = cmd.layers.as_mut() {
+                        for layer in layers {
+                            layer.group.get_mut().ready = false;
+                            layer.retained = Rect::ZERO;
+                            layer.backdrop.get_mut().clear = None;
+                        }
                     }
                 }
             }
@@ -4000,17 +4152,22 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             return Err(PresentError::DmaBusy.into());
         }
         self.sync_font_layer_cache(true);
-        let active_t_idx = self.storage.active_tree_idx as usize;
-        let active_c_idx = self.storage.active_cmd_idx as usize;
+        let frame = build_render_frame(
+            &self.storage.cmds,
+            &self.storage.trees,
+            self.storage.active_tree_idx,
+            self.storage.active_cmd_idx,
+            #[cfg(feature = "page-transitions")]
+            self.transition.as_ref(),
+        );
 
-        let (status, mut m) = liuli_render::sync::present_sink_with_accel(
+        let (status, mut m) = liuli_render::sync::present_frame_sink_with_accel(
             sink,
             scratch,
             self.screen,
             self.band_height,
-            &self.storage.cmds[active_c_idx],
+            &frame,
             &mut self.storage.damage,
-            &self.storage.trees[active_t_idx],
             fonts,
             #[cfg(feature = "platform-blend")]
             self.blend,
@@ -4032,17 +4189,22 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             return Err(PresentError::DmaBusy.into());
         }
         self.sync_font_layer_cache(false);
-        let active_t_idx = self.storage.active_tree_idx as usize;
-        let active_c_idx = self.storage.active_cmd_idx as usize;
+        let frame = build_render_frame(
+            &self.storage.cmds,
+            &self.storage.trees,
+            self.storage.active_tree_idx,
+            self.storage.active_cmd_idx,
+            #[cfg(feature = "page-transitions")]
+            self.transition.as_ref(),
+        );
 
-        let (status, mut m) = liuli_render::sync::present_sink_with_accel(
+        let (status, mut m) = liuli_render::sync::present_frame_sink_with_accel(
             sink,
             scratch,
             self.screen,
             self.band_height,
-            &self.storage.cmds[active_c_idx],
+            &frame,
             &mut self.storage.damage,
-            &self.storage.trees[active_t_idx],
             &self.fonts,
             #[cfg(feature = "platform-blend")]
             self.blend,
@@ -4064,14 +4226,19 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             return Err(PresentError::DmaBusy);
         }
         self.sync_font_layer_cache(false);
-        let active_t_idx = self.storage.active_tree_idx as usize;
-        let active_c_idx = self.storage.active_cmd_idx as usize;
+        let frame = build_render_frame(
+            &self.storage.cmds,
+            &self.storage.trees,
+            self.storage.active_tree_idx,
+            self.storage.active_cmd_idx,
+            #[cfg(feature = "page-transitions")]
+            self.transition.as_ref(),
+        );
         let ctx = PresentContext {
             screen: self.screen,
             band_height: self.band_height,
-            cmds: &self.storage.cmds[active_c_idx],
+            frame,
             damage: &mut self.storage.damage,
-            tree: &self.storage.trees[active_t_idx],
             #[cfg(feature = "platform-blend")]
             blend: self.blend,
         };
@@ -4099,17 +4266,22 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             return Err(PresentError::DmaBusy.into());
         }
         self.sync_font_layer_cache(true);
-        let active_t_idx = self.storage.active_tree_idx as usize;
-        let active_c_idx = self.storage.active_cmd_idx as usize;
+        let frame = build_render_frame(
+            &self.storage.cmds,
+            &self.storage.trees,
+            self.storage.active_tree_idx,
+            self.storage.active_cmd_idx,
+            #[cfg(feature = "page-transitions")]
+            self.transition.as_ref(),
+        );
 
-        let (status, mut m) = liuli_render::sync::present_sync_with_provider(
+        let (status, mut m) = liuli_render::sync::present_frame_sync_with_provider(
             target,
             scratch,
             self.screen,
             self.band_height,
-            &self.storage.cmds[active_c_idx],
+            &frame,
             &mut self.storage.damage,
-            &self.storage.trees[active_t_idx],
             fonts,
             finish,
             #[cfg(feature = "platform-blend")]
@@ -4144,17 +4316,22 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             return Err(PresentError::DmaBusy.into());
         }
         self.sync_font_layer_cache(false);
-        let active_t_idx = self.storage.active_tree_idx as usize;
-        let active_c_idx = self.storage.active_cmd_idx as usize;
+        let frame = build_render_frame(
+            &self.storage.cmds,
+            &self.storage.trees,
+            self.storage.active_tree_idx,
+            self.storage.active_cmd_idx,
+            #[cfg(feature = "page-transitions")]
+            self.transition.as_ref(),
+        );
 
-        let (status, mut m) = liuli_render::sync::present_sync_with_provider(
+        let (status, mut m) = liuli_render::sync::present_frame_sync_with_provider(
             target,
             scratch,
             self.screen,
             self.band_height,
-            &self.storage.cmds[active_c_idx],
+            &frame,
             &mut self.storage.damage,
-            &self.storage.trees[active_t_idx],
             &self.fonts,
             finish,
             #[cfg(feature = "platform-blend")]
@@ -4221,23 +4398,641 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             }
         }
 
-        let active_t_idx = self.storage.active_tree_idx as usize;
-        let active_c_idx = self.storage.active_cmd_idx as usize;
-
-        let step_res = dma.step_with_accel(
-            sink,
-            &self.storage.cmds[active_c_idx],
-            &mut self.storage.damage,
-            &self.storage.trees[active_t_idx],
-            &self.fonts,
-            accel,
+        let frame = build_render_frame(
+            &self.storage.cmds,
+            &self.storage.trees,
+            self.storage.active_tree_idx,
+            self.storage.active_cmd_idx,
+            #[cfg(feature = "page-transitions")]
+            self.transition.as_ref(),
         );
+
+        let step_res =
+            dma.step_frame_with_accel(sink, &frame, &mut self.storage.damage, &self.fonts, accel);
         if !dma.is_active() {
             self.active_dma = None;
         }
         let (status, mut m) = step_res?;
         self.record_present_metrics(status, &mut m);
         Ok(status)
+    }
+
+    #[cfg(feature = "page-transitions")]
+    fn transition_stage_rect(&self) -> Rect {
+        let sr = self.storage.cmds[self.storage.active_cmd_idx as usize].stage_rect;
+        if sr.is_empty() { self.screen } else { sr }
+    }
+
+    #[cfg(feature = "page-transitions")]
+    fn tree_has_custom_paint(tree: &RetainedTree) -> bool {
+        let mut mask = tree.occupied_mask;
+        while let Some(idx) = mask.pop_first() {
+            let n = &tree.nodes[idx];
+            if n.uses_model_callbacks() || tree.part_styles.get(idx).has_painter() {
+                return true;
+            }
+        }
+        false
+    }
+
+    #[cfg(feature = "page-transitions")]
+    fn draft_sources_mask(&self, tree: &RetainedTree) -> u32 {
+        #[cfg(feature = "output-routing")]
+        if A::OUTPUT_VIEW.is_some() {
+            let draft = &self.storage.draft;
+            if draft.property_count > 0 {
+                let mut mask = 0u32;
+                for i in 0..draft.property_count {
+                    if let Some(program) = draft.output_program(i) {
+                        mask |= program.sources();
+                    }
+                }
+                let mut occ = tree.occupied_mask;
+                while let Some(idx) = occ.pop_first() {
+                    let n = &tree.nodes[idx];
+                    if n.uses_model_callbacks() {
+                        mask |= A::custom_view_sources(&self.model, n.key);
+                    }
+                }
+                return mask;
+            }
+        }
+        let _ = tree;
+        u32::MAX
+    }
+
+    #[cfg(feature = "page-transitions")]
+    fn scan_existing_slot(
+        &self,
+        token: liuli_core::view::PageToken,
+        tree_idx: u8,
+        cmd_idx: u8,
+    ) -> TransitionSlot {
+        let tree = &self.storage.trees[tree_idx as usize];
+        let has_custom_paint = Self::tree_has_custom_paint(tree);
+        let sources_mask = if self.property_layout.is_some() {
+            self.draft_sources_mask(tree)
+        } else {
+            u32::MAX
+        };
+        TransitionSlot {
+            token,
+            tree_idx,
+            cmd_idx,
+            sources_mask,
+            has_custom_paint,
+        }
+    }
+
+    #[cfg(feature = "page-transitions")]
+    #[inline(never)]
+    fn build_and_emit_transition_slot(
+        &mut self,
+        token: liuli_core::view::PageToken,
+        tree_idx: usize,
+        cmd_idx: usize,
+        is_primary: bool,
+        now: InstantMs,
+    ) -> Result<TransitionSlot, BuildError> {
+        let line_height = |font| TextMeasurer::line_height(&self.fonts, font);
+        let mut vb = ViewBuilder::new(
+            &mut self.storage.draft,
+            &mut self.storage.trees[tree_idx].pools,
+        )
+        .with_viewport(self.screen.size())
+        .with_font_line_height(&line_height);
+        let build_res = if let Some(res) = A::build_page(&self.model, token, &mut vb) {
+            res
+        } else {
+            use liuli_core::scene::Scene;
+            A::view(&self.model).build(&mut vb)
+        };
+        if let Err(err) = build_res {
+            self.build_key = vb.operation_key();
+            return Err(err);
+        }
+        let op_key = vb.operation_key();
+        if let Err(err) = vb.finish() {
+            self.build_key = op_key;
+            return Err(err);
+        }
+        self.storage.draft.invalidate_text_measure = self.invalidate_fonts_pending;
+
+        let measured = liuli_core::reconcile::reconcile_in_place(
+            &self.storage.draft,
+            &mut self.storage.trees[tree_idx],
+            self.screen,
+            &AppMeasure::<A, F>(&self.fonts, &self.model),
+        )?;
+        #[cfg(liuli_metrics)]
+        {
+            self.pending_measured_nodes = self.pending_measured_nodes.saturating_add(measured);
+            self.last_metrics.measured_nodes = self.pending_measured_nodes;
+        }
+        #[cfg(not(liuli_metrics))]
+        let _ = measured;
+
+        let has_custom_paint = Self::tree_has_custom_paint(&self.storage.trees[tree_idx]);
+        let sources_mask = self.draft_sources_mask(&self.storage.trees[tree_idx]);
+
+        let focus_info = if is_primary {
+            let tree = &self.storage.trees[tree_idx];
+            let fi =
+                Self::paint_focus_info_for(tree, &self.storage.focus, self.storage.pointer_state());
+            let capture = self.storage.pointer_state().capture;
+            tree.sync_style_motion(
+                &mut self.storage.anims,
+                now,
+                fi.focused_slot.filter(|_| fi.ring_visible),
+                capture,
+            );
+            tree.sync_press_depth(&mut self.storage.anims, now);
+            fi
+        } else {
+            PaintFocusInfo::default()
+        };
+
+        let tree = &self.storage.trees[tree_idx];
+        #[cfg(feature = "layers")]
+        let emit_res = Self::emit_scene_commands(
+            &self.fonts,
+            &self.model,
+            self.screen,
+            tree,
+            &self.storage.anims,
+            focus_info,
+            &mut self.storage.cmds[cmd_idx],
+        )
+        .map_err(|err| (self.storage.cmds[cmd_idx].effect_error_key, err));
+        #[cfg(not(feature = "layers"))]
+        let emit_res = Self::preflight_and_emit(
+            &self.fonts,
+            &self.model,
+            self.screen,
+            tree,
+            &self.storage.anims,
+            focus_info,
+            &mut self.storage.cmds[cmd_idx],
+            true,
+        );
+        if let Err((err_key, err)) = emit_res {
+            self.build_key = err_key;
+            return Err(err);
+        }
+        if is_primary {
+            self.storage.trees[tree_idx]
+                .accept_style_targets(focus_info.focused_slot.filter(|_| focus_info.ring_visible));
+            #[cfg(feature = "inspector")]
+            if let Some(i) = self.storage.draft.inspection.as_mut() {
+                i.commit();
+            }
+        }
+        Ok(TransitionSlot {
+            token,
+            tree_idx: tree_idx as u8,
+            cmd_idx: cmd_idx as u8,
+            sources_mask,
+            has_custom_paint,
+        })
+    }
+
+    #[cfg(feature = "page-transitions")]
+    fn switch_primary_slot_state(
+        &mut self,
+        new_tree_idx: u8,
+        new_cmd_idx: u8,
+        new_token: liuli_core::view::PageToken,
+        notify_page_commit: bool,
+    ) {
+        let old_tree_idx = self.storage.active_tree_idx;
+        let old_page = self.active_page;
+        let new_page = A::page_id(&self.model);
+        let page_switched = old_page != new_page;
+        let (saved_focus, saved_scroll_key, saved_scroll_y) = if notify_page_commit && page_switched
+        {
+            let old_tree = &self.storage.trees[old_tree_idx as usize];
+            let f_key = self
+                .storage
+                .focus
+                .focused_key()
+                .filter(|&k| old_tree.modal.is_none() && !A::is_tab_key(k))
+                .or(self.last_content_focus);
+            let scroll = A::page_restore(&self.model, old_page)
+                .scroll_key
+                .and_then(|key| old_tree.node_by_key(key))
+                .filter(|n| n.scroll_limit().is_some())
+                .or_else(|| {
+                    old_tree
+                        .nodes
+                        .iter()
+                        .find(|n| n.occupied && n.scroll_limit().is_some())
+                });
+            (
+                f_key,
+                scroll.map(|n| n.key),
+                scroll.map_or(0, |n| n.scroll_y),
+            )
+        } else {
+            (None, None, 0)
+        };
+
+        if old_tree_idx != new_tree_idx {
+            let mut tmp_dmg = DamageSet::new();
+            #[cfg(liuli_pointer)]
+            self.storage.pointer.clear(
+                &mut self.storage.trees[old_tree_idx as usize],
+                &mut tmp_dmg,
+                self.screen,
+            );
+            #[cfg(liuli_repeat)]
+            self.storage.repeat.clear();
+            self.storage.focus.editing = false;
+            self.storage.focus.edit_segment = 0;
+            if page_switched {
+                self.storage.focus.set_focused_key(None);
+                self.storage.focus.clear_modal_trigger();
+            }
+        }
+
+        self.storage.active_tree_idx = new_tree_idx;
+        self.storage.active_cmd_idx = new_cmd_idx;
+        self.active_page_token = new_token;
+        self.active_page = new_page;
+
+        if page_switched {
+            let new_tree = &mut self.storage.trees[new_tree_idx as usize];
+            let restore = A::page_restore(&self.model, new_page);
+            if let Some(sk) = restore.scroll_key
+                && let Some(scroll_slot) = new_tree.find_slot_by_key(sk)
+                && matches!(
+                    new_tree.nodes[scroll_slot as usize].kind,
+                    NodeKind::ScrollY | NodeKind::ScrollX
+                )
+            {
+                let limit = new_tree.nodes[scroll_slot as usize]
+                    .scroll_limit()
+                    .unwrap_or(0);
+                new_tree.nodes[scroll_slot as usize].scroll_y = restore.scroll_y.clamp(0, limit);
+                let mut tmp_dmg = DamageSet::new();
+                relayout_scroll_subtree_with_damage(
+                    new_tree,
+                    scroll_slot,
+                    self.screen,
+                    &mut tmp_dmg,
+                );
+            }
+            if self.input_profile.focus_nav {
+                self.storage.focus.ensure_valid(new_tree);
+            } else {
+                self.storage.focus.prune_invalid_without_alloc(new_tree);
+            }
+            if notify_page_commit {
+                A::on_page_committed(
+                    &mut self.model,
+                    old_page,
+                    saved_focus,
+                    saved_scroll_key,
+                    saved_scroll_y,
+                );
+            }
+        }
+    }
+
+    #[cfg(feature = "page-transitions")]
+    fn sync_transition(&mut self, now: InstantMs, change: Change) -> Result<bool, BuildError> {
+        let desired = A::transition(&self.model);
+        let cur_page = A::current_page(&self.model);
+
+        match (self.transition, desired) {
+            (None, None) => Ok(false),
+            (None, Some(tr)) if tr.underlay == tr.overlay => {
+                if change != Change::Unchanged || self.view_pending {
+                    self.commit_view_once(now, change)?;
+                    Ok(true)
+                } else {
+                    Ok(false)
+                }
+            }
+            (None, Some(tr)) => {
+                let active_t = self.storage.active_tree_idx;
+                let active_c = self.storage.active_cmd_idx;
+                let other_t = 1 - active_t;
+                let other_c = 1 - active_c;
+                let overlay_is_primary = cur_page != tr.underlay;
+
+                let (underlay, overlay) = if self.active_page_token == tr.underlay
+                    && !self.invalidate_fonts_pending
+                    && !self.view_pending
+                {
+                    let u = self.scan_existing_slot(tr.underlay, active_t, active_c);
+                    let o = self.build_and_emit_transition_slot(
+                        tr.overlay,
+                        other_t as usize,
+                        other_c as usize,
+                        overlay_is_primary,
+                        now,
+                    )?;
+                    (u, o)
+                } else if self.active_page_token == tr.overlay
+                    && !self.invalidate_fonts_pending
+                    && !self.view_pending
+                {
+                    let o = self.scan_existing_slot(tr.overlay, active_t, active_c);
+                    let u = self.build_and_emit_transition_slot(
+                        tr.underlay,
+                        other_t as usize,
+                        other_c as usize,
+                        !overlay_is_primary,
+                        now,
+                    )?;
+                    (u, o)
+                } else {
+                    let u = self.build_and_emit_transition_slot(
+                        tr.underlay,
+                        0,
+                        0,
+                        !overlay_is_primary,
+                        now,
+                    )?;
+                    let o = self.build_and_emit_transition_slot(
+                        tr.overlay,
+                        1,
+                        1,
+                        overlay_is_primary,
+                        now,
+                    )?;
+                    (u, o)
+                };
+
+                let primary = if overlay_is_primary {
+                    overlay
+                } else {
+                    underlay
+                };
+                let primary_switched = self.storage.active_tree_idx != primary.tree_idx;
+                self.switch_primary_slot_state(
+                    primary.tree_idx,
+                    primary.cmd_idx,
+                    primary.token,
+                    false,
+                );
+                self.property_layout = None;
+                self.invalidate_fonts_pending = false;
+                self.view_pending = false;
+                self.last_build_error = None;
+                self.transition = Some(TransitionSession {
+                    underlay,
+                    overlay,
+                    overlay_is_primary,
+                    style: tr.style,
+                    progress_permille: tr.progress_permille,
+                    live_underlay: tr.live_underlay,
+                });
+                if primary_switched {
+                    self.storage.damage.mark_full_screen(self.screen);
+                } else {
+                    let stage = self.transition_stage_rect();
+                    self.storage.damage.add(stage, self.screen);
+                }
+                self.scene_version = self.scene_version.wrapping_add(1);
+                Ok(true)
+            }
+            (Some(mut session), Some(tr))
+                if tr.underlay == session.underlay.token && tr.overlay == session.overlay.token =>
+            {
+                let new_overlay_primary = cur_page != tr.underlay;
+                let mut primary_switched = false;
+                if new_overlay_primary != session.overlay_is_primary {
+                    session.overlay_is_primary = new_overlay_primary;
+                    let p = if new_overlay_primary {
+                        session.overlay
+                    } else {
+                        session.underlay
+                    };
+                    self.switch_primary_slot_state(p.tree_idx, p.cmd_idx, p.token, false);
+                    primary_switched = true;
+                }
+
+                let mut rebuilt_any = false;
+                let mut visual_changed = primary_switched
+                    || tr.style != session.style
+                    || tr.progress_permille != session.progress_permille
+                    || tr.live_underlay != session.live_underlay;
+
+                let force_all = self.view_pending || self.invalidate_fonts_pending;
+                let dirty_mask = if force_all {
+                    u32::MAX
+                } else {
+                    match change {
+                        Change::Unchanged => 0,
+                        #[cfg(feature = "output-routing")]
+                        Change::Sources(bits) => bits,
+                        _ => u32::MAX,
+                    }
+                };
+
+                if dirty_mask != 0 {
+                    let refresh_overlay = force_all
+                        || dirty_mask == u32::MAX
+                        || (dirty_mask & session.overlay.sources_mask) != 0
+                        || session.overlay.has_custom_paint;
+                    let refresh_underlay = tr.live_underlay
+                        && (force_all
+                            || dirty_mask == u32::MAX
+                            || (dirty_mask & session.underlay.sources_mask) != 0
+                            || session.underlay.has_custom_paint);
+
+                    if refresh_overlay {
+                        match self.build_and_emit_transition_slot(
+                            session.overlay.token,
+                            session.overlay.tree_idx as usize,
+                            session.overlay.cmd_idx as usize,
+                            session.overlay_is_primary,
+                            now,
+                        ) {
+                            Ok(updated) => {
+                                session.overlay = updated;
+                                rebuilt_any = true;
+                                visual_changed = true;
+                            }
+                            Err(err) => {
+                                self.transition = None;
+                                self.view_pending = true;
+                                self.last_build_error = Some(err);
+                                self.storage.damage.mark_full_screen(self.screen);
+                                return Err(err);
+                            }
+                        }
+                    }
+
+                    if refresh_underlay {
+                        match self.build_and_emit_transition_slot(
+                            session.underlay.token,
+                            session.underlay.tree_idx as usize,
+                            session.underlay.cmd_idx as usize,
+                            !session.overlay_is_primary,
+                            now,
+                        ) {
+                            Ok(updated) => {
+                                session.underlay = updated;
+                                rebuilt_any = true;
+                                visual_changed = true;
+                            }
+                            Err(err) => {
+                                self.transition = None;
+                                self.last_build_error = Some(err);
+                                self.storage.damage.mark_full_screen(self.screen);
+                                self.scene_version = self.scene_version.wrapping_add(1);
+                                return Err(err);
+                            }
+                        }
+                    }
+                }
+
+                session.style = tr.style;
+                session.progress_permille = tr.progress_permille;
+                session.live_underlay = tr.live_underlay;
+                self.transition = Some(session);
+
+                if self.invalidate_fonts_pending {
+                    self.invalidate_fonts_pending = false;
+                }
+                if rebuilt_any || primary_switched {
+                    self.storage.damage.mark_full_screen(self.screen);
+                    self.scene_version = self.scene_version.wrapping_add(1);
+                    self.view_pending = false;
+                    self.last_build_error = None;
+                } else if visual_changed {
+                    let stage = self.transition_stage_rect();
+                    self.storage.damage.add(stage, self.screen);
+                    self.scene_version = self.scene_version.wrapping_add(1);
+                }
+                Ok(visual_changed)
+            }
+            (Some(session), Some(tr)) if tr.underlay != tr.overlay => {
+                // Interrupted / retargeted mid-flight to a different page pair.
+                let overlay_is_primary = cur_page != tr.underlay;
+                let can_reuse = !self.invalidate_fonts_pending && !self.view_pending;
+                let existing = [session.underlay, session.overlay];
+                let reuse_u = can_reuse
+                    .then(|| existing.iter().copied().find(|s| s.token == tr.underlay))
+                    .flatten();
+                let reuse_o = can_reuse
+                    .then(|| existing.iter().copied().find(|s| s.token == tr.overlay))
+                    .flatten();
+
+                let (underlay, overlay) = match (reuse_u, reuse_o) {
+                    (Some(u), Some(o)) => (u, o),
+                    (Some(u), None) => {
+                        let o = self.build_and_emit_transition_slot(
+                            tr.overlay,
+                            1 - u.tree_idx as usize,
+                            1 - u.cmd_idx as usize,
+                            overlay_is_primary,
+                            now,
+                        )?;
+                        (u, o)
+                    }
+                    (None, Some(o)) => {
+                        let u = self.build_and_emit_transition_slot(
+                            tr.underlay,
+                            1 - o.tree_idx as usize,
+                            1 - o.cmd_idx as usize,
+                            !overlay_is_primary,
+                            now,
+                        )?;
+                        (u, o)
+                    }
+                    (None, None) => {
+                        let u = self.build_and_emit_transition_slot(
+                            tr.underlay,
+                            0,
+                            0,
+                            !overlay_is_primary,
+                            now,
+                        )?;
+                        let o = self.build_and_emit_transition_slot(
+                            tr.overlay,
+                            1,
+                            1,
+                            overlay_is_primary,
+                            now,
+                        )?;
+                        (u, o)
+                    }
+                };
+
+                let primary = if overlay_is_primary {
+                    overlay
+                } else {
+                    underlay
+                };
+                self.switch_primary_slot_state(
+                    primary.tree_idx,
+                    primary.cmd_idx,
+                    primary.token,
+                    false,
+                );
+                self.property_layout = None;
+                self.invalidate_fonts_pending = false;
+                self.view_pending = false;
+                self.last_build_error = None;
+                self.transition = Some(TransitionSession {
+                    underlay,
+                    overlay,
+                    overlay_is_primary,
+                    style: tr.style,
+                    progress_permille: tr.progress_permille,
+                    live_underlay: tr.live_underlay,
+                });
+                self.storage.damage.mark_full_screen(self.screen);
+                self.scene_version = self.scene_version.wrapping_add(1);
+                Ok(true)
+            }
+            (Some(session), _) => {
+                // Exiting transition (either `desired` is `None` or degenerate `underlay == overlay`).
+                self.transition = None;
+                self.property_layout = None;
+
+                let surviving = if cur_page == session.underlay.token {
+                    Some(session.underlay)
+                } else if cur_page == session.overlay.token {
+                    Some(session.overlay)
+                } else {
+                    None
+                };
+
+                if let Some(final_slot) = surviving {
+                    self.switch_primary_slot_state(
+                        final_slot.tree_idx,
+                        final_slot.cmd_idx,
+                        cur_page,
+                        true,
+                    );
+                    #[cfg(feature = "output-routing")]
+                    let needs_route_resync = A::OUTPUT_VIEW.is_some();
+                    #[cfg(not(feature = "output-routing"))]
+                    let needs_route_resync = false;
+
+                    if change != Change::Unchanged
+                        || self.view_pending
+                        || self.invalidate_fonts_pending
+                        || needs_route_resync
+                    {
+                        self.commit_view_once(now, Change::View)?;
+                        self.invalidate_fonts_pending = false;
+                    }
+                    self.storage.damage.mark_full_screen(self.screen);
+                    self.scene_version = self.scene_version.wrapping_add(1);
+                    Ok(true)
+                } else {
+                    self.commit_view_once(now, Change::View)?;
+                    self.invalidate_fonts_pending = false;
+                    self.storage.damage.mark_full_screen(self.screen);
+                    Ok(true)
+                }
+            }
+        }
     }
 }
 

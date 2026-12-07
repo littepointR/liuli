@@ -14,6 +14,7 @@ scroll-copy = ["liuli-core/scroll-copy"]
 mono = []
 layers=["liuli-core/layers"]
 surfaces=["liuli-core/surfaces"]
+page-transitions=["liuli-core/page-transitions"]
 
 [dependencies]
 liuli-core.workspace = true

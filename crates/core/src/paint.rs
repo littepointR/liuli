@@ -391,6 +391,66 @@ pub enum PaintCmd {
     } = 33,
 }
 
+impl PaintCmd {
+    #[cfg(feature = "page-transitions")]
+    #[inline]
+    pub fn intersect_clip(mut self, extra: Rect) -> Self {
+        match &mut self {
+            PaintCmd::Empty | PaintCmd::PathEdges { .. } => {}
+            PaintCmd::TextRun { clip, .. }
+            | PaintCmd::Bitmap { clip, .. }
+            | PaintCmd::Surface { clip, .. }
+            | PaintCmd::Shadow { clip, .. }
+            | PaintCmd::Group { clip, .. }
+            | PaintCmd::FillRect { clip, .. }
+            | PaintCmd::StrokeRect { clip, .. }
+            | PaintCmd::StrokeRoundedRect { clip, .. }
+            | PaintCmd::FillRoundedRect { clip, .. }
+            | PaintCmd::Text { clip, .. }
+            | PaintCmd::RoundedOverlay { clip, .. }
+            | PaintCmd::Overlay { clip, .. }
+            | PaintCmd::Icon { clip, .. }
+            | PaintCmd::Sparkline { clip, .. }
+            | PaintCmd::Line { clip, .. }
+            | PaintCmd::Circle { clip, .. }
+            | PaintCmd::Arc { clip, .. }
+            | PaintCmd::InlineText { clip, .. }
+            | PaintCmd::GradientRect { clip, .. }
+            | PaintCmd::StaticPath { clip, .. }
+            | PaintCmd::PathRun { clip, .. }
+            | PaintCmd::MaskGroup { clip, .. }
+            | PaintCmd::OutlineShadow { clip, .. }
+            | PaintCmd::PathRing { clip, .. }
+            | PaintCmd::WideRound { clip, .. }
+            | PaintCmd::WideRoundShadow { clip, .. }
+            | PaintCmd::AlphaMask { clip, .. }
+            | PaintCmd::SubText { clip, .. } => {
+                *clip = clip.intersect(extra);
+            }
+            #[cfg(feature = "surfaces")]
+            PaintCmd::RampRect { clip, .. }
+            | PaintCmd::RampArc { clip, .. }
+            | PaintCmd::RampCorners { clip, .. }
+            | PaintCmd::GradientArea { clip, .. }
+            | PaintCmd::SmoothRoundedRect { clip, .. }
+            | PaintCmd::RevealGroup { clip, .. }
+            | PaintCmd::GradientBorder { clip, .. } => {
+                *clip = clip.intersect(extra);
+            }
+            #[cfg(feature = "surfaces")]
+            PaintCmd::RampPath { clip, .. }
+            | PaintCmd::RadialGradient { clip, .. }
+            | PaintCmd::PathRadial { clip, .. } => {
+                *clip = crate::geometry::CompactRect::from_rect(clip.to_rect().intersect(extra));
+            }
+            PaintCmd::BitMatrix { clip, .. } => {
+                *clip = crate::geometry::CompactRect::from_rect(clip.to_rect().intersect(extra));
+            }
+        }
+        self
+    }
+}
+
 /// Safely slice a UTF-8 string by approximate byte offset and length on valid char boundaries.
 #[inline]
 pub fn slice_utf8_safe(s: &str, start: u16, len: u16) -> &str {
@@ -949,6 +1009,10 @@ pub struct CommandList {
     pub count: usize,
     pub root_bg: Rgb565,
     pub screen: Rect,
+    #[cfg(feature = "page-transitions")]
+    pub stage_rect: Rect,
+    #[cfg(feature = "page-transitions")]
+    pub stage_range: (u16, u16),
 }
 
 /// Maps `[y0, y1_excl)` into a conservative 32-bit coarse Y-strip mask (16 px per bit).
@@ -1041,6 +1105,10 @@ impl CommandList {
         count: 0,
         root_bg: Rgb565::new(0, 0, 0),
         screen: Rect::ZERO,
+        #[cfg(feature = "page-transitions")]
+        stage_rect: Rect::ZERO,
+        #[cfg(feature = "page-transitions")]
+        stage_range: (0, 0),
     };
 
     pub const fn new() -> Self {
@@ -1072,6 +1140,11 @@ impl CommandList {
         self.has_masks.fill(false);
         self.count = 0;
         self.effect_error_key = None;
+        #[cfg(feature = "page-transitions")]
+        {
+            self.stage_rect = Rect::ZERO;
+            self.stage_range = (0, 0);
+        }
         #[cfg(feature = "layers")]
         {
             self.used_layers = 0;
@@ -1411,6 +1484,17 @@ impl CmdSink<'_> {
             Self::Write(out) => CmdSink::Write(&mut **out),
             #[cfg(not(feature = "layers"))]
             Self::Preflight(p) => CmdSink::Preflight(&mut **p),
+        }
+    }
+    #[cfg(feature = "page-transitions")]
+    fn set_stage(&mut self, rect: Rect, range: (u16, u16)) {
+        #[allow(unreachable_patterns)]
+        match self {
+            Self::Write(out) => {
+                out.stage_rect = rect;
+                out.stage_range = range;
+            }
+            _ => {}
         }
     }
 
@@ -4372,6 +4456,16 @@ fn emit_commands_inner(
 
     let mut outline_layer = None;
     let mut group_at = [0u16; MAX_DEPTH + 2];
+    #[cfg(feature = "page-transitions")]
+    let stage_slot = tree.page_stage.get().map(|s| s as u16);
+    #[cfg(feature = "page-transitions")]
+    let mut stage_rect = screen;
+    #[cfg(feature = "page-transitions")]
+    let mut stage_start: Option<u16> = None;
+    #[cfg(feature = "page-transitions")]
+    let mut stage_end: Option<u16> = None;
+    #[cfg(feature = "page-transitions")]
+    let mut main_end: Option<u16> = None;
     #[cfg(feature = "layers")]
     let mut caster_clips: [Option<Rect>; MAX_DEPTH + 2] = [None; MAX_DEPTH + 2];
     while sp > 0 {
@@ -4445,6 +4539,11 @@ fn emit_commands_inner(
             node
         };
         if frame.stage == 0 {
+            #[cfg(feature = "page-transitions")]
+            if stage_slot == Some(frame.slot) && stage_start.is_none() {
+                stage_start = Some(out.count() as u16);
+                stage_rect = rect.intersect(clip);
+            }
             let visible = rect.intersects(node.clip_rect) && !node.visible_rect.is_empty();
             let part = tree.part_styles.get(usize::from(frame.slot));
             let is_focused = focus.focused_slot == Some(frame.slot);
@@ -5040,15 +5139,32 @@ fn emit_commands_inner(
                 };
                 out.patch_group_end(start, end);
             }
+            #[cfg(feature = "page-transitions")]
+            if stage_slot == Some(frame.slot) && stage_start.is_some() && stage_end.is_none() {
+                stage_end = Some(out.count() as u16);
+            }
             sp -= 1;
         }
-        if sp == 0
-            && crate::node::HAS_OVERLAY_POOL
-            && let Some(ov_slot) = next_portal_overlay_slot(tree, &mut portal_done)
-        {
-            stack[0] = PaintDepthFrame::enter(ov_slot);
-            sp = 1;
+        if sp == 0 && crate::node::HAS_OVERLAY_POOL {
+            #[cfg(feature = "page-transitions")]
+            if main_end.is_none() {
+                main_end = Some(out.count() as u16);
+            }
+            if let Some(ov_slot) = next_portal_overlay_slot(tree, &mut portal_done) {
+                stack[0] = PaintDepthFrame::enter(ov_slot);
+                sp = 1;
+            }
         }
+    }
+    #[cfg(feature = "page-transitions")]
+    {
+        let fallback_end = main_end.unwrap_or(out.count() as u16);
+        let (r, range) = match (stage_start, stage_end) {
+            (Some(s), Some(e)) => (stage_rect, (s, e)),
+            (Some(s), None) => (stage_rect, (s, fallback_end)),
+            _ => (screen, (0, fallback_end)),
+        };
+        out.set_stage(r, range);
     }
     #[cfg(feature = "layers")]
     {

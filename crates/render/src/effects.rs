@@ -825,6 +825,7 @@ mod layers {
     pub fn composite(
         target: &mut BandTarget<'_>,
         rect: Rect,
+        clip: Rect,
         cache: &LayerCache,
         group: &GroupPixels,
         backdrop: &Backdrop,
@@ -834,7 +835,7 @@ mod layers {
             return;
         }
         let band = target.band_rect();
-        let area = cache.output.intersect(band);
+        let area = cache.output.intersect(clip).intersect(band);
         if area.is_empty() {
             return;
         }

@@ -1,4 +1,4 @@
-use crate::screen::{MemoryScreen, render_reference_fullscreen_with_provider};
+use crate::screen::{MemoryScreen, render_reference_frame_with_provider};
 use crate::trace::Trace;
 use liuli::core::layout::TextMeasurer;
 use liuli::prelude::*;
@@ -1011,12 +1011,9 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> AppSession<'s, 'f, A, F> {
         let metrics = self.engine.last_metrics();
         if status == PresentStatus::Presented {
             if verify_ref {
-                let ref_scr = render_reference_fullscreen_with_provider(
-                    self.engine.active_commands(),
-                    self.engine.active_tree(),
-                    self.engine.fonts(),
-                )
-                .map_err(|_| String::from("reference font read failed"))?;
+                let frame = self.engine.render_frame();
+                let ref_scr = render_reference_frame_with_provider(&frame, self.engine.fonts())
+                    .map_err(|_| String::from("reference font read failed"))?;
                 if let Some((x, y, got, exp)) = self.screen.diff_first_mismatch(&ref_scr) {
                     return Err(format!(
                         "band/incremental render diverged from full-screen reference at ({x},{y}): got 0x{got:04X}, expected 0x{exp:04X}; trigger={} time={} windows={pre_damage:?}",

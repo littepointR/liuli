@@ -176,6 +176,39 @@ where
     )
 }
 
+/// Presents damaged bands of a single or dual-page [`crate::composite::RenderFrame`] into an
+/// `embedded-graphics` [`DrawTarget`].
+#[allow(clippy::too_many_arguments)]
+pub fn present_frame_sync_with_provider<T, R, Fin, F: FontProvider>(
+    target: &mut T,
+    scratch: &mut [u16],
+    screen: Rect,
+    configured_band_h: u32,
+    frame: &crate::composite::RenderFrame<'_, R>,
+    damage: &mut DamageSet,
+    fonts: &F,
+    finish: Fin,
+    blend: impl Fn(&mut [u16], Rgb565, u8) + Copy,
+) -> Result<(PresentStatus, FrameMetrics), FrameError<T::Error, F::Error>>
+where
+    T: DrawTarget<Color = Rgb565>,
+    R: SceneResources + ?Sized,
+    Fin: FnMut(&mut T) -> Result<(), T::Error>,
+{
+    let mut sink = EgFinishSink { target, finish };
+    present_frame_sink_with_accel(
+        &mut sink,
+        scratch,
+        screen,
+        configured_band_h,
+        frame,
+        damage,
+        fonts,
+        blend,
+        &mut crate::accel::SoftAccel,
+    )
+}
+
 /// Presents damaged bands into any bus-agnostic [`DisplaySink`] using `fonts`.
 #[allow(clippy::too_many_arguments)]
 pub fn present_sink<S, R, F: FontProvider>(
@@ -253,6 +286,37 @@ where
     S: DisplaySink + ?Sized,
     R: SceneResources + ?Sized,
 {
+    let frame = crate::composite::RenderFrame::single(cmds, resources);
+    present_frame_sink_with_accel(
+        sink,
+        scratch,
+        screen,
+        configured_band_h,
+        &frame,
+        damage,
+        fonts,
+        blend,
+        accel,
+    )
+}
+
+/// Presents damaged bands of a single or dual-page [`crate::composite::RenderFrame`] into any [`DisplaySink`].
+#[allow(clippy::too_many_arguments)]
+pub fn present_frame_sink_with_accel<S, R, F: FontProvider>(
+    sink: &mut S,
+    scratch: &mut [u16],
+    screen: Rect,
+    configured_band_h: u32,
+    frame: &crate::composite::RenderFrame<'_, R>,
+    damage: &mut DamageSet,
+    fonts: &F,
+    blend: impl Fn(&mut [u16], Rgb565, u8) + Copy,
+    accel: &mut impl crate::accel::DrawAccel,
+) -> Result<(PresentStatus, FrameMetrics), FrameError<S::Error, F::Error>>
+where
+    S: DisplaySink + ?Sized,
+    R: SceneResources + ?Sized,
+{
     if damage.is_empty() {
         return Ok((PresentStatus::Idle, FrameMetrics::default()));
     }
@@ -260,14 +324,13 @@ where
     present_sink_frame(
         sink,
         scratch,
-        cmds,
-        resources,
+        frame,
         screen,
         configured_band_h,
         damage,
         |target| {
-            crate::raster::render_band_with_provider_accel(
-                target, cmds, resources, fonts, blend, accel,
+            crate::composite::render_frame_band_with_provider_accel(
+                target, frame, fonts, blend, accel,
             )
             .map_err(|err| match err {
                 crate::raster::GlyphReadError::Source(e) => FrameError::Font(e),
@@ -284,8 +347,7 @@ where
 fn present_sink_frame<S: DisplaySink + ?Sized, R: SceneResources + ?Sized, F>(
     sink: &mut S,
     scratch: &mut [u16],
-    _cmds: &CommandList,
-    _resources: &R,
+    _frame: &crate::composite::RenderFrame<'_, R>,
     screen: Rect,
     band_h: u32,
     damage: &mut DamageSet,
@@ -322,34 +384,43 @@ fn present_sink_frame<S: DisplaySink + ?Sized, R: SceneResources + ?Sized, F>(
     #[cfg(not(feature = "scroll-copy"))]
     damage.plan_for_present(screen, present, band_h, scratch.len());
     #[cfg(feature = "scroll-copy")]
-    let submission = crate::scroll_copy::Submission {
-        screen,
-        present,
-        band_height: band_h,
-        buffer_words: scratch.len(),
-    };
-    #[cfg(feature = "scroll-copy")]
-    if let Some((from, to, redraw)) =
-        submission.choose(sink.scroll_history(), _cmds, _resources, damage)
-    {
-        match sink.copy_from_committed(from, to) {
-            Ok(true) => {
-                copied = to.area64().min(u64::from(u32::MAX)) as u32;
-                *damage = redraw;
-                if x_align > 1 {
-                    damage.align_x(x_align, screen);
+    if _frame.is_dual() {
+        if let Some(h) = sink.scroll_history() {
+            h.clear();
+        }
+        damage.plan_for_present(screen, present, band_h, scratch.len());
+    } else {
+        let submission = crate::scroll_copy::Submission {
+            screen,
+            present,
+            band_height: band_h,
+            buffer_words: scratch.len(),
+        };
+        if let Some((from, to, redraw)) = submission.choose(
+            sink.scroll_history(),
+            _frame.primary_cmds(),
+            _frame.primary_resources(),
+            damage,
+        ) {
+            match sink.copy_from_committed(from, to) {
+                Ok(true) => {
+                    copied = to.area64().min(u64::from(u32::MAX)) as u32;
+                    *damage = redraw;
+                    if x_align > 1 {
+                        damage.align_x(x_align, screen);
+                    }
+                    if y_align > 1 {
+                        damage.align_y(y_align, screen);
+                    }
                 }
-                if y_align > 1 {
-                    damage.align_y(y_align, screen);
+                Ok(false) => {}
+                Err(e) => {
+                    if let Some(h) = sink.scroll_history() {
+                        h.clear();
+                    }
+                    damage.mark_full_screen(screen);
+                    return Err(PresentError::Target(e).into());
                 }
-            }
-            Ok(false) => {}
-            Err(e) => {
-                if let Some(h) = sink.scroll_history() {
-                    h.clear();
-                }
-                damage.mark_full_screen(screen);
-                return Err(PresentError::Target(e).into());
             }
         }
     }
@@ -370,7 +441,11 @@ fn present_sink_frame<S: DisplaySink + ?Sized, R: SceneResources + ?Sized, F>(
             #[cfg(feature = "scroll-copy")]
             let metrics = {
                 if let Some(h) = sink.scroll_history() {
-                    h.commit(_cmds, _resources);
+                    if _frame.is_dual() {
+                        h.clear();
+                    } else {
+                        h.commit(_frame.primary_cmds(), _frame.primary_resources());
+                    }
                 }
                 FrameMetrics {
                     pixels_copied: if liuli_core::capacity::METRICS {

@@ -17,9 +17,9 @@ use liuli_widgets::{
     Ipv4InputState, MenuController, MenuOutcome, MultiLineState, NavigationDrawer, OverlayPresence,
     OverscrollGlow, PageTransition, PullToRefresh, QrCode, QrEcc, RangeSliderState,
     RichTextInteraction, RollerState, SpinBoxState, SwipeDismiss, TabController, TabLayout,
-    TabPage, TelemetryInteraction, Theme, TimeOfDay, TimePickerState, TransitionFrame,
-    TransitionKind, WaveformBuffer, WeekdayRepeat, WeekdayRepeatState, banner_action_triggered,
-    softkey_bar_action,
+    TabPage, TabTransition, TelemetryInteraction, Theme, TimeOfDay, TimePickerState,
+    TransitionFrame, TransitionKind, WaveformBuffer, WeekdayRepeat, WeekdayRepeatState,
+    banner_action_triggered, softkey_bar_action,
 };
 
 pub const SHOWCASE_BODY_LF4: &[u8] = include_bytes!("../assets/showcase_body.lf4");
@@ -536,6 +536,7 @@ pub struct ShowcaseModel {
     pub preset_index: usize,
     pub preview: PageTransition,
     pub transition: PageTransition,
+    pub dual_tab: TabTransition<ShowcaseTab>,
     pub sub_transition: PageTransition,
 }
 
@@ -657,6 +658,7 @@ impl ShowcaseModel {
             preset_index: 0,
             preview: PageTransition::IDLE.with_easing(Easing::Linear),
             transition: PageTransition::IDLE,
+            dual_tab: TabTransition::new(),
             sub_transition: PageTransition::IDLE,
         }
     }
@@ -943,12 +945,14 @@ impl ShowcaseModel {
             MotionPreset::Reduced => liuli_widgets::Motion::REDUCED,
         };
         self.transition = self.transition.with_curve(curve);
+        self.dual_tab = self.dual_tab.with_curve(curve);
         self.sub_transition = self.sub_transition.with_curve(curve);
         self.vlist_jump = self.vlist_jump.with_curve(curve);
         self.sync_presence_timings(now);
         self.flex_pads.set_easing(easing);
         if self.effective_reduced() {
             self.transition.apply_motion(self.motion, now);
+            self.dual_tab.apply_motion(self.motion, now);
             self.sub_transition.apply_motion(self.motion, now);
             self.vlist_jump.apply_motion(self.motion, now);
             self.modal_presence.cancel(now);
@@ -1249,13 +1253,15 @@ impl ShowcaseModel {
         if self.tab == tab {
             return Change::Unchanged;
         }
-        if self.tab == ShowcaseTab::Overview {
+        let old_tab = self.tab;
+        if old_tab == ShowcaseTab::Overview {
             self.overview_anim.cancel(now);
         }
         self.leave_tab(now);
-        let kind = match self.page_anim_idx % PAGE_TRANS_KINDS.len() {
+        let anim_slot = self.page_anim_idx % PAGE_TRANS_KINDS.len();
+        let kind = match anim_slot {
             0 => {
-                if tab.index() >= self.tab.index() {
+                if tab.index() >= old_tab.index() {
                     TransitionKind::SlideLeft
                 } else {
                     TransitionKind::SlideRight
@@ -1263,25 +1269,49 @@ impl ShowcaseModel {
             }
             i => PAGE_TRANS_KINDS[i],
         };
+        let dual_style = match anim_slot {
+            0 => Some(if tab.index() >= old_tab.index() {
+                DualTransitionStyle::PushLeft
+            } else {
+                DualTransitionStyle::PushRight
+            }),
+            1 => Some(DualTransitionStyle::PushUp),
+            2 => Some(DualTransitionStyle::PushDown),
+            3 => Some(DualTransitionStyle::CrossFade),
+            _ => None,
+        };
         self.tab = tab;
         self.last_spinner_ms = now;
         self.last_sample_ms = now;
-        if self.is_mono_profile()
-            && self.page_anim_idx == 0
-            && self.curve_preset == CurvePreset::Cubic
-            && !self.effective_reduced()
-        {
-            self.transition.play_styled(
-                self.theme().motion,
-                liuli_widgets::TransitionRole::Page,
-                Some(liuli_widgets::TransitionStyle {
-                    kind,
-                    duration_ms: self.scale_ms(190),
-                    curve: Curve::Samples(&liuli_widgets::MONO_BOUNCY_POINTS),
-                }),
-                now,
-            );
+        if let Some(style) = dual_style {
+            // Keep `transition.kind()` synchronized for introspection while band compositor handles the dual-page motion.
+            self.transition.start(kind, now, 0);
+            if self.effective_reduced() {
+                self.dual_tab.apply_motion(self.motion, now);
+            } else if self.is_mono_profile()
+                && self.page_anim_idx == 0
+                && self.curve_preset == CurvePreset::Cubic
+            {
+                self.dual_tab.switch_with_style(
+                    old_tab,
+                    tab,
+                    style,
+                    self.scale_ms(190),
+                    Curve::Samples(&liuli_widgets::MONO_BOUNCY_POINTS),
+                    now,
+                );
+            } else {
+                self.dual_tab.switch_with_style(
+                    old_tab,
+                    tab,
+                    style,
+                    self.scale_ms(180),
+                    Curve::Builtin(self.curve_easing()),
+                    now,
+                );
+            }
         } else {
+            self.dual_tab.cancel(now);
             self.transition.start(kind, now, self.scale_ms(180));
         }
         #[cfg(feature = "enhanced")]
@@ -2155,6 +2185,23 @@ impl App for ShowcaseApp {
 
     fn page_id(model: &Self::Model) -> u8 {
         model.tab.index()
+    }
+
+    fn transition(model: &Self::Model) -> Option<ActiveTransition> {
+        model
+            .dual_tab
+            .active_transition(|t| PageToken::from_page_id(t.index()))
+    }
+
+    fn build_page(
+        model: &Self::Model,
+        page: PageToken,
+        out: &mut ViewBuilder<'_>,
+    ) -> Option<Result<(), BuildError>> {
+        let tab = ShowcaseTab::from_index(page.as_page_id());
+        let read = |s| TabFields::read(model, s);
+        let outputs = OutputValues::in_page(&read, u8::MAX);
+        Some(showcase_view_for_tab(&ShowcaseView { model, outputs }, tab).build(out))
     }
 
     fn page_restore(model: &Self::Model, page: u8) -> PageRestore {
@@ -3366,15 +3413,22 @@ impl App for ShowcaseApp {
         ch
     }
 
-    fn next_deadline(model: &Self::Model, _now: InstantMs) -> Option<InstantMs> {
+    fn next_deadline(model: &Self::Model, now: InstantMs) -> Option<InstantMs> {
         let live_overview = model.live_sample
-            && model.tab == ShowcaseTab::Overview
+            && (model.tab == ShowcaseTab::Overview
+                || model.dual_tab.is_visible(ShowcaseTab::Overview))
             && model.rendered_modal() == ModalKind::None;
         let sample_at =
             live_overview.then(|| model.last_sample_ms.saturating_add(SAMPLE_PERIOD_MS));
         let spinner_at = (live_overview && !model.effective_reduced())
             .then(|| model.last_spinner_ms.saturating_add(SPINNER_PERIOD_MS));
+        let dual_at = match model.dual_tab.next_wakeup(now) {
+            NextWakeup::Now => Some(now),
+            NextWakeup::At(t) => Some(t),
+            NextWakeup::OnEvent => None,
+        };
         [
+            dual_at,
             spinner_at,
             sample_at,
             model.toast_until,
@@ -3387,6 +3441,7 @@ impl App for ShowcaseApp {
 
     fn on_timer(model: &mut Self::Model, now: InstantMs) -> Change {
         let mut dirty = false;
+        let _ = model.dual_tab.tick(now);
         if let Some(until) = model.toast_until.filter(|&u| u <= now) {
             model.toast_until = None;
             model.sync_presence_timings(until);
@@ -3400,7 +3455,8 @@ impl App for ShowcaseApp {
             dirty = true;
         }
         let live_overview = model.live_sample
-            && model.tab == ShowcaseTab::Overview
+            && (model.tab == ShowcaseTab::Overview
+                || model.dual_tab.is_visible(ShowcaseTab::Overview))
             && model.rendered_modal() == ModalKind::None;
         if live_overview {
             let sample_due = now >= model.last_sample_ms.saturating_add(SAMPLE_PERIOD_MS);
@@ -3434,18 +3490,23 @@ impl App for ShowcaseApp {
         canvas: &mut WidgetCanvas<'_>,
     ) -> Result<(), BuildError> {
         let theme = model.theme();
-        match model.tab {
-            ShowcaseTab::Overview => overview::paint(model, key, props, canvas),
-            ShowcaseTab::Controls => Ok(()),
-            ShowcaseTab::Views => views::paint(model, key, props, canvas),
-            ShowcaseTab::Inputs => inputs::paint(model, key, props, canvas),
-            ShowcaseTab::Graphics => graphics::paint(model, key, props, canvas, theme),
-            ShowcaseTab::Themes => Ok(()),
+        match key.0 {
+            103 | 120 | 121 => overview::paint(model, key, props, canvas),
+            545 | 579 => views::paint(model, key, props, canvas),
+            240 | 740 | 741 | 745 | 760 | 772 | 773 | 775 | 776 | 777 | 779 => {
+                inputs::paint(model, key, props, canvas)
+            }
+            606 | 732 | 8803 => graphics::paint(model, key, props, canvas, theme),
+            _ => Ok(()),
         }
     }
 }
 
 fn showcase_view(model: &ShowcaseView<'_, '_>) -> impl Scene {
+    showcase_view_for_tab(model, model.tab)
+}
+
+fn showcase_view_for_tab(model: &ShowcaseView<'_, '_>, tab: ShowcaseTab) -> impl Scene {
     #[cfg(all(test, feature = "desktop"))]
     crate::output_tests::count_build();
     let theme = model.theme();
@@ -3458,7 +3519,7 @@ fn showcase_view(model: &ShowcaseView<'_, '_>) -> impl Scene {
         Column(Key(2)) {
             width: Fill; height: Fill; gap: 6;
             let pages = page_declarations(model);
-            let tabs = TabController::new(&pages, model.tab)?;
+            let tabs = TabController::new(&pages, tab)?;
             Topbar { tabs: &tabs; model: model; theme: theme; }
             Stack(Key(49)) {
                 width: Fill; height: Fill;

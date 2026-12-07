@@ -400,6 +400,10 @@ fn reconcile_prepare<M: TextMeasurer>(
 
     let root_c = draft_to_cand[draft_root] as usize;
     candidate.root = SlotLink::from_slot(root_c).unwrap_or(SlotLink::NONE);
+    #[cfg(feature = "page-transitions")]
+    {
+        candidate.page_stage = map_link(draft.page_stage);
+    }
     if crate::node::HAS_OVERLAY_POOL {
         let slots = draft.overlay_slots();
         for (i, &link) in slots.iter().enumerate() {
@@ -1096,4 +1100,234 @@ fn reconcile_prepare<M: TextMeasurer>(
 
     outcome.relayout_needed = candidate.nodes[root_c].dirty_measure;
     Ok((outcome, global_invalidate))
+}
+
+#[cfg(feature = "page-transitions")]
+#[derive(Copy, Clone)]
+struct InPlacePrev {
+    key: crate::view::Key,
+    generation: u32,
+    scroll_y: i32,
+    kind: NodeKind,
+    occupied: bool,
+    pressed: bool,
+}
+
+#[cfg(feature = "page-transitions")]
+impl InPlacePrev {
+    const EMPTY: Self = Self {
+        key: crate::view::Key(0),
+        generation: 0,
+        scroll_y: 0,
+        kind: NodeKind::Label,
+        occupied: false,
+        pressed: false,
+    };
+}
+
+/// Reconciles `draft` directly into `target` in-place while preserving `target.pools`
+/// (which `ViewBuilder` already populated for `draft`), node slot/generation identity
+/// for matching `(key, kind)` nodes, scroll offsets, and pressed flags.
+///
+/// Used during dual-page transitions when the sibling `RetainedTree` slot holds the
+/// other visible page and cannot be used as double-buffered scratch.
+#[cfg(feature = "page-transitions")]
+#[inline(never)]
+pub fn reconcile_in_place<M: TextMeasurer>(
+    draft: &DraftTree,
+    target: &mut RetainedTree,
+    screen: Rect,
+    measurer: &M,
+) -> Result<u32, BuildError> {
+    let Some(draft_root) = draft.root.get() else {
+        return Err(BuildError::NoRoot);
+    };
+    let d_count = usize::from(draft.count);
+
+    // Snapshot minimal identity & stateful fields before resetting `target`'s node array.
+    let mut prev = [InPlacePrev::EMPTY; MAX_NODES];
+    let mut old_mask = target.occupied_mask;
+    while let Some(idx) = old_mask.pop_first() {
+        let n = &target.nodes[idx];
+        prev[idx] = InPlacePrev {
+            key: n.key,
+            generation: n.generation,
+            scroll_y: n.scroll_y,
+            kind: n.kind,
+            occupied: true,
+            pressed: n.pressed,
+        };
+    }
+
+    target.reset_nodes_preserving_pools();
+    #[cfg(liuli_page_ranges)]
+    {
+        target.fixed_page = draft.fixed_page();
+    }
+
+    let mut draft_to_cand = [NO_MAP; MAX_NODES];
+    let mut matched_prev = [false; MAX_NODES];
+    let mut cand_occupied = NodeMask::ZERO;
+
+    // Pass 1: preserve existing slot and generation for matching (key, kind) nodes.
+    for d_idx in 0..d_count {
+        let d = &draft.nodes[d_idx];
+        if d_idx < MAX_NODES
+            && prev[d_idx].occupied
+            && !matched_prev[d_idx]
+            && prev[d_idx].key == d.key
+            && prev[d_idx].kind == d.kind
+        {
+            draft_to_cand[d_idx] = d_idx as crate::capacity::RawSlot;
+            matched_prev[d_idx] = true;
+            cand_occupied.set(d_idx);
+            continue;
+        }
+        for slot in 0..MAX_NODES {
+            if prev[slot].occupied
+                && !matched_prev[slot]
+                && prev[slot].key == d.key
+                && prev[slot].kind == d.kind
+            {
+                draft_to_cand[d_idx] = slot as crate::capacity::RawSlot;
+                matched_prev[slot] = true;
+                cand_occupied.set(slot);
+                break;
+            }
+        }
+    }
+
+    // Pass 2: assign free slots to new or kind-changed nodes.
+    let mut next_free = 0usize;
+    let mut saw_exhausted = false;
+    for slot in draft_to_cand.iter_mut().take(d_count) {
+        if *slot != NO_MAP {
+            continue;
+        }
+        loop {
+            while next_free < MAX_NODES && cand_occupied.get(next_free) {
+                next_free += 1;
+            }
+            if next_free >= MAX_NODES {
+                return Err(if saw_exhausted {
+                    BuildError::GenerationExhausted
+                } else {
+                    BuildError::Nodes
+                });
+            }
+            let prev_gen = target.generation_hwm[next_free];
+            if prev_gen == u32::MAX {
+                saw_exhausted = true;
+                next_free += 1;
+                continue;
+            }
+            target.generation_hwm[next_free] = prev_gen + 1;
+            cand_occupied.set(next_free);
+            *slot = next_free as crate::capacity::RawSlot;
+            next_free += 1;
+            break;
+        }
+    }
+
+    target
+        .pools
+        .remap_bindings_in_place(&draft_to_cand[..d_count]);
+
+    let map_link = |link: SlotLink| -> SlotLink {
+        match link.get() {
+            Some(d_i) => {
+                let s = draft_to_cand[d_i];
+                if s == NO_MAP {
+                    SlotLink::NONE
+                } else {
+                    SlotLink::from_slot(s as usize).unwrap_or(SlotLink::NONE)
+                }
+            }
+            None => SlotLink::NONE,
+        }
+    };
+
+    let mut text_count = 0;
+    for d_idx in 0..d_count {
+        let d = &draft.nodes[d_idx];
+        let c_slot = draft_to_cand[d_idx] as usize;
+        if matched_prev[c_slot] {
+            target.nodes[c_slot].clear_fresh(prev[c_slot].generation);
+            target.nodes[c_slot].pressed = prev[c_slot].pressed;
+            target.nodes[c_slot].scroll_y = prev[c_slot].scroll_y;
+        } else {
+            let new_gen = target.generation_hwm[c_slot];
+            target.nodes[c_slot].clear_fresh(new_gen);
+        }
+
+        if matches!(d.kind, NodeKind::Label | NodeKind::Button | NodeKind::Tab) {
+            target
+                .text_geometry
+                .bind(c_slot, text_count, TextCache::ZERO)?;
+            text_count += 1;
+        }
+        target.occupied_mask.set(c_slot);
+        let has_motion = d.motion.state() != crate::view::MotionState::None
+            || {
+                #[cfg(feature = "interactions")]
+                {
+                    !d.props.state_motion_mask().is_empty()
+                }
+                #[cfg(not(feature = "interactions"))]
+                {
+                    false
+                }
+            }
+            || {
+                #[cfg(feature = "widget-behaviors")]
+                {
+                    target.pools.layout_extras.has_custom_targets(c_slot)
+                }
+                #[cfg(not(feature = "widget-behaviors"))]
+                {
+                    false
+                }
+            };
+        if has_motion {
+            target.motion_nodes.set(c_slot);
+        }
+        let node = &mut target.nodes[c_slot];
+        node.occupied = true;
+        node.key = d.key;
+        if d.kind.is_scroll_view()
+            && let Some(slots) = target.scroll_views.first_mut()
+        {
+            slots.set(c_slot);
+        }
+        node.kind = d.kind;
+        node.props = d.props;
+        if matches!(d.kind, NodeKind::ScrollX | NodeKind::ScrollY)
+            && (!matched_prev[c_slot] || d.props.controls_scroll())
+        {
+            node.scroll_y = d.props.initial_scroll();
+        }
+        node.motion = d.motion;
+        node.motion_ms = d.motion_ms;
+        node.parent = map_link(d.parent);
+        node.first_child = map_link(d.first_child);
+        node.last_child = map_link(d.last_child);
+        node.next_sibling = map_link(d.next_sibling);
+        node.dirty_measure = true;
+        node.dirty_paint = true;
+    }
+
+    let root_c = draft_to_cand[draft_root] as usize;
+    target.root = SlotLink::from_slot(root_c).unwrap_or(SlotLink::NONE);
+    target.page_stage = map_link(draft.page_stage);
+    if crate::node::HAS_OVERLAY_POOL {
+        let slots = draft.overlay_slots();
+        for (i, &link) in slots.iter().enumerate() {
+            target.overlays[i] = map_link(link);
+        }
+        target.overlay_count[0] = slots.len() as u8;
+    }
+    target.modal = target.resolve_active_modal();
+    target.active_count = draft.count;
+
+    layout_tree_with_reveal(target, screen, measurer, NodeMask::ZERO).map_err(BuildError::Layout)
 }

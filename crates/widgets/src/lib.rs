@@ -128,6 +128,8 @@ pub use tokens::{
     MONO_DEFAULT_CURVE, MONO_DEFAULT_POINTS, MONO_SPRING_CURVE, Motion, PartRule, Shape,
     Typography, ViewportClass, WidgetClass, contrast_ratio_x10, rgb8,
 };
+#[cfg(feature = "page-transitions")]
+pub use transition::{NavigationTransition, PageStage, TabTransition};
 pub use transition::{
     OverlayPresence, OverlaySlot, PageTransition, ToastController, TransitionFrame, TransitionKind,
     TransitionRole, TransitionStyle,
@@ -154,6 +156,26 @@ impl<R: Copy, const N: usize> Navigator<R, N> {
             .checked_sub(1)
             .and_then(|i| self.pages[i])
             .unwrap_or(self.root)
+    }
+    /// Number of pushed pages above the root (`0` when on root).
+    #[inline]
+    pub const fn depth(&self) -> usize {
+        self.len
+    }
+    /// Returns `true` when at least one page can be popped.
+    #[inline]
+    pub const fn can_pop(&self) -> bool {
+        self.len > 0
+    }
+    /// Returns the route immediately beneath [`Self::current`], or `None` when on root.
+    #[inline]
+    pub fn previous(&self) -> Option<R> {
+        let prev_idx = self.len.checked_sub(1)?;
+        if prev_idx == 0 {
+            Some(self.root)
+        } else {
+            self.pages[prev_idx - 1]
+        }
     }
     pub fn push(&mut self, page: R) -> Result<(), R> {
         let Some(slot) = self.pages.get_mut(self.len) else {

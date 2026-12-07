@@ -357,6 +357,160 @@ pub trait App {
         _saved_scroll_y: i32,
     ) {
     }
+
+    /// Token identifying the model's currently active page for dual-page transitions.
+    #[cfg(feature = "page-transitions")]
+    fn current_page(model: &Self::Model) -> PageToken {
+        PageToken::from_page_id(Self::page_id(model))
+    }
+
+    /// Active dual-page transition state, or `None` when idle.
+    #[cfg(feature = "page-transitions")]
+    fn transition(_model: &Self::Model) -> Option<ActiveTransition> {
+        None
+    }
+
+    /// Build a specific page identified by `page` during a dual-page transition.
+    ///
+    /// Return `None` to fall back to the default `view(model, out)` (for example,
+    /// when `page` matches [`App::current_page`]).
+    #[cfg(feature = "page-transitions")]
+    fn build_page(
+        _model: &Self::Model,
+        _page: PageToken,
+        _out: &mut ViewBuilder<'_>,
+    ) -> Option<Result<(), BuildError>> {
+        None
+    }
+}
+
+/// Compact identifier for a logical page during dual-page transitions.
+#[cfg(feature = "page-transitions")]
+#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug, Default)]
+pub struct PageToken(pub u64);
+
+#[cfg(feature = "page-transitions")]
+impl PageToken {
+    pub const ZERO: Self = Self(0);
+
+    #[inline]
+    pub const fn from_page_id(id: u8) -> Self {
+        Self(id as u64)
+    }
+
+    #[inline]
+    pub const fn new(tag: u16, data: u32) -> Self {
+        Self(((tag as u64) << 32) | (data as u64))
+    }
+
+    #[inline]
+    pub const fn tag(self) -> u16 {
+        (self.0 >> 32) as u16
+    }
+
+    #[inline]
+    pub const fn data(self) -> u32 {
+        self.0 as u32
+    }
+
+    #[inline]
+    pub const fn as_page_id(self) -> u8 {
+        self.0 as u8
+    }
+}
+
+/// Visual motion style for a dual-page transition.
+#[cfg(feature = "page-transitions")]
+#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
+pub enum DualTransitionStyle {
+    /// Both pages slide horizontally: underlay `0 -> -W`, overlay `+W -> 0`.
+    PushLeft,
+    /// Both pages slide horizontally: underlay `0 -> +W`, overlay `-W -> 0`.
+    PushRight,
+    /// Both pages slide vertically: underlay `0 -> -H`, overlay `+H -> 0`.
+    PushUp,
+    /// Both pages slide vertically: underlay `0 -> +H`, overlay `-H -> 0`.
+    PushDown,
+    /// Overlay slides in from the right over a parallaxing, dimmed underlay with a leading edge shadow.
+    CoverLeft {
+        /// Underlay parallax ratio in permille (`0..=1000`, e.g. `300` = `-0.30 * W`).
+        parallax_permille: u16,
+        /// Maximum underlay black scrim alpha (`0..=255`, e.g. `96`).
+        scrim_alpha: u8,
+        /// Drop-shadow width on overlay's leading edge in pixels (`0` = off).
+        shadow_px: u8,
+    },
+    /// Reverse cover transition where overlay enters from the left.
+    CoverRight {
+        parallax_permille: u16,
+        scrim_alpha: u8,
+        shadow_px: u8,
+    },
+    /// Cross-fade between underlay and overlay (`layers` blends per-band; falls back to [`Self::COVER_LEFT`] without `layers`).
+    CrossFade,
+}
+
+#[cfg(feature = "page-transitions")]
+impl DualTransitionStyle {
+    /// Standard iOS/Android-style push/swipe-back cover motion from the right.
+    pub const COVER_LEFT: Self = Self::CoverLeft {
+        parallax_permille: 300,
+        scrim_alpha: 96,
+        shadow_px: 12,
+    };
+
+    /// Reverse cover motion from the left.
+    pub const COVER_RIGHT: Self = Self::CoverRight {
+        parallax_permille: 300,
+        scrim_alpha: 96,
+        shadow_px: 12,
+    };
+}
+
+/// Active dual-page transition state returned by [`App::transition`].
+#[cfg(feature = "page-transitions")]
+#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+pub struct ActiveTransition {
+    /// Bottom page (previous page on push, or destination page on pop/swipe-back).
+    pub underlay: PageToken,
+    /// Top page (entering page on push, or departing page on pop/swipe-back).
+    pub overlay: PageToken,
+    /// Visual transition style.
+    pub style: DualTransitionStyle,
+    /// Normalized progress in `0..=1000` (`0` = underlay fully visible, `1000` = overlay fully visible).
+    pub progress_permille: u16,
+    /// Keep refreshing `underlay` during the transition when data/timers change.
+    pub live_underlay: bool,
+}
+
+#[cfg(feature = "page-transitions")]
+impl ActiveTransition {
+    #[inline]
+    pub const fn new(
+        underlay: PageToken,
+        overlay: PageToken,
+        style: DualTransitionStyle,
+        progress_permille: u16,
+    ) -> Self {
+        let clamped = if progress_permille > 1000 {
+            1000
+        } else {
+            progress_permille
+        };
+        Self {
+            underlay,
+            overlay,
+            style,
+            progress_permille: clamped,
+            live_underlay: true,
+        }
+    }
+
+    #[inline]
+    pub const fn live_underlay(mut self, live: bool) -> Self {
+        self.live_underlay = live;
+        self
+    }
 }
 
 /// 1-based slot link so `0` represents an empty link and types using it remain all-zero in `.bss`.
@@ -3399,6 +3553,8 @@ pub struct DraftTree {
     pub count: u16,
     pub root: SlotLink,
     pub modal: SlotLink,
+    #[cfg(feature = "page-transitions")]
+    pub page_stage: SlotLink,
     pub(crate) overlays: [SlotLink; crate::node::OVERLAY_POOL],
     overlay_count: [u8; crate::node::HAS_OVERLAY_POOL as usize],
     // Draft slots of the properties installed by the last full declaration.
@@ -3540,6 +3696,8 @@ impl DraftTree {
         count: 0,
         root: SlotLink::NONE,
         modal: SlotLink::NONE,
+        #[cfg(feature = "page-transitions")]
+        page_stage: SlotLink::NONE,
         overlays: [SlotLink::NONE; crate::node::OVERLAY_POOL],
         overlay_count: [0; crate::node::HAS_OVERLAY_POOL as usize],
         property_slots: [SlotLink::NONE; crate::scene::LOCAL_PROPERTIES],
@@ -3565,6 +3723,10 @@ impl DraftTree {
         self.count = 0;
         self.root = SlotLink::NONE;
         self.modal = SlotLink::NONE;
+        #[cfg(feature = "page-transitions")]
+        {
+            self.page_stage = SlotLink::NONE;
+        }
         self.overlays.fill(SlotLink::NONE);
         self.overlay_count.fill(0);
         #[cfg(all(liuli_output_routes, liuli_dynamic_routes))]
@@ -4558,6 +4720,35 @@ impl<'a, 'b> Children<'a, 'b> {
             .scoped_container(key, NodeKind::Modal, props, f)
     }
 
+    /// Mark an already-declared container as the page transition stage.
+    ///
+    /// During a dual-page transition, only nodes inside this container slide or fade;
+    /// persistent chrome outside it (header, tab bar, overlays) remains stationary.
+    #[cfg(feature = "page-transitions")]
+    pub fn set_page_stage(&mut self, key: Key) -> Result<(), BuildError> {
+        let slot = self.resolve_slot(key)?;
+        let Some(link) = SlotLink::from_slot(slot) else {
+            return Err(self.builder.fail(BuildError::Nodes));
+        };
+        self.builder.draft.page_stage = link;
+        Ok(())
+    }
+
+    /// Declare a column container marked as the page transition stage.
+    #[cfg(feature = "page-transitions")]
+    pub fn page_stage<F>(&mut self, key: Key, props: NodeProps, f: F) -> Result<(), BuildError>
+    where
+        F: FnOnce(&mut Children<'a, '_>) -> Result<(), BuildError>,
+    {
+        let slot = usize::from(self.builder.draft.count);
+        self.builder
+            .scoped_container(key, NodeKind::Column, props, f)?;
+        if let Some(link) = SlotLink::from_slot(slot) {
+            self.builder.draft.page_stage = link;
+        }
+        Ok(())
+    }
+
     #[inline]
     pub fn leaf(&mut self, key: Key, kind: NodeKind, props: NodeProps) -> Result<(), BuildError> {
         self.builder.leaf(key, kind, props)
@@ -5514,6 +5705,11 @@ impl<'a> ViewBuilder<'a> {
             if props.overlay_policy.traps_focus() {
                 self.draft.modal = link;
             }
+        }
+
+        #[cfg(feature = "page-transitions")]
+        if kind == NodeKind::TabPanel && self.draft.page_stage.is_none() {
+            self.draft.page_stage = link;
         }
 
         Ok(link)

@@ -4097,3 +4097,61 @@ fn shaped_preedit_tap_inserts_at_the_visible_boundary() {
         );
     }
 }
+
+#[test]
+fn dual_page_tab_transition_keeps_topbar_stationary_and_updates_overview_live() {
+    let size = Size::new(800, 480);
+    let mut storage = Storage::new();
+    let mut app = AppSession::<ShowcaseApp>::new(
+        &mut storage,
+        ShowcaseModel::for_size(size),
+        showcase_fonts().unwrap(),
+        size,
+        InstantMs(0),
+        true,
+    )
+    .unwrap();
+    let crop = |app: &AppSession<'_, '_, ShowcaseApp>, r: Rect| -> Vec<u16> {
+        let mut out = Vec::with_capacity((r.w * r.h) as usize);
+        for y in r.y..r.y + r.h as i32 {
+            for x in r.x..r.x + r.w as i32 {
+                out.push(app.screen().pixel(x as u32, y as u32));
+            }
+        }
+        out
+    };
+    let mut now = 16u64;
+    let panel = rect(&app, 50);
+    let dark_btn = rect(&app, 7);
+    let overview_stage = crop(&app, panel);
+    let chrome_before = crop(&app, dark_btn);
+
+    // Tap Controls tab (Key(13)) via raw pointer input to trigger real dual-page PushLeft transition.
+    tap(&mut app, &mut now, 13);
+    assert_eq!(app.engine().model().tab, ShowcaseTab::Controls);
+    assert!(app.engine().is_transitioning());
+
+    // Step mid-flight (~64ms) with full-screen reference verification enabled!
+    now += 64;
+    app.step(InstantMs(now), None, true).unwrap();
+    assert!(app.engine().is_transitioning());
+    let mid_stage = crop(&app, panel);
+    let chrome_mid = crop(&app, dark_btn);
+    assert_ne!(mid_stage, overview_stage);
+    assert_eq!(chrome_mid, chrome_before);
+
+    // Advance past the 180ms transition until completely settled.
+    for _ in 0..20 {
+        now += 16;
+        app.step(InstantMs(now), None, true).unwrap();
+        if !app.engine().is_transitioning() {
+            break;
+        }
+    }
+    assert!(!app.engine().is_transitioning());
+    let settled_stage = crop(&app, panel);
+    let chrome_settled = crop(&app, dark_btn);
+    assert_ne!(mid_stage, settled_stage);
+    assert_eq!(chrome_settled, chrome_before);
+    assert_eq!(app.engine().wakeup(InstantMs(now)), NextWakeup::OnEvent);
+}

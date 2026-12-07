@@ -7,6 +7,7 @@ extern crate alloc;
 pub mod accel;
 pub mod band;
 pub mod bitmap_store;
+pub mod composite;
 mod composition;
 pub mod display;
 pub mod dma;
@@ -27,6 +28,9 @@ pub mod wire;
 pub use accel::{DrawAccel, SoftAccel};
 pub use band::{BandIter, BandTarget};
 pub use bitmap_store::{StoredBitmap, StoredBitmapError};
+#[cfg(feature = "page-transitions")]
+pub use composite::{DualTransitionFrame, EdgeShadow, EdgeSide, LayerSlice};
+pub use composite::{RenderFrame, render_frame_band_with_provider_accel};
 pub use display::{
     ByteWindowBus, ByteWindowSink, DisplaySink, EgDisplaySink, RECOMMENDED_WIRE_CHUNK_BYTES,
     RotatedDisplaySink,
@@ -46,8 +50,8 @@ pub use pixel::{PixelArgb8888, PixelRgb565, SurfacePixel, TypedBandTarget};
 pub use raster::{draw_eg, render_band, render_band_with_accel, render_band_with_provider};
 pub use spi::{RECOMMENDED_SPI_CHUNK_BYTES, SpiWindowBus, SpiWindowTarget};
 pub use sync::{
-    FrameError, present_sink, present_sink_with_blend, present_sync, present_sync_with,
-    present_sync_with_provider,
+    FrameError, present_frame_sink_with_accel, present_frame_sync_with_provider, present_sink,
+    present_sink_with_blend, present_sync, present_sync_with, present_sync_with_provider,
 };
 pub use wire::{
     BufferTooSmall, ByteOrder, byte_order_to_pixel_format, encode_rgb565, encode_rgb565_in_place,

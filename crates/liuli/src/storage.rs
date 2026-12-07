@@ -5,7 +5,11 @@ use liuli_core::paint::CommandList;
 use liuli_core::time::{AnimPool, ClockTracker};
 use liuli_core::view::DraftTree;
 
-pub const CMD_BUFFERS: usize = if cfg!(feature = "layers") { 2 } else { 1 };
+pub const CMD_BUFFERS: usize = if cfg!(any(feature = "layers", feature = "page-transitions")) {
+    2
+} else {
+    1
+};
 
 pub struct Storage {
     pub(crate) trees: [RetainedTree; 2],

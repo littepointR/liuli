@@ -760,6 +760,24 @@ impl<'a> DmaCoordinator<'a> {
         R: SceneResources + ?Sized,
         F: liuli_text::FontProvider,
     {
+        let frame = crate::composite::RenderFrame::single(cmds, resources);
+        self.step_frame_with_accel(sink, &frame, live_damage, fonts, accel)
+    }
+
+    /// Advances async DMA band rendering for a single or dual-page [`crate::composite::RenderFrame`].
+    pub fn step_frame_with_accel<S, R, F>(
+        &mut self,
+        sink: &mut S,
+        frame: &crate::composite::RenderFrame<'_, R>,
+        live_damage: &mut DamageSet,
+        fonts: &F,
+        accel: &mut impl crate::DrawAccel,
+    ) -> Result<(PresentStatus, FrameMetrics), crate::sync::FrameError<S::Error, F::Error>>
+    where
+        S: DmaSink<'a>,
+        R: SceneResources + ?Sized,
+        F: liuli_text::FontProvider,
+    {
         if self.faulted {
             return Err(PresentError::DmaFaulted.into());
         }
@@ -872,10 +890,9 @@ impl<'a> DmaCoordinator<'a> {
                 if self.next_seq == 0 {
                     fonts.begin_frame();
                 }
-                match crate::raster::render_band_with_provider_accel(
+                match crate::composite::render_frame_band_with_provider_accel(
                     &mut target,
-                    cmds,
-                    resources,
+                    frame,
                     fonts,
                     crate::raster::blend_solid,
                     accel,

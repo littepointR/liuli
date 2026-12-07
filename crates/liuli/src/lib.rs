@@ -124,6 +124,8 @@ pub mod prelude {
         AnimProp, ClockTracker, Easing, InstantMs, MAX_REPEAT_STEPS_PER_ADVANCE, MonotonicClock32,
         NextWakeup, REPEAT_DELAY_MS, REPEAT_PERIOD_MS, ScrollPhysics, Tween,
     };
+    #[cfg(feature = "page-transitions")]
+    pub use liuli_core::view::{ActiveTransition, DualTransitionStyle, PageToken};
     pub use liuli_core::view::{
         Align, App, Change, Children, EdgeInsets, EllipsisMode, FocusRingStyle, FocusScope, FontId,
         IconKind, Justify, Key, LayoutDir, Length, MotionState, NodeKind, NodeProps, OverlayPolicy,
@@ -138,11 +140,11 @@ pub mod prelude {
         BufferTooSmall, ByteOrder, ByteWindowBus, ByteWindowSink, CACHE_LINE_BYTES, DisplaySink,
         DmaCacheOps, DmaCoordinator, DmaSink, DrawAccel, EgDisplaySink, FrameError, FreeBand,
         InFlightBand, NoCacheOps, PixelArgb8888, PixelRgb565, PollOutcome,
-        RECOMMENDED_SPI_CHUNK_BYTES, RECOMMENDED_WIRE_CHUNK_BYTES, ReadyBand, RotatedDisplaySink,
-        SealError, SoftAccel, SpiWindowBus, SpiWindowTarget, StartOutcome, StoredBitmap,
-        StoredBitmapError, SurfacePixel, TeError, TeGate, TeMode, TeWait, TypedBandTarget,
-        byte_order_to_pixel_format, encode_rgb565, encode_rgb565_in_place, encode_rgb565_row,
-        encode_rgb565_words, render_band_with_accel,
+        RECOMMENDED_SPI_CHUNK_BYTES, RECOMMENDED_WIRE_CHUNK_BYTES, ReadyBand, RenderFrame,
+        RotatedDisplaySink, SealError, SoftAccel, SpiWindowBus, SpiWindowTarget, StartOutcome,
+        StoredBitmap, StoredBitmapError, SurfacePixel, TeError, TeGate, TeMode, TeWait,
+        TypedBandTarget, byte_order_to_pixel_format, encode_rgb565, encode_rgb565_in_place,
+        encode_rgb565_row, encode_rgb565_words, render_band_with_accel,
     };
     #[cfg(feature = "drivers")]
     pub use liuli_render::{
@@ -150,6 +152,8 @@ pub mod prelude {
         Ili9488, InitCommand, PagedMonoSink, PanelConfig, Rm67162, Sh1106, Ssd1306, Ssd1680,
         St7565, St7789, Xpt2046Calibrator,
     };
+    #[cfg(feature = "page-transitions")]
+    pub use liuli_render::{DualTransitionFrame, EdgeShadow, EdgeSide, LayerSlice};
     pub use liuli_text::storage::IoMetrics;
     pub use liuli_text::{
         BlockCache, FontCacheStats, FontFace, FontProvider, FontSet, FontSlot, GlyphPoolCache,

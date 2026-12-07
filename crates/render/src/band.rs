@@ -81,6 +81,66 @@ impl<'a> BandTarget<'a> {
         self.band_rect
     }
 
+    /// Temporarily re-origin this band target's logical coordinate space (keeping `width` and `height` unchanged).
+    #[cfg(feature = "page-transitions")]
+    #[inline]
+    pub(crate) fn set_band_rect(&mut self, rect: Rect) {
+        debug_assert_eq!(rect.w, self.width);
+        debug_assert_eq!(rect.h, self.height);
+        self.band_rect = rect;
+    }
+
+    /// Fill an opaque rectangle expressed in the current `band_rect` coordinate space.
+    #[cfg(feature = "page-transitions")]
+    pub(crate) fn fill_rect_in_band(&mut self, rect: Rect, color: Rgb565) {
+        let inter = rect.intersect(self.band_rect);
+        if inter.is_empty() {
+            return;
+        }
+        let raw = color.into_storage();
+        let stride = self.width as usize;
+        let x0 = (inter.x - self.band_rect.x) as usize;
+        let span_w = inter.w as usize;
+        let x1 = x0 + span_w;
+        let y0 = (inter.y - self.band_rect.y) as usize;
+        let y1 = y0 + inter.h as usize;
+        let has_alpha = self.has_alpha();
+        for y in y0..y1 {
+            let row = y * stride;
+            self.words[row + x0..row + x1].fill(raw);
+            if has_alpha {
+                self.set_opaque_span(row + x0, span_w);
+            }
+        }
+    }
+
+    /// Blend a black dim scrim (`alpha8` in `0..=255`) over `rect` in the current `band_rect` coordinate space.
+    #[cfg(feature = "page-transitions")]
+    pub(crate) fn blend_black_scrim(&mut self, rect: Rect, alpha8: u8) {
+        if alpha8 == 0 {
+            return;
+        }
+        let inter = rect.intersect(self.band_rect);
+        if inter.is_empty() {
+            return;
+        }
+        if alpha8 == 255 {
+            self.fill_rect_in_band(inter, Rgb565::new(0, 0, 0));
+            return;
+        }
+        let stride = self.width as usize;
+        let x0 = (inter.x - self.band_rect.x) as usize;
+        let x1 = x0 + inter.w as usize;
+        let y0 = (inter.y - self.band_rect.y) as usize;
+        let y1 = y0 + inter.h as usize;
+        for y in y0..y1 {
+            let row = y * stride;
+            for word in &mut self.words[row + x0..row + x1] {
+                *word = liuli_text::blend_rgb565_a8_u16(0, *word, alpha8);
+            }
+        }
+    }
+
     #[inline]
     pub const fn width(&self) -> u32 {
         self.width

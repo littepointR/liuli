@@ -1471,3 +1471,302 @@ fn unified_widgets_share_flat_properties_defaults_and_plain_strings_across_rust_
     assert!(!engine.model().open);
     assert!(engine.active_tree().node_by_key(DLG.modal).is_none());
 }
+
+#[test]
+fn dual_page_transition_dsl_keeps_single_page_node_budget_and_live_updates() {
+    use liuli::core::scene::capacity_full;
+    use liuli_widgets::{Motion, NavigationTransition};
+
+    #[derive(Copy, Clone, Eq, PartialEq, Debug)]
+    enum Route {
+        Home,
+        Detail,
+    }
+    fn route_token(r: Route) -> PageToken {
+        match r {
+            Route::Home => PageToken::new(0, 0),
+            Route::Detail => PageToken::new(1, 0),
+        }
+    }
+    fn token_route(t: PageToken) -> Route {
+        if t.tag() == 1 {
+            Route::Detail
+        } else {
+            Route::Home
+        }
+    }
+
+    struct NavModel {
+        nav: NavigationTransition<Route, 4>,
+        home_bg: Rgb565,
+        detail_bg: Rgb565,
+    }
+    impl Default for NavModel {
+        fn default() -> Self {
+            Self {
+                nav: NavigationTransition::new(Route::Home).style(DualTransitionStyle::PushLeft),
+                home_bg: Rgb565::new(28, 4, 4),
+                detail_bg: Rgb565::new(4, 8, 28),
+            }
+        }
+    }
+
+    #[derive(Debug)]
+    enum NavMsg {
+        PushDetail,
+        UpdateLive(Rgb565, Rgb565),
+        Pop,
+    }
+
+    const HDR_COLOR: Rgb565 = Rgb565::new(0, 48, 0);
+    const STAGE_KEY: Key = Key(10);
+    const OPEN_BTN: Key = Key(20);
+    const DETAIL_BOX: Key = Key(30);
+
+    fn build_route_scene(
+        m: &NavModel,
+        route: Route,
+        out: &mut ViewBuilder<'_>,
+    ) -> Result<(), BuildError> {
+        let stage_bg = match route {
+            Route::Home => m.home_bg,
+            Route::Detail => m.detail_bg,
+        };
+        let scene = page! { scene(ROOT) {
+            bg: stage_bg;
+            Column(Key(2)) {
+                size: (Fill, Fill);
+                Label(Key(3)) {
+                    size: (Fill, Px(16));
+                    bg: HDR_COLOR;
+                    text: "Header";
+                    fg: Rgb565::new(31, 63, 31);
+                }
+                liuli_widgets::dsl::PageStage(STAGE_KEY) {
+                    bg: stage_bg;
+                    content: {
+                        match route {
+                            Route::Home => {
+                                Button(OPEN_BTN) {
+                                    size: (Fill, Px(28));
+                                    bg: m.home_bg;
+                                    text: "Open Detail";
+                                    fg: Rgb565::new(31, 63, 31);
+                                    clickable: true;
+                                }
+                            }
+                            Route::Detail => {
+                                Label(DETAIL_BOX) {
+                                    size: (Fill, Px(28));
+                                    bg: m.detail_bg;
+                                    text: "Detail Page";
+                                    fg: Rgb565::new(31, 63, 31);
+                                }
+                            }
+                        }
+                    };
+                }
+            }
+        }};
+        scene.build(out)
+    }
+
+    struct NavApp;
+    impl App for NavApp {
+        type Model = NavModel;
+        type ViewState = ();
+        type Msg = NavMsg;
+
+        fn view(m: &Self::Model) -> impl Scene<Self::ViewState> {
+            let route = m.nav.current();
+            layout(ROOT, Props::new().bg(Rgb565::new(0, 0, 0)), move |ui| {
+                // Delegate via single-page scene matching `build_route_scene`.
+                let stage_bg = match route {
+                    Route::Home => m.home_bg,
+                    Route::Detail => m.detail_bg,
+                };
+                ui.column(
+                    Key(2),
+                    Props::<Column>::new().size(Length::Fill(1), Length::Fill(1)),
+                    |ui| {
+                        let mut hdr = NodeProps::default();
+                        hdr.width = Length::Fill(1);
+                        hdr.height = Length::Px(16);
+                        hdr.bg = Some(HDR_COLOR);
+                        hdr.text = TextRef::Static("Header");
+                        ui.leaf(Key(3), NodeKind::Label, hdr)?;
+                        liuli_widgets::PageStage::new()
+                            .bg(stage_bg)
+                            .show(ui, STAGE_KEY, |ui| match route {
+                                Route::Home => {
+                                    let mut btn = NodeProps::default();
+                                    btn.width = Length::Fill(1);
+                                    btn.height = Length::Px(28);
+                                    btn.bg = Some(m.home_bg);
+                                    btn.text = TextRef::Static("Open Detail");
+                                    btn.clickable = true;
+                                    ui.leaf(OPEN_BTN, NodeKind::Button, btn)
+                                }
+                                Route::Detail => {
+                                    let mut lbl = NodeProps::default();
+                                    lbl.width = Length::Fill(1);
+                                    lbl.height = Length::Px(28);
+                                    lbl.bg = Some(m.detail_bg);
+                                    lbl.text = TextRef::Static("Detail Page");
+                                    ui.leaf(DETAIL_BOX, NodeKind::Label, lbl)
+                                }
+                            })
+                    },
+                )
+            })
+        }
+
+        page! { interactions(m) {
+            current_page() => route_token(m.nav.current());
+            transition() => m.nav.active_transition(route_token);
+            build_page(page, out) => Some(build_route_scene(m, token_route(page), out));
+            action(UiAction { key, kind: ActionKind::Activate }) if key == OPEN_BTN => Some(NavMsg::PushDetail);
+            deadline(now) => match m.nav.next_wakeup(now) {
+                NextWakeup::Now => Some(now),
+                NextWakeup::At(t) => Some(t),
+                NextWakeup::OnEvent => None,
+            };
+            timer(now) => {
+                let _ = m.nav.tick(now);
+                Change::Unchanged
+            };
+        }}
+
+        fn update(m: &mut Self::Model, msg: Self::Msg, now: InstantMs) -> Change {
+            match msg {
+                NavMsg::PushDetail => m
+                    .nav
+                    .push(Route::Detail, Motion::STANDARD, now)
+                    .unwrap_or(Change::Unchanged),
+                NavMsg::UpdateLive(h, d) => {
+                    m.home_bg = h;
+                    m.detail_bg = d;
+                    Change::View
+                }
+                NavMsg::Pop => m
+                    .nav
+                    .pop(Motion::STANDARD, now)
+                    .unwrap_or(Change::Unchanged),
+            }
+        }
+    }
+
+    // 1. Verify single-page peak node budget stays 1x (never sums Home + Detail nodes!).
+    let font = liuli::text::misc_fixed::MEDIUM_6X10;
+    let home_model = NavModel::default();
+    let mut detail_model = NavModel::default();
+    let _ = detail_model
+        .nav
+        .push(Route::Detail, Motion::REDUCED, InstantMs(0));
+    let cap_home = capacity_full::<NavApp>(&home_model).unwrap();
+    let cap_detail = capacity_full::<NavApp>(&detail_model).unwrap();
+    assert_eq!(cap_home.tree.nodes, 5);
+    assert_eq!(cap_detail.tree.nodes, 5);
+
+    // 2. Drive real raw pointer tap -> dual-page push -> live update on BOTH pages mid-flight -> pop.
+    struct Fb {
+        w: usize,
+        px: Vec<u16>,
+    }
+    impl liuli::render::DisplaySink for Fb {
+        type Error = ();
+        fn flush_rect(&mut self, rect: Rect, pixels: &[u16]) -> Result<(), Self::Error> {
+            let rw = rect.w as usize;
+            for r in 0..rect.h as usize {
+                let dst = (rect.y as usize + r) * self.w + rect.x as usize;
+                let src = r * rw;
+                self.px[dst..dst + rw].copy_from_slice(&pixels[src..src + rw]);
+            }
+            Ok(())
+        }
+    }
+
+    let mut storage = Box::new(Storage::new());
+    let mut engine = Engine::<NavApp>::new_in_place(
+        &mut storage,
+        NavModel::default(),
+        font,
+        Rect::new(0, 0, 120, 80),
+        InstantMs(0),
+    )
+    .unwrap();
+    let mut fb = Fb {
+        w: 120,
+        px: vec![0u16; 120 * 80],
+    };
+    let mut scratch = vec![0u16; 120 * 16];
+    engine.present(&mut fb, &mut scratch).unwrap();
+    assert_eq!(fb.px[4 * 120 + 110], rgb565_to_u16(HDR_COLOR));
+
+    // Raw tap on OPEN_BTN triggers dual-page PushLeft transition.
+    let btn_r = engine
+        .active_tree()
+        .node_by_key(OPEN_BTN)
+        .unwrap()
+        .layout_rect;
+    let tap = Point::new(btn_r.x + 10, btn_r.y + 10);
+    engine
+        .handle_input(
+            RawInput::PointerDown {
+                id: PointerId(1),
+                pos: tap,
+            },
+            InstantMs(10),
+        )
+        .unwrap();
+    engine
+        .handle_input(
+            RawInput::PointerUp {
+                id: PointerId(1),
+                pos: tap,
+            },
+            InstantMs(20),
+        )
+        .unwrap();
+    assert!(engine.is_transitioning());
+
+    // Advance partway into the spring (~48ms) so BOTH pages are simultaneously visible!
+    engine.tick(InstantMs(68)).unwrap();
+    engine.present(&mut fb, &mut scratch).unwrap();
+    let prog = engine.model().nav.progress_permille();
+    assert!(
+        (100..=900).contains(&prog),
+        "expected mid-flight progress, got {prog}"
+    );
+    // Stationary header stays untouched green
+    assert_eq!(fb.px[4 * 120 + 110], rgb565_to_u16(HDR_COLOR));
+
+    // Mutate BOTH pages live while in flight!
+    let live_home = Rgb565::new(31, 0, 31);
+    let live_detail = Rgb565::new(31, 63, 0);
+    engine
+        .send(NavMsg::UpdateLive(live_home, live_detail), InstantMs(70))
+        .unwrap();
+    engine.present(&mut fb, &mut scratch).unwrap();
+    // Far-left of stage belongs to live Home underlay, far-right belongs to live Detail overlay!
+    assert_eq!(fb.px[60 * 120 + 2], rgb565_to_u16(live_home));
+    assert_eq!(fb.px[60 * 120 + 117], rgb565_to_u16(live_detail));
+
+    // Finish push transition and then pop back to Home.
+    let mut t = 86u64;
+    while engine.is_transitioning() && t < 2000 {
+        engine.tick(InstantMs(t)).unwrap();
+        t += 16;
+    }
+    assert!(!engine.is_transitioning());
+    assert_eq!(engine.model().nav.current(), Route::Detail);
+
+    engine.send(NavMsg::Pop, InstantMs(t)).unwrap();
+    assert!(engine.is_transitioning());
+    while engine.is_transitioning() && t < 4000 {
+        t += 16;
+        engine.tick(InstantMs(t)).unwrap();
+    }
+    assert!(!engine.is_transitioning());
+    assert_eq!(engine.model().nav.current(), Route::Home);
+}

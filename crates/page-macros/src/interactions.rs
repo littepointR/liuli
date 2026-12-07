@@ -249,6 +249,30 @@ impl Parse for Declaration {
                 ),
                 "layout_committed" => ("layout_committed", vec![], quote!(()), quote!(()), true),
                 "page_id" => ("page_id", vec![], quote!(u8), quote!(0), false),
+                "current_page" => (
+                    "current_page",
+                    vec![],
+                    quote!(#core::view::PageToken),
+                    quote!(#core::view::PageToken::from_page_id(Self::page_id(#model))),
+                    false,
+                ),
+                "transition" => (
+                    "transition",
+                    vec![],
+                    quote!(Option<#core::view::ActiveTransition>),
+                    none,
+                    false,
+                ),
+                "build_page" => (
+                    "build_page",
+                    vec![
+                        quote!(#core::view::PageToken),
+                        quote!(&mut #core::view::ViewBuilder<'_>),
+                    ],
+                    quote!(Option<Result<(), #core::capacity::BuildError>>),
+                    none,
+                    false,
+                ),
                 "page_restore" => (
                     "page_restore",
                     vec![quote!(u8)],

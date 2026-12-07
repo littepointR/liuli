@@ -308,6 +308,38 @@ pub fn render_reference_fullscreen_with_provider<F: FontProvider>(
     )
 }
 
+/// Renders a full-screen single-band reference for either a single command list or a dual-page transition frame.
+pub fn render_reference_frame_with_provider<R: SceneResources, F: FontProvider>(
+    frame: &liuli::render::RenderFrame<'_, R>,
+    fonts: &F,
+) -> Result<MemoryScreen, F::Error> {
+    #[allow(unreachable_patterns)]
+    match frame {
+        liuli::render::RenderFrame::Single { cmds, resources } => {
+            render_reference_fullscreen_with_provider(cmds, *resources, fonts)
+        }
+        _ => {
+            let screen = frame.primary_cmds().screen;
+            let mut out = MemoryScreen::new(screen.w, screen.h);
+            fonts.begin_frame();
+            let mut target =
+                liuli::render::BandTarget::new::<()>(out.words_mut(), screen).expect("full screen");
+            if let Err(liuli::render::raster::GlyphReadError::Source(e)) =
+                liuli::render::render_frame_band_with_provider_accel(
+                    &mut target,
+                    frame,
+                    fonts,
+                    liuli::render::raster::blend_solid,
+                    &mut liuli::render::SoftAccel,
+                )
+            {
+                return Err(e);
+            }
+            Ok(out)
+        }
+    }
+}
+
 trait SimTextSource {
     type Error;
     #[allow(clippy::too_many_arguments)]

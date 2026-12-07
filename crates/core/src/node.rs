@@ -761,6 +761,8 @@ pub struct RetainedTree {
     pub nodes: [RetainedNode; MAX_NODES],
     pub root: SlotLink,
     pub modal: SlotLink,
+    #[cfg(feature = "page-transitions")]
+    pub page_stage: SlotLink,
     pub overlays: [SlotLink; OVERLAY_POOL],
     pub overlay_count: [u8; HAS_OVERLAY_POOL as usize],
     pub scroll_views: [crate::capacity::NodeMask; crate::capacity::SCROLL as usize],
@@ -1388,6 +1390,8 @@ impl RetainedTree {
         nodes: [RetainedNode::EMPTY; MAX_NODES],
         root: SlotLink::NONE,
         modal: SlotLink::NONE,
+        #[cfg(feature = "page-transitions")]
+        page_stage: SlotLink::NONE,
         overlays: [SlotLink::NONE; OVERLAY_POOL],
         overlay_count: [0; HAS_OVERLAY_POOL as usize],
         scroll_views: [crate::capacity::NodeMask::ZERO; crate::capacity::SCROLL as usize],
@@ -1431,6 +1435,10 @@ impl RetainedTree {
         self.motion_nodes = crate::capacity::NodeMask::ZERO;
         self.root = SlotLink::NONE;
         self.modal = SlotLink::NONE;
+        #[cfg(feature = "page-transitions")]
+        {
+            self.page_stage = SlotLink::NONE;
+        }
         self.overlays.fill(SlotLink::NONE);
         self.overlay_count.fill(0);
         self.text_geometry.binding.fill(0);

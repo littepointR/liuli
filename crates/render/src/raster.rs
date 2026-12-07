@@ -283,6 +283,61 @@ where
     )
 }
 
+/// Renders a sub-range of `cmds` translated by `offset` and clipped to `screen_clip`
+/// inside `target`, optionally filling `screen_clip ∩ band` with `fill_bg` first.
+#[cfg(feature = "page-transitions")]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_slice_with_provider_accel<R, F: FontProvider>(
+    target: &mut BandTarget<'_>,
+    cmds: &CommandList,
+    resources: &R,
+    fonts: &F,
+    blend: impl Fn(&mut [u16], Rgb565, u8) + Copy,
+    accel: &mut impl crate::accel::DrawAccel,
+    range: core::ops::Range<usize>,
+    offset: Point,
+    screen_clip: Rect,
+    fill_bg: Option<Rgb565>,
+) -> Result<u32, GlyphReadError<F::Error>>
+where
+    R: SceneResources + ?Sized,
+{
+    let orig_band = target.band_rect();
+    let screen_vis = screen_clip.intersect(orig_band);
+    if screen_vis.is_empty() {
+        return Ok(0);
+    }
+    if let Some(bg) = fill_bg {
+        target.fill_rect_in_band(screen_vis, bg);
+    }
+    let clamped_end = range.end.min(cmds.count);
+    let clamped_start = range.start.min(clamped_end);
+    if clamped_start >= clamped_end {
+        return Ok(0);
+    }
+    let shifted_band = orig_band.translate(-offset.x, -offset.y);
+    let extra_clip = if screen_vis == orig_band {
+        None
+    } else {
+        Some(screen_vis.translate(-offset.x, -offset.y))
+    };
+    let mut text_source = ProviderTextSource { fonts };
+    target.set_band_rect(shifted_band);
+    let res = paint_range(
+        target,
+        cmds,
+        resources,
+        blend,
+        accel,
+        &mut text_source,
+        clamped_start..clamped_end,
+        cmds.root_bg,
+        extra_clip,
+    );
+    target.set_band_rect(orig_band);
+    res
+}
+
 trait BandTextSource {
     type Error;
     fn begin_band(&mut self, band: Rect);
@@ -627,6 +682,8 @@ fn render_range<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::
         text_source,
         range,
         clear,
+        #[cfg(feature = "page-transitions")]
+        None,
     )
 }
 // Conservative fully covered interval. Only the corner squares need antialiased coverage.
@@ -657,6 +714,7 @@ fn paint_range<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::D
     text_source: &mut T,
     range: core::ops::Range<usize>,
     clear: Rgb565,
+    #[cfg(feature = "page-transitions")] extra_clip: Option<Rect>,
 ) -> Result<u32, T::Error> {
     if !liuli_core::capacity::MASKS || !cmds.has_mask_groups() {
         return paint_flat(
@@ -668,6 +726,8 @@ fn paint_range<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::D
             text_source,
             range,
             clear,
+            #[cfg(feature = "page-transitions")]
+            extra_clip,
         );
     }
     let mut cursor = range.start;
@@ -684,6 +744,8 @@ fn paint_range<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::D
                 text_source,
                 cursor..next,
                 clear,
+                #[cfg(feature = "page-transitions")]
+                extra_clip,
             )?;
         }
         if next == range.end {
@@ -709,6 +771,8 @@ fn paint_range<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::D
                 } => (rect, clip, end, None, Some((center, radius_px))),
                 _ => unreachable!(),
             };
+        #[cfg(feature = "page-transitions")]
+        let clip = extra_clip.map_or(clip, |ec| clip.intersect(ec));
         let band_rect = target.band_rect();
         let area = rect.intersect(clip).intersect(band_rect);
         let full_area = rect.intersect(clip);
@@ -881,7 +945,12 @@ fn paint_range<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::D
                     )?;
                 }
                 let mut region = Rect::new(in_x0, y0, (in_x1 - in_x0) as u32, 1);
-                if direct_mask.is_some() && (in_x0, in_x1) == (area.x, area_x1) {
+                #[cfg(feature = "page-transitions")]
+                let allow_band_widen = extra_clip.is_none();
+                #[cfg(not(feature = "page-transitions"))]
+                let allow_band_widen = true;
+                if allow_band_widen && direct_mask.is_some() && (in_x0, in_x1) == (area.x, area_x1)
+                {
                     // Every child is bounded by full_area. Replay adjacent opaque rows
                     // in one contiguous slice; no command can touch the side margins.
                     while row + region.h < area.h
@@ -907,6 +976,8 @@ fn paint_range<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::D
                     text_source,
                     next + 1..group_end,
                     clear,
+                    #[cfg(feature = "page-transitions")]
+                    extra_clip,
                 )?;
                 if in_x1 < act_x1 {
                     replayed += paint_tiles(
@@ -1074,6 +1145,8 @@ fn paint_mask_tile<R: SceneResources + ?Sized, T: BandTextSource, A: crate::acce
                 text_source,
                 cursor..next,
                 clear,
+                #[cfg(feature = "page-transitions")]
+                None,
             )?;
         }
         if next < end {
@@ -1209,6 +1282,7 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
     text_source: &mut T,
     range: core::ops::Range<usize>,
     clear: Rgb565,
+    #[cfg(feature = "page-transitions")] extra_clip: Option<Rect>,
 ) -> Result<u32, T::Error> {
     let _ = clear;
     let band_rect = target.band_rect();
@@ -1222,14 +1296,14 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
     let mut cursor = range.start;
     while cursor < range.end {
         let index = cursor;
-        let cmd = &cmds.as_slice()[index];
+        let raw = &cmds.as_slice()[index];
         cursor += 1;
         #[cfg(feature = "layers")]
         if let PaintCmd::Group {
             end,
             index: layer_id,
             ..
-        } = *cmd
+        } = *raw
         {
             if usize::from(end) > range.end {
                 let cache = &cmds.layers.as_ref().expect("emitted layer")[usize::from(layer_id)];
@@ -1240,7 +1314,7 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
             }
             cursor = usize::from(end).clamp(cursor, range.end);
         }
-        let mask_end = match *cmd {
+        let mask_end = match *raw {
             PaintCmd::MaskGroup { end, .. } => Some(end),
             #[cfg(feature = "surfaces")]
             PaintCmd::RevealGroup { end, .. } => Some(end),
@@ -1250,7 +1324,9 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
             cursor = usize::from(end).clamp(cursor, range.end);
             // Only a directly painted parent span can reach a nested mask here.
             // Deeper masks stay on the bounded, iterative tile stack.
-            let area = cmd.bounds().intersect(band_rect);
+            let area = raw.bounds().intersect(band_rect);
+            #[cfg(feature = "page-transitions")]
+            let area = extra_clip.map_or(area, |ec| area.intersect(ec));
             if liuli_core::capacity::MASKS && !area.is_empty() {
                 replayed += paint_tiles(
                     target,
@@ -1267,12 +1343,26 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
             }
             continue;
         }
-        if let PaintCmd::PathRun { chunks, .. } = *cmd {
+        if let PaintCmd::PathRun { chunks, .. } = *raw {
             cursor = (cursor + usize::from(chunks)).min(range.end)
         }
-        if (cmds.cmd_y_mask[index] & band_y_mask) == 0 || !cmd.bounds().intersects(band_rect) {
+        if (cmds.cmd_y_mask[index] & band_y_mask) == 0 || !raw.bounds().intersects(band_rect) {
             continue;
         }
+        #[cfg(feature = "page-transitions")]
+        let clipped_cmd;
+        #[cfg(feature = "page-transitions")]
+        let cmd = if let Some(ec) = extra_clip {
+            if !raw.bounds().intersects(ec) {
+                continue;
+            }
+            clipped_cmd = (*raw).intersect_clip(ec);
+            &clipped_cmd
+        } else {
+            raw
+        };
+        #[cfg(not(feature = "page-transitions"))]
+        let cmd = raw;
         replayed += u32::from(liuli_core::capacity::METRICS);
 
         #[cfg(feature = "raster-profile")]
@@ -1734,7 +1824,7 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                             });
                         }
                     }
-                    crate::effects::composite(target, rect, cache, &group, &backdrop);
+                    crate::effects::composite(target, rect, clip, cache, &group, &backdrop);
                 }
             }
             PaintCmd::Bitmap { .. }

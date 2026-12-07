@@ -2,6 +2,8 @@
 //! Each name re-exports its builder and its compile-time property declaration.
 #[cfg(feature = "interactive-overlays")]
 pub use crate::AnchoredPopover;
+#[cfg(feature = "page-transitions")]
+pub use crate::PageStage;
 #[cfg(feature = "widget-behaviors")]
 pub use crate::slider_readout as SliderReadout;
 pub use crate::{
@@ -604,6 +606,42 @@ pub fn tabbed_pages<Id: Copy + Eq, M>(
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
     tabs.view(ui, keys, model, theme)
+}
+
+#[cfg(feature = "page-transitions")]
+#[liuli::page_widget(name = PageStage)]
+#[allow(clippy::too_many_arguments)]
+pub fn page_stage(
+    ui: &mut Children<'_, '_>,
+    key: Key,
+    width: Option<Length>,
+    height: Option<Length>,
+    bg: Option<Rgb565>,
+    padding: Option<EdgeInsets>,
+    gap: Option<u16>,
+    props: Option<NodeProps>,
+    content: impl FnOnce(&mut Children<'_, '_>) -> Result<(), BuildError>,
+) -> Result<(), BuildError> {
+    let mut stage = match props {
+        Some(p) => crate::PageStage::from_props(p),
+        None => crate::PageStage::new(),
+    };
+    if let Some(w) = width {
+        stage = stage.width(w);
+    }
+    if let Some(h) = height {
+        stage = stage.height(h);
+    }
+    if let Some(bg) = bg {
+        stage = stage.bg(bg);
+    }
+    if let Some(p) = padding {
+        stage = stage.padding(p);
+    }
+    if let Some(g) = gap {
+        stage = stage.gap(g);
+    }
+    stage.show(ui, key, content)
 }
 
 #[cfg(feature = "menu")]
