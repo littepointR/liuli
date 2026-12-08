@@ -2542,6 +2542,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
     }
 
     fn sync_toggle_anim_rects(&mut self, active_t_idx: usize) {
+        if !self.storage.anims.has_active() { return; }
         let tree = &self.storage.trees[active_t_idx];
         for (idx, n) in tree.nodes.iter().enumerate() {
             if n.occupied && n.kind == NodeKind::Toggle {

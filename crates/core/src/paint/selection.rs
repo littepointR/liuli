@@ -62,7 +62,7 @@ fn emit_indicator(
 /// including the current positions when selection is retargeted between frames.
 pub(super) fn paint_sliding_indicator(
     tree: &RetainedTree,
-    ctx: BuiltinPaintCtx<'_>,
+    ctx: &BuiltinPaintCtx<'_>,
     out: &mut CmdSink<'_>,
 ) -> Result<(), BuildError> {
     let (bar, anims, root_bg) = (ctx.node, ctx.anims, ctx.root_bg);
@@ -145,7 +145,7 @@ pub(super) fn paint_sliding_indicator(
                 ..super::PaintState::default()
             },
             part: selected_part,
-            ..ctx
+            ..*ctx
         };
         if strip.paint_part_at(
             bar.layout_rect,
@@ -203,7 +203,7 @@ fn dual_edge_stretch_bounds(origin: Rect, target: Rect, raw_p: i32) -> Rect {
 /// Stage-1 (post-children) pass for `IndicatorShape::Invert` inside a `TabBar`.
 pub(super) fn paint_sliding_invert_indicator(
     tree: &RetainedTree,
-    ctx: BuiltinPaintCtx<'_>,
+    ctx: &BuiltinPaintCtx<'_>,
     out: &mut CmdSink<'_>,
 ) -> Result<(), BuildError> {
     let (bar, anims) = (ctx.node, ctx.anims);
@@ -295,7 +295,7 @@ pub(super) fn paint_sliding_invert_indicator(
             ..super::PaintState::default()
         },
         part: selected_part,
-        ..ctx
+        ..*ctx
     };
     if strip.paint_part_at(
         bar.layout_rect,
@@ -315,7 +315,7 @@ pub(super) fn paint_sliding_invert_indicator(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn paint_selection(
     out: &mut CmdSink<'_>,
-    ctx: BuiltinPaintCtx<'_>,
+    ctx: &BuiltinPaintCtx<'_>,
     rect: Rect,
     content: Rect,
     clip: Rect,
@@ -511,7 +511,7 @@ fn tab_surface(
     Ok(())
 }
 
-pub(super) fn paint_tab(ctx: BuiltinPaintCtx<'_>, out: &mut CmdSink<'_>) -> Result<(), BuildError> {
+pub(super) fn paint_tab(ctx: &BuiltinPaintCtx<'_>, out: &mut CmdSink<'_>) -> Result<(), BuildError> {
     let node = ctx.node;
     let rect = node.layout_rect;
     let clip = rect.intersect(node.clip_rect);

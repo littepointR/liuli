@@ -454,6 +454,7 @@ pub struct AnimPool {
     // Keep the zero-initialized pool in .bss. Tags are zero for empty or 1 + AnimProp.
     overrides: [(Key, i32); MAX_ANIMATIONS],
     override_props: [u8; MAX_ANIMATIONS],
+    override_end: [u8; (MAX_ANIMATIONS != 0) as usize],
 }
 
 impl AnimPool {
@@ -463,6 +464,7 @@ impl AnimPool {
         curves: [None; MAX_ANIMATIONS],
         overrides: [(Key(0), 0); MAX_ANIMATIONS],
         override_props: [0; MAX_ANIMATIONS],
+        override_end: [0; (MAX_ANIMATIONS != 0) as usize],
     };
 
     pub const fn new() -> Self {
@@ -472,14 +474,18 @@ impl AnimPool {
     pub fn reset(&mut self) {
         self.active_count.fill(0);
         self.tracks = [AnimTrack::ZERO; MAX_ANIMATIONS];
+        self.override_end.fill(0);
         self.override_props = [0; MAX_ANIMATIONS];
     }
 
     #[inline]
     pub fn copy_from(&mut self, other: &Self) {
-        self.active_count = other.active_count;
-        self.tracks = other.tracks;
-        self.curves = other.curves;
+        if self.has_active() || other.has_active() {
+            self.tracks = other.tracks;
+            self.curves = other.curves;
+            self.active_count = other.active_count;
+        }
+        self.override_end = other.override_end;
         self.overrides = other.overrides;
         self.override_props = other.override_props;
     }
@@ -702,6 +708,7 @@ impl AnimPool {
     }
 
     pub fn active_cached_value(&self, key: Key, prop: AnimProp) -> Option<i32> {
+        if !self.has_active() { return None; }
         for t in &self.tracks {
             if t.active && t.key == key && t.prop == prop {
                 return Some(t.current_val);
@@ -863,9 +870,8 @@ impl AnimPool {
     }
 
     fn override_slot(&self, key: Key, prop: AnimProp) -> Option<usize> {
-        self.overrides
-            .iter()
-            .zip(&self.override_props)
+        self.overrides.iter()
+            .zip(self.override_props.iter().take(usize::from(self.override_end.first().copied().unwrap_or(0))))
             .position(|(entry, tag)| entry.0 == key && *tag == prop as u8 + 1)
     }
 
@@ -877,6 +883,7 @@ impl AnimPool {
             .override_slot(key, prop)
             .or_else(|| self.override_props.iter().position(|&tag| tag == 0))
             .unwrap_or(0);
+        for end in &mut self.override_end { *end = (*end).max((slot + 1) as u8); }
         self.overrides[slot] = (key, val);
         self.override_props[slot] = prop as u8 + 1;
     }

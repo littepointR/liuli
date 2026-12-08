@@ -124,7 +124,7 @@ impl CommandList {
             };
             let resolved = part.for_state(super::node_visual_state(&node, slot, focus));
             let part = resolved.as_ref().unwrap_or(part);
-            let ctx = BuiltinPaintCtx {
+            let ctx = &BuiltinPaintCtx {
                 composition: None,
                 tree,
                 measurer: None,

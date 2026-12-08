@@ -2081,7 +2081,7 @@ struct BuiltinPaintCtx<'a> {
 
 impl<'a> BuiltinPaintCtx<'a> {
     #[inline]
-    fn is_hovered(self) -> bool {
+    fn is_hovered(&self) -> bool {
         #[cfg(feature = "interactions")]
         {
             self.state.hovered
@@ -2093,12 +2093,12 @@ impl<'a> BuiltinPaintCtx<'a> {
     }
 
     #[inline]
-    fn state_fg(self) -> Rgb565 {
+    fn state_fg(&self) -> Rgb565 {
         resolve_state_fg_with(self.node, self.part, self.is_hovered())
     }
 
     #[inline]
-    fn state_bg(self) -> Option<Rgb565> {
+    fn state_bg(&self) -> Option<Rgb565> {
         resolve_state_bg_with(self.node, self.part, self.root_bg, self.is_hovered())
     }
 
@@ -2122,7 +2122,7 @@ impl<'a> BuiltinPaintCtx<'a> {
     #[inline]
     #[allow(unused_variables)]
     fn paint_part(
-        self,
+        &self,
         role: crate::part_style::WidgetPart,
         bounds: Rect,
         clip: Rect,
@@ -2136,7 +2136,7 @@ impl<'a> BuiltinPaintCtx<'a> {
     #[inline]
     #[allow(unused_variables, clippy::too_many_arguments)]
     fn paint_part_at(
-        self,
+        &self,
         origin: Rect,
         role: crate::part_style::WidgetPart,
         bounds: Rect,
@@ -2334,7 +2334,7 @@ impl<'a> WidgetCanvas<'a> {
         let rect = self.to_global(bounds);
         let clip = self.current_clip();
         rounded_part(
-            self.ctx,
+            &self.ctx,
             &mut self.commands,
             role,
             rect,
@@ -2419,7 +2419,7 @@ impl<'a> WidgetCanvas<'a> {
         let clip = self.current_clip();
         paint_selection(
             &mut self.commands,
-            self.ctx,
+            &self.ctx,
             control,
             content,
             clip,
@@ -4063,22 +4063,22 @@ impl<'a> WidgetCanvas<'a> {
 
     /// Paint the full default appearance of the current built-in node (valid inside `paint_override`).
     pub fn paint_default(&mut self) -> Result<(), BuildError> {
-        paint_builtin_node(self.ctx, &mut self.commands)
+        paint_builtin_node(&self.ctx, &mut self.commands)
     }
 
     pub fn paint_box_bg(&mut self) -> Result<(), BuildError> {
-        let ctx = self.ctx;
+        let ctx = &self.ctx;
         emit_box_bg_and_border(ctx, &mut self.commands)
     }
 
     /// Current widget-local bounds of the native slider thumb, including its
     /// animation, part styling, and writing direction. Available to paint overrides.
     pub fn slider_thumb_rect(&self) -> Option<Rect> {
-        (self.ctx.node.kind == NodeKind::Slider).then(|| slider_parts_geometry(self.ctx).1)
+        (self.ctx.node.kind == NodeKind::Slider).then(|| slider_parts_geometry(&self.ctx).1)
     }
 
     pub fn paint_slider_track(&mut self) -> Result<(), BuildError> {
-        let ctx = self.ctx;
+        let ctx = &self.ctx;
         if crate::capacity::has_kind(NodeKind::Slider) && ctx.node.kind == NodeKind::Slider {
             paint_slider_parts(ctx, true, false, &mut self.commands)?;
         }
@@ -4086,7 +4086,7 @@ impl<'a> WidgetCanvas<'a> {
     }
 
     pub fn paint_slider_knob(&mut self) -> Result<(), BuildError> {
-        let ctx = self.ctx;
+        let ctx = &self.ctx;
         if crate::capacity::has_kind(NodeKind::Slider) && ctx.node.kind == NodeKind::Slider {
             paint_slider_parts(ctx, false, true, &mut self.commands)?;
         }
@@ -4094,7 +4094,7 @@ impl<'a> WidgetCanvas<'a> {
     }
 
     pub fn paint_toggle_track(&mut self) -> Result<(), BuildError> {
-        let ctx = self.ctx;
+        let ctx = &self.ctx;
         if crate::capacity::has_kind(NodeKind::Toggle) && ctx.node.kind == NodeKind::Toggle {
             paint_toggle_parts(ctx, true, false, &mut self.commands)?;
         }
@@ -4102,7 +4102,7 @@ impl<'a> WidgetCanvas<'a> {
     }
 
     pub fn paint_toggle_knob(&mut self) -> Result<(), BuildError> {
-        let ctx = self.ctx;
+        let ctx = &self.ctx;
         if crate::capacity::has_kind(NodeKind::Toggle) && ctx.node.kind == NodeKind::Toggle {
             paint_toggle_parts(ctx, false, true, &mut self.commands)?;
         }
@@ -4110,7 +4110,7 @@ impl<'a> WidgetCanvas<'a> {
     }
 
     pub fn paint_progress_bar(&mut self) -> Result<(), BuildError> {
-        let ctx = self.ctx;
+        let ctx = &self.ctx;
         if crate::capacity::has_kind(NodeKind::ProgressBar)
             && ctx.node.kind == NodeKind::ProgressBar
         {
@@ -4794,7 +4794,7 @@ fn emit_commands_inner(
                 if visible || node.has_active_scrim() {
                     let state = leaf_paint_state(tree, node, frame.slot, focus, anims);
                     let root_bg = out.root_bg();
-                    let ctx = BuiltinPaintCtx {
+                    let ctx = &BuiltinPaintCtx {
                         composition: effect.composition,
                         tree,
                         measurer,
@@ -4880,6 +4880,13 @@ fn emit_commands_inner(
                         else { clip.intersect(rect.inset(border, border, border, border)) }
                     });
                 }
+                // A plain leaf finishes here. Only containers and leaves with an
+                // exit decoration need another visit.
+                if !node.first_child.is_some() && group_at[top] == 0
+                    && !(focus.ring_visible && is_focused) && !node.kind.is_scroll_view()
+                    && node.kind != NodeKind::TabBar && !part.has_painter()
+                    && !cfg!(feature = "page-transitions")
+                { return Ok(false); }
             } else {
                 // Stage post-children: ScrollY/ScrollX scrollbar & focus ring, then pop frame
                 let clip = node.clip_rect;
@@ -4965,7 +4972,7 @@ fn emit_commands_inner(
                         in_tab_bar: false,
                         state: PaintState::default(),
                     };
-                    paint_sliding_invert_indicator(tree, bar_ctx, out)?;
+                    paint_sliding_invert_indicator(tree, &bar_ctx, out)?;
                 }
 
                 #[cfg(feature = "part-painters")]
@@ -5334,7 +5341,7 @@ fn plain_box(kind: NodeKind) -> bool {
     )
 }
 
-fn paint_builtin_node(ctx: BuiltinPaintCtx<'_>, out: &mut CmdSink<'_>) -> Result<(), BuildError> {
+fn paint_builtin_node(ctx: &BuiltinPaintCtx<'_>, out: &mut CmdSink<'_>) -> Result<(), BuildError> {
     let node = ctx.node;
     if !crate::capacity::has_kind(node.kind) {
         return Ok(());
@@ -5445,9 +5452,9 @@ fn paint_builtin_node(ctx: BuiltinPaintCtx<'_>, out: &mut CmdSink<'_>) -> Result
 }
 
 fn paint_palette_leaf(
-    ctx: BuiltinPaintCtx<'_>,
+    ctx: &BuiltinPaintCtx<'_>,
     out: &mut CmdSink<'_>,
-    paint: impl FnOnce(BuiltinPaintCtx<'_>, &mut CmdSink<'_>) -> Result<(), BuildError>,
+    paint: impl FnOnce(&BuiltinPaintCtx<'_>, &mut CmdSink<'_>) -> Result<(), BuildError>,
 ) -> Result<(), BuildError> {
     #[cfg(all(feature = "output-routing", liuli_output_palette))]
     let start = out.count();
@@ -5482,7 +5489,7 @@ pub fn paint_label<E>(
     Ok(())
 }
 
-fn paint_label_node(ctx: BuiltinPaintCtx<'_>, out: &mut CmdSink<'_>) -> Result<(), BuildError> {
+fn paint_label_node(ctx: &BuiltinPaintCtx<'_>, out: &mut CmdSink<'_>) -> Result<(), BuildError> {
     let node = ctx.node;
     let (icon, inner) = crate::layout::label_boxes(node, ctx.part, node.layout_rect);
     paint_label(inner, icon, node.clip_rect, |part, clip| match part {
@@ -5493,7 +5500,7 @@ fn paint_label_node(ctx: BuiltinPaintCtx<'_>, out: &mut CmdSink<'_>) -> Result<(
 }
 
 fn emit_label_text(
-    ctx: BuiltinPaintCtx<'_>, inner: Rect, clip: Rect, out: &mut CmdSink<'_>,
+    ctx: &BuiltinPaintCtx<'_>, inner: Rect, clip: Rect, out: &mut CmdSink<'_>,
 ) -> Result<(), BuildError> {
     let node = ctx.node;
     let Point {
@@ -5563,7 +5570,7 @@ fn emit_label_text(
     Ok(())
 }
 
-fn paint_button_node(ctx: BuiltinPaintCtx<'_>, out: &mut CmdSink<'_>) -> Result<(), BuildError> {
+fn paint_button_node(ctx: &BuiltinPaintCtx<'_>, out: &mut CmdSink<'_>) -> Result<(), BuildError> {
     let node = ctx.node;
     let part = ctx.part;
     let mut bg = ctx.state_bg();
@@ -5763,14 +5770,14 @@ pub enum ButtonContentPart {
 }
 
 fn paint_control_content(
-    ctx: BuiltinPaintCtx<'_>,
+    ctx: &BuiltinPaintCtx<'_>,
     out: &mut CmdSink<'_>,
 ) -> Result<(), BuildError> {
     draw_control_content(ctx, control_content(ctx.node, ctx.part, ctx.text), out)
 }
 
 fn paint_content_icon(
-    ctx: BuiltinPaintCtx<'_>,
+    ctx: &BuiltinPaintCtx<'_>,
     rect: Rect,
     clip: Rect,
     foreground: Rgb565,
@@ -5805,7 +5812,7 @@ fn paint_content_icon(
 }
 
 fn draw_control_content(
-    ctx: BuiltinPaintCtx<'_>,
+    ctx: &BuiltinPaintCtx<'_>,
     content: ControlContent,
     out: &mut CmdSink<'_>,
 ) -> Result<(), BuildError> {
@@ -5915,7 +5922,7 @@ fn toggle_knob_bounds(
 }
 
 fn paint_toggle_parts(
-    ctx: BuiltinPaintCtx<'_>,
+    ctx: &BuiltinPaintCtx<'_>,
     draw_track: bool,
     draw_knob: bool,
     out: &mut CmdSink<'_>,
@@ -5985,7 +5992,7 @@ fn paint_toggle_parts(
     Ok(())
 }
 
-fn animated_width(ctx: BuiltinPaintCtx<'_>, width: u32, final_width: u32) -> u32 {
+fn animated_width(ctx: &BuiltinPaintCtx<'_>, width: u32, final_width: u32) -> u32 {
     let node = ctx.node;
     if node.motion.state() == crate::view::MotionState::Value
         && let Some(p) = ctx.anims.cached_value(node.key, AnimProp::Style)
@@ -6016,7 +6023,7 @@ const MAX_SPAN: usize = (0x7fff >> SPAN_SHIFT) as usize;
 const _: () = assert!(crate::capacity::MAX_NODES <= SPAN_SLOT_MASK as usize + 1);
 
 fn record_control_span(
-    ctx: BuiltinPaintCtx<'_>,
+    ctx: &BuiltinPaintCtx<'_>,
     out: &mut CmdSink<'_>,
     start: usize,
     expected: usize,
@@ -6026,7 +6033,7 @@ fn record_control_span(
     }
 }
 
-fn record_span(ctx: BuiltinPaintCtx<'_>, out: &mut CmdSink<'_>, start: usize, expected: usize) {
+fn record_span(ctx: &BuiltinPaintCtx<'_>, out: &mut CmdSink<'_>, start: usize, expected: usize) {
     #[allow(irrefutable_let_patterns)]
     if let CmdSink::Write(list) = out
         && expected <= MAX_SPAN
@@ -6362,7 +6369,7 @@ impl CommandList {
     }
 }
 
-fn slider_parts_geometry(ctx: BuiltinPaintCtx<'_>) -> (Rect, Rect, u32) {
+fn slider_parts_geometry(ctx: &BuiltinPaintCtx<'_>) -> (Rect, Rect, u32) {
     let size = ctx.node.layout_rect.size();
     let (track, _) = ctx.part.slider_track_bounds(size);
     let (kw, kh) = ctx.part.slider_knob_size(size);
@@ -6390,7 +6397,7 @@ fn slider_parts_geometry(ctx: BuiltinPaintCtx<'_>) -> (Rect, Rect, u32) {
 
 #[allow(clippy::too_many_arguments)]
 fn rounded_part(
-    ctx: BuiltinPaintCtx<'_>,
+    ctx: &BuiltinPaintCtx<'_>,
     out: &mut CmdSink<'_>,
     role: WidgetPart,
     rect: Rect,
@@ -6455,7 +6462,7 @@ fn rounded_part(
 }
 
 fn paint_slider_parts(
-    ctx: BuiltinPaintCtx<'_>,
+    ctx: &BuiltinPaintCtx<'_>,
     draw_track: bool,
     draw_knob: bool,
     out: &mut CmdSink<'_>,
@@ -6557,7 +6564,7 @@ fn paint_slider_parts(
 }
 
 fn paint_progress_bar_node(
-    ctx: BuiltinPaintCtx<'_>,
+    ctx: &BuiltinPaintCtx<'_>,
     out: &mut CmdSink<'_>,
 ) -> Result<(), BuildError> {
     let node = ctx.node;
@@ -7015,13 +7022,13 @@ fn emit_focus_outline(
 }
 
 fn emit_box_bg_and_border(
-    ctx: BuiltinPaintCtx<'_>,
+    ctx: &BuiltinPaintCtx<'_>,
     out: &mut CmdSink<'_>,
 ) -> Result<(), BuildError> {
     emit_box_fill(ctx, ctx.state_bg(), out)
 }
 fn emit_box_fill(
-    ctx: BuiltinPaintCtx<'_>,
+    ctx: &BuiltinPaintCtx<'_>,
     bg: Option<Rgb565>,
     out: &mut CmdSink<'_>,
 ) -> Result<(), BuildError> {

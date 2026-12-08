@@ -415,7 +415,7 @@ impl CommandList {
         let state = leaf_paint_state(tree, &node, slot, focus, anims);
         let resolved = part.for_state(super::node_visual_state(&node, slot, focus));
         let part = resolved.as_ref().unwrap_or(part);
-        let ctx = BuiltinPaintCtx {
+        let ctx = &BuiltinPaintCtx {
             composition: None,
             tree,
             measurer: Some(fonts),
@@ -483,7 +483,7 @@ impl CommandList {
         }
         #[cfg(feature = "part-painters")]
         if part.has_painter() {
-            let mut foreground = ctx;
+            let mut foreground = *ctx;
             foreground.in_tab_bar = false;
             foreground.state.anim_progress =
                 anims.cached_value(node.key, AnimProp::Style).unwrap_or(0);
