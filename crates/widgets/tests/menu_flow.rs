@@ -31,7 +31,6 @@ fn narrow_menu_can_reverse_an_unfinished_page_and_restore_stable_focus() {
             Custom(Key(12)) {}
         }
     } }
-    const LAYOUT: PageBody = DECLARATION.body();
     struct Empty;
     impl PageValues for Empty {
         fn text(&self, _: Key) -> &str {
@@ -51,7 +50,10 @@ fn narrow_menu_can_reverse_an_unfinished_page_and_restore_stable_focus() {
         row_height: 11,
         title_leading: 0,
     };
-    let mut view = PageState::<2, 2, 0>::new(&LAYOUT, &style, bounds);
+    let display = |state_bytes| liuli_widgets::page::InkDisplay::<2, 2, 0> { style: &style, bounds, state_bytes };
+    let bytes = core::mem::size_of::<PageState<2, 2, 0>>();
+    assert!(DECLARATION.mount_in(display(bytes - 1)).is_err());
+    let mut view = DECLARATION.mount_in(display(bytes)).unwrap();
     let mut frame = MonoFrame::<52, 4>::new();
     let screen = frame.bounds();
     frame.canvas(screen).fill(screen, MonoInk::Set);
@@ -255,6 +257,11 @@ fn two_declared_menus_route_input_and_paint_independently() {
     ];
     let mut frame = MonoFrame::<68, 4>::new();
     use liuli_widgets::page::{PageCapacityError, PageResource};
+    // The embedded menus can supply their own revisions to the geometry API.
+    // Executing the declared widget property itself requires the retained target.
+    assert!(DECLARATION.mount_in(liuli_widgets::page::InkDisplay::<3, 1, 0, 2> {
+        style: small_style(), bounds: frame.bounds(), state_bytes: usize::MAX,
+    }).is_err());
     let short = PageState::<3, 1, 0, 1>::try_new(&LAYOUT, small_style(), frame.bounds());
     assert_eq!(short.err(), Some(PageCapacityError {
         root: Key(1), resource: PageResource::Menus, required: 2, available: 1,

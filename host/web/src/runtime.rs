@@ -99,7 +99,7 @@ struct Session {
     step: Step,
     ime: Cell<ImeSnapshot>,
     button: Cell<ButtonSnapshot>,
-    _storage: StorageOwner,
+    _storage: Option<StorageOwner>,
 }
 struct StorageOwner(NonNull<Storage>);
 impl Drop for StorageOwner {
@@ -112,6 +112,44 @@ impl Drop for StorageOwner {
 thread_local! {
     static STARTED: Cell<bool> = const { Cell::new(false) };
     static SESSION: RefCell<Option<Session>> = const { RefCell::new(None) };
+}
+
+struct ButtonDriver {
+    button: SingleButton,
+    down: bool,
+    route: bool,
+}
+
+impl Default for ButtonDriver {
+    fn default() -> Self { Self { button: SingleButton::new(), down: false, route: true } }
+}
+
+impl ButtonDriver {
+    fn sample(&mut self, event: &Event<'_>, now: InstantMs) -> (Option<bool>, Option<RawInput>, ButtonSnapshot) {
+        let (edge, input) = match *event {
+            Event::RawButtonEdge(down) => {
+                self.down = down;
+                self.button.sample_transition(down, now)
+            }
+            Event::Tick if self.button.is_debouncing() => self.button.sample_transition(self.down, now),
+            Event::RawButtonCancel | Event::Input(RawInput::CancelAll) => {
+                let pressed = self.button.is_pressed();
+                self.down = false;
+                self.button = SingleButton::with_config(self.button.config);
+                (pressed.then_some(false), None)
+            }
+            Event::ConfigureButton { config, route_to_engine } => {
+                self.down = false;
+                self.route = route_to_engine;
+                self.button = SingleButton::with_config(config);
+                (None, None)
+            }
+            _ => (None, None),
+        };
+        let snapshot = ButtonSnapshot { pressed_changed: edge.is_some(), pressed: self.button.is_pressed(),
+            action: input.map(encode_button_action) };
+        if self.route { (edge, input, snapshot) } else { (None, None, snapshot) }
+    }
 }
 
 fn decode_button_action(code: u32) -> Result<RawInput, &'static str> {
@@ -149,6 +187,99 @@ fn error(message: &str) {
     unsafe { report(message.as_ptr(), message.len()) };
 }
 
+/// A browser can host the same packed firmware page or a themed engine. The
+/// selected factory runs before any engine storage or framebuffer is allocated.
+#[cfg(feature = "mono")]
+pub struct CanvasTarget<I: liuli::render::mono::FramePage<W, P>, C, R, const W: usize, const P: usize> {
+    pub panel: Option<super::Panel>,
+    pub screen: Size,
+    pub page: I::Options,
+    pub update: C,
+    pub application: R,
+}
+
+#[cfg(feature = "mono")]
+impl<I, C, R, D: 'static, const W: usize, const P: usize>
+    liuli::core::view::fixed_page::PageTarget<D> for CanvasTarget<I, C, R, W, P>
+where
+    I: liuli::render::mono::FramePage<W, P> + 'static,
+    C: FnMut(&mut I, &mut liuli::render::mono::MonoFrame<W, P>, InstantMs) + 'static,
+    R: FnOnce() -> i32,
+{
+    type Mounted = i32;
+    const INK_BYTES: usize = std::mem::size_of::<I>() + W * P;
+    fn ink_budget(&self) -> Option<usize> {
+        let panel = self.panel.as_ref()?;
+        (panel.size == Size::new(W as u32, P as u32 * 8) && self.screen == panel.size).then_some(panel.page_ram)
+    }
+    fn mount_retained(self, _: &'static D) -> i32 { (self.application)() }
+    fn mount_ink(self, body: &'static liuli::core::view::PageBody) -> i32 {
+        use liuli::render::mono::MonoFrame;
+        if STARTED.replace(true) { error("WebAssembly instance already mounted"); return 0; }
+        let panel = self.panel.unwrap();
+        let mut pixels = MonoFrame::<W, P>::new();
+        let mut page = I::open(self.page, body, &mut pixels);
+        let mut pointer = None;
+        let mut key_down = false;
+        let mut update = self.update;
+        let mut button = ButtonDriver::default();
+        let mut viewport = self.screen;
+        let mut clock = InstantMs(0);
+        let step: Step = Box::new(move |event, now| {
+            if now < clock { return Err("clock went backwards".into()); }
+            clock = now;
+            let force = matches!(event, Event::FirstFrame | Event::Resize(_));
+            let before = pixels.0;
+            if !matches!(event, Event::FirstFrame | Event::ConfigureButton { .. }) {
+                update(&mut page, &mut pixels, now);
+                page.frame(&mut pixels, now);
+            }
+            let (edge, raw, snapshot) = button.sample(&event, now);
+            if let Some(down) = edge { page.pressed(down, now); }
+            if let Some(input) = raw { page.input(input, now); }
+            match event {
+                // The hardware preview exposes one clickable panel; its B1 input
+                // reaches the page separately through the button driver.
+                Event::Input(RawInput::PointerDown { id, pos }) | Event::CompositionPress(id, pos)
+                    if pointer.is_none() && pixels.bounds().contains_point(pos) => pointer = Some(id),
+                Event::Input(RawInput::PointerUp { id, pos }) if pointer == Some(id) => {
+                    pointer = None;
+                    if pixels.bounds().contains_point(pos) { page.input(RawInput::Activate, now); }
+                }
+                Event::Input(RawInput::PointerCancel { id }) if pointer == Some(id) => pointer = None,
+                Event::Input(RawInput::CancelAll) => { pointer = None; key_down = false; }
+                Event::Input(RawInput::KeyDown(HoldKey::Activate)) => key_down = true,
+                Event::Input(RawInput::KeyUp(HoldKey::Activate)) if std::mem::take(&mut key_down) =>
+                    page.input(RawInput::Activate, now),
+                Event::Input(input @ (RawInput::Activate | RawInput::Back)) => page.input(input, now),
+                Event::Resize(size) => {
+                    if size.width == 0 || size.height == 0 || size.width > i32::MAX as u32 || size.height > i32::MAX as u32 {
+                        return Err("invalid logical viewport".into());
+                    }
+                    viewport = size;
+                }
+                _ => {}
+            }
+            page.frame(&mut pixels, now);
+            let width = W.min(viewport.width as usize);
+            let mut row = [0u16; W];
+            for (p, bytes) in pixels.0.iter().enumerate() {
+                if !force && *bytes == before[p] { continue; }
+                for y in p*8..((p+1)*8).min(viewport.height as usize) {
+                    for (dst, byte) in row[..width].iter_mut().zip(bytes) {
+                        *dst = if byte & (1 << (y % 8)) == 0 { panel.background } else { panel.foreground };
+                    }
+                    Canvas.flush_rect(Rect::new(0, y as i32, width as u32, 1), &row[..width]).unwrap();
+                }
+            }
+            let wake = if page.needs_frame() { NextWakeup::At(now.saturating_add(16)) } else { NextWakeup::OnEvent };
+            Ok((earlier_wakeup(wake, button.button.next_deadline()), ImeSnapshot::default(), snapshot))
+        });
+        SESSION.set(Some(Session { step, ime: Cell::default(), button: Cell::default(), _storage: None }));
+        1
+    }
+}
+
 pub fn mount<A, F, E>(
     width: u32,
     height: u32,
@@ -181,9 +312,7 @@ where
             .try_reserve_exact(words)
             .map_err(|e| e.to_string())?;
         scratch.resize(words, 0);
-        let mut button = SingleButton::new();
-        let mut raw_button_pressed = false;
-        let mut route_button_to_engine = true;
+        let mut button = ButtonDriver::default();
         let step: Step = Box::new(move |event, now| {
             // A timer can replace the editor during this same browser event.
             let owner = match event {
@@ -197,47 +326,17 @@ where
                     .tick(now)
                     .map_err(|e| format!("advance: {e:?}, {:?}", engine.build_failure()))?;
             }
-            let mut button_transition = (None, None);
+            let (pressed, raw, snapshot) = button.sample(&event, now);
             match event {
-                Event::FirstFrame => {}
-                Event::Tick => {
-                    if button.is_debouncing() {
-                        button_transition = button.sample_transition(raw_button_pressed, now);
-                    }
-                }
+                Event::FirstFrame | Event::Tick | Event::RawButtonEdge(_) | Event::RawButtonCancel
+                    | Event::ConfigureButton { .. } => {}
                 Event::Input(input) => {
-                    if matches!(input, RawInput::CancelAll) {
-                        let was_pressed = button.is_pressed();
-                        raw_button_pressed = false;
-                        button = SingleButton::with_config(button.config);
-                        if was_pressed {
-                            button_transition = (Some(false), None);
-                        }
-                    }
                     engine
                         .handle_input(input, now)
                         .map_err(|e| format!("input: {e:?}, {:?}", engine.build_failure()))?;
                     if cancel_first {
                         engine.tick(now).map_err(|e| format!("advance: {e:?}"))?;
                     }
-                }
-                Event::RawButtonEdge(pressed) => {
-                    raw_button_pressed = pressed;
-                    button_transition = button.sample_transition(pressed, now);
-                }
-                Event::RawButtonCancel => {
-                    let was_pressed = button.is_pressed();
-                    raw_button_pressed = false;
-                    button = SingleButton::with_config(button.config);
-                    button_transition = (was_pressed.then_some(false), None);
-                }
-                Event::ConfigureButton {
-                    config,
-                    route_to_engine,
-                } => {
-                    raw_button_pressed = false;
-                    button = SingleButton::with_config(config);
-                    route_button_to_engine = route_to_engine;
                 }
                 Event::CompositionPress(id, pos) => {
                     let owner = owner.filter(|_| owner == engine.text_owner());
@@ -289,11 +388,10 @@ where
                         .map_err(|e| format!("resize: {e:?}, {:?}", engine.build_failure()))?;
                 }
             }
-            if route_button_to_engine {
-                if let Some(pressed) = button_transition.0 {
+                if let Some(pressed) = pressed {
                     let _ = engine.try_set_focused_pressed(pressed, now);
                 }
-                if let Some(raw) = button_transition.1 {
+                if let Some(raw) = raw {
                     engine
                         .handle_input(raw, now)
                         .map_err(|e| format!("input: {e:?}, {:?}", engine.build_failure()))?;
@@ -301,7 +399,6 @@ where
                         engine.tick(now).map_err(|e| format!("advance: {e:?}"))?;
                     }
                 }
-            }
             engine
                 .present(&mut Canvas, &mut scratch)
                 .map_err(|e| format!("present: {e:?}"))?;
@@ -322,7 +419,7 @@ where
                 Rect::ZERO
             };
             Ok((
-                earlier_wakeup(engine.wakeup(now), button.next_deadline()),
+                earlier_wakeup(engine.wakeup(now), button.button.next_deadline()),
                 ImeSnapshot {
                     owner: current_owner,
                     generation: 0,
@@ -330,18 +427,14 @@ where
                     multiline_edit,
                     rect,
                 },
-                ButtonSnapshot {
-                    pressed_changed: button_transition.0.is_some(),
-                    pressed: button.is_pressed(),
-                    action: button_transition.1.map(encode_button_action),
-                },
+                snapshot,
             ))
         });
         SESSION.set(Some(Session {
             step,
             ime: Cell::new(ImeSnapshot::default()),
             button: Cell::new(ButtonSnapshot::default()),
-            _storage: owner,
+            _storage: Some(owner),
         }));
         Ok(())
     };

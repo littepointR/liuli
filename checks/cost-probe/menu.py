@@ -54,7 +54,7 @@ def measure(profile, features, board, output):
     ram = report.get(".data", 0) + report[".bss"]
     assert ram + stack_capacity == 6144
     flash = report["flash_span"]
-    assert flash <= (30 * 1024 if profile == "prod" else 32768) and ram <= 2084, (profile, flash, ram)
+    assert flash <= (29500 if profile == "prod" else 32768) and ram <= 2084, (profile, flash, ram)
     print(f"{profile}: Flash {flash} B, static RAM {ram} B, spring code {has_spring}")
     chain = runpy.run_path(str(BOARD / "tests/qemu/stack.py"))["rendering_chain"](elf, llvm_tool("llvm-objdump"))
     return {**report, "static_ram": ram, "render_call_chain": chain, "framebuffers": buffers,

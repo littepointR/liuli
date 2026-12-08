@@ -149,6 +149,7 @@ impl<'a, const N: usize, const D: usize, const M: usize, const Q: usize> PageSta
         self.bounds = bounds;
         self.invalidate_values();
     }
+    pub fn is_inverted(&self) -> bool { self.inverted }
     pub fn invert(&mut self, value: bool) {
         if self.inverted != value {
             self.inverted = value;
@@ -430,14 +431,6 @@ impl<'a, const N: usize, const D: usize, const M: usize, const Q: usize> PageSta
         true
     }
 
-    fn invalidate_checks<A: Copy, const I: usize, const H: u16, const R: u16>(
-        &mut self, menus: &[Menu<'_, A, I, H, R>], changed: u32,
-    ) {
-        for ((slot, dirty), menu) in self.menus.iter().zip(&mut self.menu_dirty).zip(menus) {
-            *dirty |= slot.as_ref().is_some_and(|state| state.reads_checks(menu, changed));
-        }
-    }
-
     /// Apply the model change returned by the application and paint its affected
     /// regions. A full view change also remeasures externally supplied content.
     #[cfg(feature = "output-routing")]
@@ -474,18 +467,6 @@ impl<'a, const N: usize, const D: usize, const M: usize, const Q: usize> PageSta
         now: InstantMs,
     ) -> bool {
         self.draw_values(frame, Some(previous), values, changed, menus, now)
-    }
-
-    /// Advance this page once and return the bounds that need presenting. A band
-    /// target can repaint those bounds in any number of strips, including retries.
-    pub fn prepare<V: PageValues, A: Copy, const I: usize, const H: u16, const R: u16>(
-        &mut self, previous: Option<&V>, values: &V, changed: u32,
-        menus: &[Menu<'_, A, I, H, R>], now: InstantMs,
-    ) -> Option<Rect> {
-        if previous.is_some() {
-            self.invalidate_checks(menus, changed);
-        }
-        self.update_damage(previous, values, changed, menus, now)
     }
 
     /// Create one painter for all strips and transfer retries of this committed frame.
@@ -605,14 +586,21 @@ impl<'a, const N: usize, const D: usize, const M: usize, const Q: usize> PageSta
         debug_assert!(painted.is_ok()); // a valid preorder has depth at most N
     }
 
+    /// Advance this page once and return the bounds that need presenting. A band
+    /// target can repaint those bounds in any number of strips, including retries.
     #[inline(never)]
-    fn update_damage<V: PageValues, A: Copy, const I: usize, const H: u16, const R: u16>(
+    pub fn prepare<V: PageValues, A: Copy, const I: usize, const H: u16, const R: u16>(
         &mut self, previous: Option<&V>, values: &V, fields: u32,
         menus: &[Menu<'_, A, I, H, R>], now: InstantMs,
     ) -> Option<Rect> {
         let mut full = self.layout_dirty;
         let mut rows = [false; N];
-        if !full && let Some(old) = previous {
+        if fields != 0 && previous.is_some() {
+            for ((slot, dirty), menu) in self.menus.iter().zip(&mut self.menu_dirty).zip(menus) {
+                *dirty |= slot.as_ref().is_some_and(|state| state.reads_checks(menu, fields));
+            }
+        }
+        if !full && fields != 0 && let Some(old) = previous {
             for item in self.layout.sites() {
                 if item.sources & fields == 0 { continue; }
                 #[cfg(feature = "flow-elevation")]
@@ -766,4 +754,23 @@ impl<const N: usize, const D: usize, const M: usize, const Q: usize> PageState<'
     ) -> bool {
         self.draw_values(frame, None, values, 0, &[] as &[Menu<'_, (), 0>; 0], now)
     }
+}
+
+/// The RAM available to a fixed page on a two-ink framebuffer or strip display.
+pub struct InkDisplay<'a, const N: usize, const D: usize, const M: usize, const Q: usize = 1> {
+    pub style: &'a InkStyle<'a>,
+    pub bounds: Rect,
+    pub state_bytes: usize,
+}
+
+impl<'a, P: 'static, const N: usize, const D: usize, const M: usize, const Q: usize>
+    liuli::core::view::fixed_page::PageTarget<P> for InkDisplay<'a, N, D, M, Q>
+{
+    type Mounted = Result<PageState<'a, N, D, M, Q>, BuildError>;
+    const INK_BYTES: usize = core::mem::size_of::<PageState<'a, N, D, M, Q>>();
+    fn ink_budget(&self) -> Option<usize> { Some(self.state_bytes) }
+    fn mount_ink(self, body: &'static PageBody) -> Self::Mounted {
+        PageState::try_new(body, self.style, self.bounds).map_err(|_| BuildError::Nodes)
+    }
+    fn mount_retained(self, _: &'static P) -> Self::Mounted { Err(BuildError::InvalidKind) }
 }

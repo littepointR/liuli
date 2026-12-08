@@ -594,12 +594,22 @@ pub(crate) trait MountFixedPage {
 /// ```
 pub struct FixedPage<const N: usize, const B: usize, const W: usize, const R: usize> {
     tree: &'static FixedTree<N>,
-    content: Result<&'static [PageContent], &'static str>,
+    content: Result<&'static PageBody, &'static str>,
+    ink_outputs: bool,
     project: fn(usize, NodeKind, super::NumericRange, &dyn PageTheme) -> NodeProps,
     ranges: [PageRange; R],
     bindings: &'static PageOutputs<B>,
     #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
     range_plan: crate::component::RangePlan,
+}
+
+/// Display adapter for a named page. Full-theme targets omit the two-ink budget.
+pub trait PageTarget<P: 'static> {
+    type Mounted;
+    const INK_BYTES: usize;
+    fn ink_budget(&self) -> Option<usize>;
+    fn mount_ink(self, body: &'static PageBody) -> Self::Mounted;
+    fn mount_retained(self, page: &'static P) -> Self::Mounted;
 }
 
 /// Bound leaf programs of one page, in declaration order.
@@ -612,6 +622,19 @@ impl<const B: usize> PageOutputs<B> {
     pub const fn len(&self) -> usize { B }
 
     pub const fn is_empty(&self) -> bool { B == 0 }
+
+    const fn ink_compatible(&self) -> bool {
+        let mut i = 0;
+        while i < B {
+            if let Some((_, output)) = self.entries[i]
+                && (output.uses_widget() || output.uses_behavior() || output.uses_palette()
+                    || !matches!(output.kind(), NodeKind::Label | NodeKind::ProgressBar)) {
+                return false;
+            }
+            i += 1;
+        }
+        true
+    }
 
     pub const fn target_count(&self, kind: NodeKind) -> usize {
         let mut count = 0;
@@ -692,17 +715,29 @@ impl<const B: usize> PageOutputs<B> {
 impl<const N: usize, const B: usize, const W: usize, const R: usize> FixedPage<N, B, W, R> {
     pub const fn outputs(&self) -> &'static PageOutputs<B> { self.bindings }
 
-    /// Flash-resident content for a row/column page with bounded leaf storage.
-    pub const fn body(&self) -> PageBody {
-        let literals = match self.content { Ok(literals) => literals, Err(reason) => panic!("{}", reason) };
-        let sites = self.tree.sites.split_at(1).1;
-        assert!(!sites.is_empty() && matches!(sites[0].kind, NodeKind::Row | NodeKind::Column));
-        let mut i = 1;
-        while i < sites.len() {
-            assert!(sites[i].parent > 0, "expected one content root");
-            i += 1;
+    /// Mount on the supplied display. Inspect the declaration and the target's
+    /// available page RAM before allocating either representation.
+    pub fn mount_in<T: PageTarget<Self>>(&'static self, target: T) -> T::Mounted {
+        if target.ink_budget().is_some_and(|bytes| T::INK_BYTES <= bytes)
+            && self.ink_outputs && let Ok(body) = self.content {
+            target.mount_ink(body)
+        } else {
+            target.mount_retained(self)
         }
-        PageBody { sites, literals }
+    }
+
+    pub const fn body(&self) -> PageBody {
+        match self.content { Ok(body) => *body, Err(reason) => panic!("{}", reason) }
+    }
+
+    const fn ink_body<D: PageDefinition<N>>() -> Result<PageBody, &'static str> {
+        let literals = match D::CONTENT { Ok(literals) => literals, Err(reason) => return Err(reason) };
+        let sites = const { &PageNode::tree(&D::NODES) }.sites.split_at(1).1;
+        if sites.is_empty() || !matches!(sites[0].kind, NodeKind::Row | NodeKind::Column)
+            || sites[0].subtree_end as usize != N {
+            return Err("direct layout requires one row or column root");
+        }
+        Ok(PageBody { sites, literals })
     }
 
     /// Embed a declared page inside an existing container. A component outlet
@@ -830,11 +865,13 @@ impl<const N: usize, const B: usize, const W: usize, const R: usize> FixedPage<N
             }
             i += 1;
         }
+        let bindings = &const { PageNode::output_plan::<B>(&D::NODES,
+                &const { PageNode::subscriber_table::<W>(&D::NODES) }) };
         Self {
             tree: &const { PageNode::tree(&D::NODES) },
-            content: D::CONTENT,
-            bindings: &const { PageNode::output_plan::<B>(&D::NODES,
-                &const { PageNode::subscriber_table::<W>(&D::NODES) }) },
+            content: const { match &const { Self::ink_body::<D>() } { Ok(body) => Ok(body), Err(reason) => Err(reason) } },
+            ink_outputs: bindings.ink_compatible(),
+            bindings,
             project: PageNode::project::<N, D>,
             ranges: page_ranges(nodes),
             #[cfg(all(feature = "scene-planner", not(target_os = "none")))]

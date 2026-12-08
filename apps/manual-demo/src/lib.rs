@@ -7,14 +7,11 @@ use embedded_graphics::prelude::RgbColor;
 use liuli::enhanced::ShapingFont;
 use liuli::enhanced::field::{FieldStyle, TextField};
 use liuli::prelude::*;
-use liuli::render::mono::{MonoFrame, changed_columns};
+#[cfg(target_arch = "wasm32")]
+use liuli::render::mono::MonoFrame;
 use liuli::text::misc_fixed::{bold_8x13, medium_6x10};
-use liuli_menu_demo::{
-    HEADER as MENU_HEADER, HELP as MENU_HELP, MENU as MENU_KEY, MONO_STYLE, PAGE as MENU_PAGE,
-    MenuPage, MenuReadout, Setting, with_menu,
-};
+use liuli_menu_demo::{MENU as MENU_KEY, Setting, with_menu};
 use liuli_themes::{ThemeVariant, fluent, ios, md1, md2, md3, mono};
-use liuli_widgets::page::{PageState, PagePointer};
 use liuli_widgets::tokens::{EffectsConfig, InteractionStyle, Motion, Typography, ViewportClass};
 use liuli_widgets::*;
 
@@ -287,8 +284,7 @@ pub struct DocModel {
     tabs_idx: u8,
     nav: Navigator<u8, 4>,
     menu: MenuState<3>,
-    menu_level: u8,
-    menu_inverse: bool,
+    menu_values: liuli_menu_demo::Readout,
     form_toggle: bool,
     accordion_open: bool,
     tree_expanded: bool,
@@ -320,16 +316,8 @@ pub struct DocModel {
     glass_on: bool,
     stamp_hits: u16,
     dma_highlight_band: i32,
-    oled: Option<Box<OledPreview>>,
 }
 
-struct OledPreview {
-    page: MenuPage,
-    pixels: MonoFrame<128, 8>,
-    revision: [u32; 8],
-    changed: u32,
-    readout: MenuReadout,
-}
 
 // Profiles mount one scene at a time. Each scene numbers only its own dependencies.
 output_sources! { struct TableInputs for DocModel { Selection: Option<u16> => table_sel } }
@@ -391,14 +379,7 @@ output_sources! { struct LayerInputs for DocModel {
 output_sources! { struct DmaInputs for DocModel {
     Band: i32 => dma_highlight_band
 } }
-output_sources! { struct MenuInputs for DocModel {
-    Level: u8 => menu_level
-} }
-
 fn read_scene(m: &DocModel, source: Source) -> Option<SourceValue<'_>> {
-    if let Some(oled) = &m.oled {
-        return oled.revision.get(source.index()).map(SourceValue::scalar);
-    }
     match m.scene {
         SCENE_BUTTON => ButtonInputs::read(m, source),
         SCENE_TABLE_LIST => TableInputs::read(m, source),
@@ -423,7 +404,7 @@ fn read_scene(m: &DocModel, source: Source) -> Option<SourceValue<'_>> {
         SCENE_HMI => HmiInputs::read(m, source),
         SCENE_IMAGES_LAYERS => LayerInputs::read(m, source),
         SCENE_DMA_BANDS => DmaInputs::read(m, source),
-        SCENE_MENU | SCENE_HERO_U545 | SCENE_MONO_XRAY => MenuInputs::read(m, source),
+        SCENE_MENU | SCENE_HERO_U545 | SCENE_MONO_XRAY => liuli_menu_demo::ReadoutFields::read(&m.menu_values, source),
         _ => None,
     }
 }
@@ -529,8 +510,7 @@ impl DocModel {
             tabs_idx: 0,
             nav: Navigator::new(0),
             menu: MenuState::default(),
-            menu_level: 25,
-            menu_inverse: false,
+            menu_values: liuli_menu_demo::Readout::new("LIULI ", 25),
             form_toggle: true,
             accordion_open: true,
             tree_expanded: true,
@@ -562,53 +542,13 @@ impl DocModel {
             glass_on: true,
             stamp_hits: 0,
             dma_highlight_band: -1,
-            oled: (panel.is_micro() && panel.is_monochrome()
-                && matches!(scene, SCENE_HERO_U545 | SCENE_MENU | SCENE_MONO_XRAY)).then(|| Box::new(OledPreview {
-                page: PageState::new(&MENU_PAGE, MONO_STYLE, Rect::new(0, 0, w, h)),
-                pixels: MonoFrame::new(),
-                revision: [1; 8],
-                changed: 0,
-                readout: MenuReadout::new(if scene == SCENE_HERO_U545 { "U545 " } else { "LIULI " }, 25),
-            })),
         };
-        if m.uses_mono_page() {
-            // Prime baseline at 0% & Display row silently, then launch the U545 bouncy entrance glide to 25% & Level.
-            m.menu_level = 0;
-            m.oled.as_mut().unwrap().page.set_reduced_motion(true);
-            m.step_mono_page(InstantMs(0));
-            with_menu::<{ u16::MAX }, { MONO_STYLE.row_height }, _>(
-                m.use_zh(),
-                m.menu_level,
-                m.menu_inverse,
-                |menu| {
-                    m.oled.as_mut().unwrap().page
-                        .input(menu, RawInput::Nav(NavDir::Next), InstantMs(0));
-                },
-            );
-            m.step_mono_page(InstantMs(0));
-            m.oled.as_mut().unwrap().page.set_reduced_motion(false);
-            m.menu_level = 25;
-            with_menu::<{ u16::MAX }, { MONO_STYLE.row_height }, _>(
-                m.use_zh(),
-                m.menu_level,
-                m.menu_inverse,
-                |menu| {
-                    m.oled.as_mut().unwrap().page
-                        .input(menu, RawInput::Nav(NavDir::Prev), InstantMs(0));
-                },
-            );
-            m.step_mono_page(InstantMs(0));
-        }
         if scene == SCENE_FONTS_I18N {
             m.rebuild_field(0);
         }
-        if let Some(oled) = &mut m.oled { oled.changed = 0; }
         m
     }
 
-    fn uses_mono_page(&self) -> bool {
-        self.oled.is_some()
-    }
 
     fn set_qr(&mut self, payload: u8, ecc: QrEcc) -> Change {
         if self.qr_payload_idx == payload && self.qr_ecc == ecc {
@@ -621,64 +561,6 @@ impl DocModel {
         QrInputs::Matrix
             .set(self, code)
             .merge(QrInputs::Ecc.set(self, ecc))
-    }
-
-    fn take_mono_change(&mut self) -> Change {
-        let mask = self.oled.as_mut().map_or(0, |oled| core::mem::take(&mut oled.changed));
-        if mask == 0 {
-            Change::Unchanged
-        } else {
-            Change::Sources(mask)
-        }
-    }
-
-    fn step_mono_page(&mut self, now: InstantMs) -> bool {
-        let zh = self.use_zh();
-        let Some(oled) = self.oled.as_mut() else { return false; };
-        oled.page.invert(self.menu_inverse);
-        let prev = oled.pixels.0;
-        let drew = with_menu::<{ u16::MAX }, { MONO_STYLE.row_height }, _>(
-            zh,
-            self.menu_level,
-            self.menu_inverse,
-            |menu| oled.readout.draw(
-                &mut oled.page, &mut oled.pixels, menu,
-                "Tap >  Hold OK  2s <", self.menu_level, now,
-            ),
-        );
-        let mut any_diff = false;
-        for (p, old_page) in prev.iter().enumerate() {
-            if let Some(new_page) = oled.pixels.page(p)
-                && changed_columns(old_page, new_page).is_some()
-            {
-                oled.revision[p] = oled.revision[p].wrapping_add(1);
-                oled.changed |= 1 << p;
-                any_diff = true;
-            }
-        }
-        drew || any_diff
-    }
-
-    fn feed_mono_input(&mut self, input: RawInput, now: InstantMs) -> bool {
-        let zh = self.use_zh();
-        let Some(oled) = self.oled.as_mut() else { return false; };
-        let out = with_menu::<{ u16::MAX }, { MONO_STYLE.row_height }, _>(
-            zh,
-            self.menu_level,
-            self.menu_inverse,
-            |menu| oled.page.input(menu, input, now),
-        );
-        match out {
-            MenuOutcome::Action(Setting::Level(v)) => {
-                self.menu_level = v;
-            }
-            MenuOutcome::Action(Setting::Invert(inv)) => {
-                self.menu_inverse = inv;
-                oled.page.invert(inv);
-            }
-            _ => {}
-        }
-        self.step_mono_page(now) || !matches!(out, MenuOutcome::Ignored)
     }
 
     fn viewport_class(&self) -> ViewportClass {
@@ -886,13 +768,12 @@ pub enum DocMsg {
     Action(UiAction),
     Pointer(Key, PointerEvent),
     Scroll(Key, i32),
-    MonoBack,
 }
 
 impl DocModel {
     fn effective_menu_theme(&self) -> Theme {
         let t = self.active_theme();
-        if self.menu_inverse {
+        if self.menu_values.inverted {
             match self.panel.color_mode {
                 ColorMode::Monochrome1Bit if self.panel.reduced_motion => {
                     mono::theme(ThemeVariant::Dark, FontId::Body16)
@@ -917,8 +798,6 @@ fn page_padding(m: &DocModel) -> u16 {
     VIEWS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
     if m.is_round() {
         36
-    } else if m.uses_mono_page() {
-        0
     } else if m.is_micro() {
         3
     } else if m.is_compact_h() {
@@ -984,9 +863,6 @@ impl App for DocApp {
     }
 
     fn custom_view_sources(m: &DocModel, key: Key) -> u32 {
-        if m.uses_mono_page() && (990..=997).contains(&key.0) {
-            return 1 << (key.0 - 990);
-        }
         match (m.scene, key.0) {
             (SCENE_TEXTBOX_IME, 101) => ImeInputs::Editor.source().mask(),
             (SCENE_TEXTBOX_IME, 102) => ImeInputs::Keyboard.source().mask(),
@@ -1023,12 +899,6 @@ impl App for DocApp {
                 }
             }
         }
-        if m.uses_mono_page() {
-            if cx.focus != Some(Key(998)) {
-                cx.requested_focus = Some(Key(998));
-            }
-            return false;
-        }
         if m.scene == SCENE_FONTS_I18N
             && let Some(field) = m.field.as_mut()
             && field.sync_layout(cx, Key(110)).unwrap_or(false)
@@ -1037,7 +907,7 @@ impl App for DocApp {
         }
         if matches!(m.scene, SCENE_MENU | SCENE_HERO_U545 | SCENE_MONO_XRAY) {
             let t = m.effective_menu_theme();
-            return with_menu::<{ u16::MAX }, 16, _>(false, m.menu_level, m.menu_inverse, |menu| {
+            return with_menu::<{ u16::MAX }, 16, _>(false, m.menu_values.level, m.menu_values.inverted, |menu| {
                 menu.resolve_layout(&mut m.menu, t, cx)
             });
         }
@@ -1048,12 +918,6 @@ impl App for DocApp {
         m.menu.layout_committed();
     }
 
-    fn local_back(m: &Self::Model, focus: Option<Key>) -> Option<Self::Msg> {
-        if m.uses_mono_page() && focus == Some(Key(998)) && m.oled.as_ref().unwrap().page.menu_state().depth() > 0 {
-            return Some(DocMsg::MonoBack);
-        }
-        None
-    }
 
     fn accepts_text(m: &Self::Model, key: Key) -> bool {
         m.scene == SCENE_TEXTBOX_IME && key == Key(101)
@@ -1090,10 +954,6 @@ impl App for DocApp {
             let tick = m.now.saturating_add(48);
             next = Some(next.map_or(tick, |n| n.min(tick)));
         }
-        if m.oled.as_ref().is_some_and(|oled| oled.page.needs_frame()) {
-            let tick = m.now.saturating_add(16);
-            next = Some(next.map_or(tick, |n| n.min(tick)));
-        }
         next
     }
 
@@ -1109,7 +969,7 @@ impl App for DocApp {
             f(Key(500), &mut m.scroll_pull);
             f(Key(500), &mut m.scroll_glow);
         }
-        if matches!(m.scene, SCENE_MENU | SCENE_HERO_U545 | SCENE_MONO_XRAY) && !m.uses_mono_page()
+        if matches!(m.scene, SCENE_MENU | SCENE_HERO_U545 | SCENE_MONO_XRAY)
         {
             m.menu.bind_animation(MENU_KEY, f);
         }
@@ -1121,31 +981,6 @@ impl App for DocApp {
         while unsafe { doc_has_cmd() } != 0 {
             let cmd = unsafe { doc_cmd_id() };
             let arg = unsafe { doc_cmd_arg() };
-            if cmd == 91 && m.uses_mono_page() {
-                m.oled.as_mut().unwrap().page.pressed(arg != 0, now);
-                m.step_mono_page(now);
-                continue;
-            }
-            if cmd == 92 && m.uses_mono_page() {
-                let raw = match arg {
-                    0 => Some(RawInput::Nav(NavDir::Next)),
-                    1 => Some(RawInput::Nav(NavDir::Prev)),
-                    2 => Some(RawInput::Activate),
-                    3 => Some(RawInput::Back),
-                    _ => None,
-                };
-                if let Some(ev) = raw {
-                    if arg == 2 {
-                        m.oled.as_mut().unwrap().page.pressed(true, now);
-                    }
-                    m.feed_mono_input(ev, now);
-                    if arg == 2 {
-                        m.oled.as_mut().unwrap().page.pressed(false, now);
-                        let _ = m.step_mono_page(now);
-                    }
-                }
-                continue;
-            }
             let change = match (m.scene, cmd) {
                 (SCENE_QRCODE, 1) => m.set_qr(arg.clamp(0, 2) as u8, m.qr_ecc),
                 (SCENE_QRCODE, 2) => m.set_qr(
@@ -1212,33 +1047,14 @@ impl App for DocApp {
                 (SCENE_TABLE_LIST, 1) => set_layout_value(&mut m.vlist_mode, arg != 0),
                 (SCENE_TABLE_LIST, 2) => set_layout_value(&mut m.vlist_offset, arg.max(0)),
                 (SCENE_MENU | SCENE_HERO_U545 | SCENE_MONO_XRAY, 1) => {
-                    let change = set_layout_value(&mut m.menu_inverse, arg != 0);
-                    if m.uses_mono_page() {
-                        m.step_mono_page(now);
-                        m.take_mono_change()
-                    } else {
-                        change
-                    }
+                    set_layout_value(&mut m.menu_values.inverted, arg != 0)
                 }
                 (SCENE_MENU | SCENE_HERO_U545 | SCENE_MONO_XRAY, 2) => {
-                    let level = [25u8, 50, 75, 100][arg.clamp(0, 3) as usize];
-                    if m.uses_mono_page() {
-                        m.menu_level = level;
-                        m.step_mono_page(now);
-                        m.take_mono_change()
-                    } else {
-                        MenuInputs::Level.set(m, level)
-                    }
+                    liuli_menu_demo::ReadoutFields::Level.set(&mut m.menu_values, [25, 50, 75, 100][arg.clamp(0, 3) as usize])
                 }
                 _ => Change::Unchanged,
             };
             outputs = outputs.merge(change);
-        }
-        if m.uses_mono_page() {
-            if m.oled.as_ref().is_some_and(|oled| oled.page.needs_frame()) {
-                m.step_mono_page(now);
-            }
-            return outputs.merge(m.take_mono_change());
         }
         if let Some(until) = m.toast_until
             && now >= until
@@ -1314,7 +1130,6 @@ impl App for DocApp {
             SCENE_CHART => k == 101 && matches!(ev.phase, PointerPhase::Down | PointerPhase::Move),
             SCENE_OVERLAYS => m.overlay_mode == 2 && k == 942,
             SCENE_FONTS_I18N => k == 110 && ev.phase == PointerPhase::Down,
-            SCENE_MENU | SCENE_HERO_U545 | SCENE_MONO_XRAY if m.uses_mono_page() => k == 998,
             _ => false,
         };
         wants.then_some(DocMsg::Pointer(key, ev))
@@ -1328,13 +1143,6 @@ impl App for DocApp {
     fn update(m: &mut Self::Model, msg: Self::Msg, now: InstantMs) -> Change {
         m.now = now;
         match msg {
-            DocMsg::MonoBack => {
-                if m.uses_mono_page() && m.feed_mono_input(RawInput::Back, now) {
-                    m.take_mono_change()
-                } else {
-                    Change::Unchanged
-                }
-            }
             DocMsg::Scroll(key, offset) => {
                 if m.scene == SCENE_TABLE_LIST && key == Key(720) {
                     m.vlist_offset = offset;
@@ -1348,74 +1156,14 @@ impl App for DocApp {
                 {
                     return with_menu::<{ u16::MAX }, 16, _>(
                         false,
-                        m.menu_level,
-                        m.menu_inverse,
+                        m.menu_values.level,
+                        m.menu_values.inverted,
                         |menu| menu.scroll(&mut m.menu, key, offset),
                     );
                 }
                 Change::Unchanged
             }
             DocMsg::Pointer(key, ev) => match m.scene {
-                SCENE_MENU | SCENE_HERO_U545 | SCENE_MONO_XRAY
-                    if m.uses_mono_page() && key == Key(998) =>
-                {
-                    let outcome = with_menu::<{ u16::MAX }, { MONO_STYLE.row_height }, _>(
-                        m.use_zh(),
-                        m.menu_level,
-                        m.menu_inverse,
-                        |menu| {
-                            m.oled.as_mut().unwrap().page.on_pointer_with_softkeys(
-                                menu, MENU_HELP, 3, ev.local, ev.phase, now,
-                            )
-                        },
-                    );
-                    let ch = match outcome {
-                        PagePointer::Softkey(0) => {
-                            m.feed_mono_input(RawInput::Nav(NavDir::Next), now)
-                        }
-                        PagePointer::Softkey(1) => m.feed_mono_input(RawInput::Activate, now),
-                        PagePointer::Softkey(2) => m.feed_mono_input(RawInput::Back, now),
-                        PagePointer::Menu(MenuOutcome::Action(Setting::Level(v))) => {
-                            m.menu_level = v;
-                            true
-                        }
-                        PagePointer::Menu(MenuOutcome::Action(Setting::Invert(inv))) => {
-                            m.menu_inverse = inv;
-                            m.oled.as_mut().unwrap().page.invert(inv);
-                            true
-                        }
-                        PagePointer::Menu(MenuOutcome::Navigated) => true,
-                        PagePointer::Menu(MenuOutcome::Ignored) => {
-                            if ev.phase == PointerPhase::Up
-                                && m.oled.as_mut().unwrap().page
-                                    .item_rect(MENU_HEADER)
-                                    .is_some_and(|r| r.contains_point(ev.local))
-                            {
-                                if m.oled.as_ref().unwrap().page.menu_state().depth() > 0 {
-                                    m.feed_mono_input(RawInput::Back, now)
-                                } else {
-                                    m.menu_level = match m.menu_level {
-                                        0..=24 => 25,
-                                        25..=49 => 50,
-                                        50..=74 => 75,
-                                        75..=99 => 100,
-                                        _ => 25,
-                                    };
-                                    true
-                                }
-                            } else {
-                                false
-                            }
-                        }
-                        PagePointer::Menu(MenuOutcome::DepthLimit)
-                        | PagePointer::Softkey(_) => false,
-                    };
-                    if ch || m.step_mono_page(now) {
-                        m.take_mono_change()
-                    } else {
-                        Change::Unchanged
-                    }
-                }
                 SCENE_SLIDER => {
                     if key == Key(103) {
                         SlideInputs::Range.edit(m, |s| s.on_pointer(ev.size, ev))
@@ -1743,38 +1491,20 @@ impl App for DocApp {
                     Change::Unchanged
                 }
                 SCENE_MENU | SCENE_HERO_U545 | SCENE_MONO_XRAY => {
-                    if m.uses_mono_page() {
-                        let res = match ev.kind {
-                            ActionKind::Activate if ev.key == Key(998) => {
-                                m.feed_mono_input(RawInput::Activate, now)
-                            }
-                            ActionKind::Dismiss => m.feed_mono_input(RawInput::Back, now),
-                            ActionKind::Adjust(d) => m.feed_mono_input(
-                                RawInput::Nav(if d >= 0 { NavDir::Next } else { NavDir::Prev }),
-                                now,
-                            ),
-                            _ => false,
-                        };
-                        return if res {
-                            m.take_mono_change()
-                        } else {
-                            Change::Unchanged
-                        };
-                    }
                     let t = m.effective_menu_theme();
                     match with_menu::<{ u16::MAX }, 16, _>(
                         false,
-                        m.menu_level,
-                        m.menu_inverse,
+                        m.menu_values.level,
+                        m.menu_values.inverted,
                         |menu| {
                             let mut menu = menu;
                             menu.motion = (!t.motion.reduced).then_some(t.motion.page);
                             menu.handle(&mut m.menu, ev, t, now)
                         },
                     ) {
-                        MenuOutcome::Action(Setting::Level(v)) => MenuInputs::Level.set(m, v),
+                        MenuOutcome::Action(Setting::Level(v)) => liuli_menu_demo::ReadoutFields::Level.set(&mut m.menu_values, v),
                         MenuOutcome::Action(Setting::Invert(inv)) => {
-                            m.menu_inverse = inv;
+                            m.menu_values.inverted = inv;
                             Change::View
                         }
                         MenuOutcome::Navigated => Change::View,
@@ -1998,43 +1728,6 @@ impl App for DocApp {
         props: &StoredProps,
         canvas: &mut WidgetCanvas<'_>,
     ) -> Result<(), BuildError> {
-        if let Some(oled) = &m.oled {
-            if key == Key(998) {
-                return Ok(());
-            }
-            if (990..=997).contains(&key.0) {
-                let page = (key.0 - 990) as usize;
-                let (bg_col, ink_col) = if m.panel.dark_default {
-                    (Rgb565::BLACK, Rgb565::WHITE)
-                } else {
-                    (Rgb565::WHITE, Rgb565::BLACK)
-                };
-                let w = oled.pixels.width();
-                let h = oled.pixels.height();
-                let page_y = page * 8;
-                let row_h = h.saturating_sub(page_y).min(8);
-                canvas.fill(Rect::new(0, 0, w as u32, row_h as u32), bg_col)?;
-                for bit in 0..row_h {
-                    let y = page_y + bit;
-                    let mut col = 0usize;
-                    while col < w {
-                        if oled.pixels.pixel(col, y) {
-                            let start = col;
-                            while col < w && oled.pixels.pixel(col, y) {
-                                col += 1;
-                            }
-                            canvas.fill(
-                                Rect::new(start as i32, bit as i32, (col - start) as u32, 1),
-                                ink_col,
-                            )?;
-                        } else {
-                            col += 1;
-                        }
-                    }
-                }
-                return Ok(());
-            }
-        }
         let st = canvas.state;
         match (m.scene, key.0) {
             (SCENE_SWITCH_CHECK, 103) => paint_checkbox(props, st, canvas),
@@ -3348,53 +3041,16 @@ fn view_tabs_nav(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Buil
 
 #[liuli::page_widget(::liuli_widgets::ThemedUi, name = MenuDemo)]
 fn view_menu(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError> {
-    if let Some(oled) = &m.oled {
-        const fn page(p: u8) -> Output {
-            Output::new(NodeKind::Custom, 1 << p, |mask, inputs, key, out| {
-                let rev = inputs.get(Source::<u32>::new(mask.trailing_zeros() as u8))?;
-                out.widget(key, NodeKind::Custom, LeafUpdate::new().revision(rev))
-            })
-            .as_widget()
-        }
-        const PAGES: [Output; 8] = [
-            page(0),
-            page(1),
-            page(2),
-            page(3),
-            page(4),
-            page(5),
-            page(6),
-            page(7),
-        ];
-        let page_w = oled.pixels.width() as u32;
-        let height = oled.pixels.height();
-        return with_values(m, |values| {
-            page! { children(ui.raw()) {
-                values: values;
-                Stack(Key(980)) {
-                    width: Fill; height: Fill;
-                    Column(Key(981)) {
-                        width: Fill; height: Fill; gap: 0;
-                        for p in 0..oled.pixels.pages() bounded(PAGES.len()) {
-                            Custom(Key(990 + p as u32)) {
-                                width: Px(page_w); height: Px(height.saturating_sub(p * 8).min(8) as u32);
-                                clickable: false; focusable: false; output: &PAGES[p];
-                            }
-                        }
-                    }
-                    Custom(Key(998)) { width: Fill; height: Fill; clickable: true; focusable: true; focus_ring: (NodeProps::new().focus_color, FocusRingStyle::OFF); }
-                }
-            }}
-        });
-    }
     let t = m.effective_menu_theme();
-    with_menu::<{ u16::MAX }, 16, _>(false, m.menu_level, m.menu_inverse, |menu| {
+    with_menu::<{ u16::MAX }, 16, _>(false, m.menu_values.level, m.menu_values.inverted, |menu| {
         let mut menu = menu;
         menu.motion = (!t.motion.reduced).then_some(t.motion.page);
-        let readout = liuli_menu_demo::menu_readout!(MenuInputs::Level.source(), [] => "LIULI ");
         with_values(m, |values| {
-            liuli_menu_demo::mount_menu(ui.raw(), menu, &m.menu, &t, values, readout,
-                (!m.is_micro()).then_some("Tap >  Hold OK"))
+            liuli_menu_demo::MENU_DEFINITION.mount_in(liuli_menu_demo::MenuSlot {
+                ui: ui.raw(), menu, state: &m.menu, theme: &t, values,
+                help: (!m.is_micro()).then_some("Tap >  Hold OK"),
+                level_sources: liuli_menu_demo::ReadoutFields::Level.source().mask(),
+            })
         })
     })
 }
@@ -4120,4 +3776,49 @@ pub fn create(
     Engine::new_in_place_with_focus(storage, model, fonts, screen, InstantMs(0), focus)
 }
 
-liuli_web::export_app!(create);
+#[cfg(target_arch = "wasm32")]
+#[unsafe(no_mangle)]
+pub extern "C" fn liuli_web_mount_v1(width: u32, height: u32) -> i32 {
+    let application = || liuli_web::runtime::mount(width, height, create);
+    let scene = unsafe { doc_scene() };
+    if !matches!(scene, SCENE_HERO_U545 | SCENE_MENU | SCENE_MONO_XRAY) {
+        return application();
+    }
+    let panel = PanelSpec::for_profile(unsafe { doc_profile() });
+    let screen = Size::new(width, height);
+    liuli_menu_demo::MENU_DEFINITION.mount_in(liuli_web::runtime::CanvasTarget {
+        screen,
+        panel: panel.is_monochrome().then_some(liuli_web::Panel {
+            size: panel.size, page_ram: 6144,
+            background: if panel.dark_default { 0 } else { 0xffff },
+            foreground: if panel.dark_default { 0xffff } else { 0 },
+        }),
+        page: (if scene == SCENE_HERO_U545 { "U545 " } else { "LIULI " },
+            const { liuli_menu_demo::ButtonHelp::new(SingleButtonConfig::DEFAULT) }),
+        update: update_menu_panel, application,
+    })
+}
+
+#[cfg(target_arch = "wasm32")]
+fn update_menu_panel(menu: &mut liuli_menu_demo::MenuDemo<64>, frame: &mut MonoFrame<128, 8>, now: InstantMs) {
+    while unsafe { doc_has_cmd() } != 0 {
+        let cmd = unsafe { doc_cmd_id() };
+        let arg = unsafe { doc_cmd_arg() };
+        match cmd {
+            1 => menu.values.inverted = arg != 0,
+            2 => menu.values.level = [25, 50, 75, 100][arg.clamp(0, 3) as usize],
+            91 => menu.pressed(arg != 0, now),
+            92 => {
+                let input = match arg {
+                    0 => RawInput::Nav(NavDir::Next), 1 => RawInput::Nav(NavDir::Prev),
+                    2 => RawInput::Activate, 3 => RawInput::Back, _ => continue,
+                };
+                if arg == 2 { menu.pressed(true, now); }
+                menu.input(input, now);
+                if arg == 2 { menu.frame(frame, now); menu.pressed(false, now); }
+            }
+            _ => continue,
+        }
+        menu.frame(frame, now);
+    }
+}

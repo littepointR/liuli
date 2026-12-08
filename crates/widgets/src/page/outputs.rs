@@ -16,10 +16,15 @@ impl<const BYTES: usize> InlineText<BYTES> {
 
     pub const fn new(text: &str) -> Self {
         let mut result = Self::EMPTY;
-        let len = text.floor_char_boundary(BYTES);
-        result.bytes.split_at_mut(len).0.copy_from_slice(text.as_bytes().split_at(len).0);
-        result.len = len as u16;
+        result.push_str(text);
         result
+    }
+
+    pub const fn push_str(&mut self, text: &str) {
+        let dst = self.bytes.split_at_mut(self.len as usize).1;
+        let len = text.floor_char_boundary(dst.len());
+        dst.split_at_mut(len).0.copy_from_slice(text.as_bytes().split_at(len).0);
+        self.len += len as u16;
     }
 
     pub fn as_str(&self) -> &str {
@@ -29,13 +34,7 @@ impl<const BYTES: usize> InlineText<BYTES> {
 
 impl<const BYTES: usize> fmt::Write for InlineText<BYTES> {
     fn write_str(&mut self, s: &str) -> fmt::Result {
-        let start = usize::from(self.len);
-        let mut len = s.len().min(BYTES - start);
-        while !s.is_char_boundary(len) {
-            len -= 1;
-        }
-        self.bytes[start..start + len].copy_from_slice(&s.as_bytes()[..len]);
-        self.len += len as u16;
+        self.push_str(s);
         Ok(())
     }
 }

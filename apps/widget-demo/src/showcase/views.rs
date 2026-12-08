@@ -1,7 +1,7 @@
 use super::{DemoTheme, ShowcaseModel, i18n};
 use core::num::NonZeroU16;
 use liuli::prelude::*;
-use liuli_menu_demo::{mount_menu, with_menu};
+use liuli_menu_demo::{MenuSlot, with_menu};
 use liuli_widgets::{
     BannerKind, ButtonVariant, TabController, TabLayout, TabPage, Theme, VirtualList, banner,
     paint_overscroll_glow, paint_qr_code, rgb8, softkey_bar, wizard_steps,
@@ -296,7 +296,8 @@ fn build_menu(
     );
     let help = if zh { "选择预设 · 切换深浅色调" } else { "Choose preset or toggle menu palette" };
     with_menu::<{ u16::MAX }, 16, _>(zh, val, model.menu_inverse, |menu| {
-        mount_menu(ui, menu, &model.menu.state, &t, model.outputs, readout, Some(help))
+        readout.0.mount_in(MenuSlot { ui, menu, state: &model.menu.state, theme: &t,
+            values: model.outputs, help: Some(help), level_sources: readout.1 })
     })
 }
 

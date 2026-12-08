@@ -52,8 +52,8 @@ fn main() {
             (
                 ui.menu_state().depth(),
                 ui.menu_state().selected(),
-                ui.level,
-                ui.inverted
+                ui.values.level,
+                ui.values.inverted
             ),
             (depth, Some(item), level, inverse),
             "step {i}"

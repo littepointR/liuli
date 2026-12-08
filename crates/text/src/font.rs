@@ -564,6 +564,17 @@ impl<'a> Lf4Font<'a> {
         entry
     }
 
+    /// A packed strike contains consecutive ASCII cells and one fallback cell.
+    pub const fn packed_cells(&self) -> Option<FixedCells<'a>> {
+        if self.table_offset != 0 || self.advance_is_q2() { return None; }
+        let cell = self.cell_at(0);
+        Some(FixedCells {
+            pixels: self.bytes.split_at(self.bitmap_offset as usize).1,
+            first: self.ascii_first, count: self.ascii_hi, cell,
+            fallback: self.max_unicode,
+        })
+    }
+
     pub fn lookup_exact_entry(&self, ch: char) -> Option<GlyphMetrics> {
         let target = ch as u32;
         if target > self.max_unicode { return None; }
@@ -612,7 +623,7 @@ impl<'a> Lf4Font<'a> {
         (self.fallback_glyph(), true)
     }
 
-    pub(crate) fn glyph_at(&self, metrics: GlyphMetrics) -> GlyphBitmap<'a> {
+    pub fn glyph_at(&self, metrics: GlyphMetrics) -> GlyphBitmap<'a> {
         let row_bytes = self.format().row_bytes(metrics.width);
         let raw_len = row_bytes * (metrics.height as usize) * usize::from(self.subpixel_phases());
         if raw_len == 0 {
@@ -632,6 +643,34 @@ impl<'a> Lf4Font<'a> {
                 }
             }
         }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct FixedCells<'a> {
+    pixels: &'a [u8],
+    first: u8,
+    count: u16,
+    cell: GlyphMetrics,
+    fallback: u32,
+}
+
+impl<'a> FixedCells<'a> {
+    pub fn advance(&self) -> u16 { self.cell.advance }
+    pub fn contains(&self, ch: char) -> bool {
+        (ch as u32).wrapping_sub(u32::from(self.first)) < u32::from(self.count)
+            || ch as u32 == self.fallback
+    }
+
+    pub fn glyph(&self, ch: char) -> GlyphBitmap<'a> {
+        let index = (ch as u32).wrapping_sub(u32::from(self.first)).min(u32::from(self.count));
+        let stride = usize::from(self.cell.width).div_ceil(8) * usize::from(self.cell.height);
+        let start = index as usize * stride;
+        let metrics = GlyphMetrics {
+            unicode: if index == u32::from(self.count) { self.fallback } else { ch as u32 },
+            data_offset: start as u32, ..self.cell
+        };
+        GlyphBitmap { metrics, data: &self.pixels[start..start + stride] }
     }
 }
 

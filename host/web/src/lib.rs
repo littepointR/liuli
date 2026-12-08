@@ -22,3 +22,12 @@ macro_rules! export_app {
         }
     };
 }
+
+/// Physical display properties for a packed two-ink panel mirrored in Canvas.
+#[cfg(feature = "mono")]
+pub struct Panel {
+    pub size: liuli::prelude::Size,
+    pub page_ram: usize,
+    pub background: u16,
+    pub foreground: u16,
+}

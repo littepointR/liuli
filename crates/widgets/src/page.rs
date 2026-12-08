@@ -9,7 +9,7 @@ use liuli::core::view::PageSite;
 #[cfg(feature = "mono")]
 mod state;
 #[cfg(feature = "mono")]
-pub use state::{InkStyle, PageCapacityError, PagePointer, PageResource, PageState, RowCheck};
+pub use state::{InkDisplay, InkStyle, PageCapacityError, PagePointer, PageResource, PageState, RowCheck};
 #[cfg(feature = "output-routing")]
 mod outputs;
 #[cfg(feature = "output-routing")]

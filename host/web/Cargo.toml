@@ -9,3 +9,6 @@ include = ["Cargo.toml", "src/**", "canvas.mjs", "liuli-web.js"]
 
 [dependencies]
 liuli.workspace = true
+
+[features]
+mono = ["liuli/mono"]

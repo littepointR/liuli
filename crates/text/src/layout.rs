@@ -273,7 +273,7 @@ fn next_char(s: &str, idx: &mut usize) -> char {
 }
 
 #[inline]
-fn is_combining_mark(ch: char, raw_adv_q2: i64) -> bool {
+pub fn is_combining_mark(ch: char, raw_adv_q2: i64) -> bool {
     let u = ch as u32;
     (raw_adv_q2 == 0 && u >= 0x0300)
         || matches!(

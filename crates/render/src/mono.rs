@@ -1,45 +1,74 @@
 //! Page-major one-bit framebuffer. A column byte holds eight vertical pixels, LSB at the top.
 use core::ops::Range;
 use liuli_core::geometry::Rect;
-use liuli_text::{FontFace, GlyphEncoding, GlyphFormat, Lf4Font};
+use liuli_text::{GlyphEncoding, GlyphFormat, Lf4Font};
 use liuli_text::layout::{GlyphRun, glyph_origin};
 use liuli_core::view::FontId;
+use liuli_text::font::GlyphBitmap;
 
 /// A single-phase, uncompressed LF4 bitmap font suitable for direct 1-bit rendering.
 #[derive(Clone, Copy)]
-pub struct MonoFont<'a>(Lf4Font<'a>, Option<core::num::NonZeroU16>);
+pub struct MonoFont<'a> {
+    font: Lf4Font<'a>,
+    line_height: u16,
+    fit: fn(&Lf4Font<'_>, &str, u32) -> (usize, u32),
+    spans: fn(&Lf4Font<'a>, [&str; 2], &mut dyn FnMut(i32, i32, GlyphBitmap<'a>)) -> i32,
+    has: fn(&Lf4Font<'_>, char) -> bool,
+}
+
 impl<'a> MonoFont<'a> {
     pub const fn new(font: Lf4Font<'a>) -> Option<Self> {
-        match (font.format(), font.encoding(), font.subpixel_phases()) {
-            (GlyphFormat::A1, GlyphEncoding::Raw, 1) => {
-                let advance = match if font.has_kerning() { None } else { font.uniform_advance() } {
-                    Some(width) => core::num::NonZeroU16::new(width),
-                    None => None,
-                };
-                Some(Self(font, advance))
-            }
-            _ => None,
-        }
-    }
-    pub fn line_height(self) -> u16 {
-        self.0.line_height() as u16
-    }
-    pub fn width(self, text: &str) -> u32 {
-        let total = if let Some(advance) = self.1 {
-            // Every UTF-8 scalar starts with exactly one non-continuation byte.
-            let count = text.bytes().filter(|byte| byte & 0xc0 != 0x80).count();
-            u32::try_from(count).unwrap_or(u32::MAX).saturating_mul(u32::from(advance.get()))
+        if !matches!((font.format(), font.encoding(), font.subpixel_phases()),
+            (GlyphFormat::A1, GlyphEncoding::Raw, 1)) { return None; }
+        let line_height = font.line_height() as u16;
+        Some(if font.packed_cells().is_some() {
+            Self { font, line_height, fit: cell_fit, spans: cell_spans,
+                has: |font, ch| font.packed_cells().unwrap().contains(ch) }
         } else {
-            let mut run = GlyphRun::default();
-            let Ok(()) = run.visit(&self.0, FontId::Body16, text, 0, |_, _| {});
-            return run.advance_q2().div_ceil(4).min(u64::from(u32::MAX)) as u32;
-        };
-        if self.0.advance_is_q2() {
-            total.div_ceil(4)
-        } else {
-            total
-        }
+            Self { font, line_height, fit: glyph_fit, spans: glyph_spans,
+                has: |font, ch| font.lookup_exact_entry(ch).is_some() }
+        })
     }
+    pub fn line_height(&self) -> u16 { self.line_height }
+    pub fn width(&self, text: &str) -> u32 { (self.fit)(&self.font, text, u32::MAX).1 }
+}
+
+fn cell_fit(font: &Lf4Font<'_>, text: &str, width: u32) -> (usize, u32) {
+    let advance = u32::from(font.packed_cells().unwrap().advance());
+    let count = text.bytes().filter(|byte| byte & 0xc0 != 0x80).count() as u32;
+    let extent = count.saturating_mul(advance);
+    if extent <= width { return (text.len(), extent); }
+    let n = width / advance;
+    let end = text.char_indices().skip(n as usize).find(|(i, ch)| *i == 0 || !liuli_text::layout::is_combining_mark(*ch, i64::from(advance) * 4)).map_or(text.len(), |(i, _)| i);
+    (end, n * advance)
+}
+
+fn glyph_fit(font: &Lf4Font<'_>, text: &str, width: u32) -> (usize, u32) {
+    let Ok((end, advance)) = GlyphRun::fitting_prefix(font, FontId::Body16, text, 0, u64::from(width) * 4);
+    (end, advance.div_ceil(4).min(u32::MAX.into()) as u32)
+}
+
+fn cell_spans<'a>(font: &Lf4Font<'a>, spans: [&str; 2], draw: &mut dyn FnMut(i32, i32, GlyphBitmap<'a>)) -> i32 {
+    let cells = font.packed_cells().unwrap();
+    let mut x = 0i32;
+    for ch in spans.into_iter().flat_map(str::chars) {
+        let glyph = cells.glyph(ch);
+        let metrics = glyph.metrics;
+        draw(x.saturating_add(metrics.bearing_x.into()), i32::from(font.ascent()) - i32::from(metrics.bearing_y), glyph);
+        x = x.saturating_add(i32::from(metrics.advance));
+    }
+    x
+}
+
+fn glyph_spans<'a>(font: &Lf4Font<'a>, spans: [&str; 2], draw: &mut dyn FnMut(i32, i32, GlyphBitmap<'a>)) -> i32 {
+    let mut run = GlyphRun::default();
+    for text in spans {
+        let Ok(()) = run.visit(font, FontId::Body16, text, 0, |pen, glyph| {
+            let (x, y, _) = glyph_origin(glyph, pen as i64, font.ascent().into());
+            draw(x, y, font.glyph_at(glyph.metrics));
+        });
+    }
+    (run.advance_q2() / 4).min(i32::MAX as u64) as i32
 }
 
 #[repr(transparent)]
@@ -85,11 +114,37 @@ impl<const W: usize, const P: usize> Default for MonoFrame<W, P> {
     }
 }
 
+/// A page hosted by a packed display. Its input and clock are independent of
+/// the transport that presents the committed pixels.
+pub trait FramePage<const W: usize, const P: usize>: Sized {
+    type Options;
+    fn open(options: Self::Options, body: &'static liuli_core::view::PageBody, pixels: &mut MonoFrame<W, P>) -> Self;
+    fn needs_frame(&self) -> bool;
+    fn input(&mut self, input: liuli_core::input::RawInput, now: liuli_core::time::InstantMs);
+    fn pressed(&mut self, pressed: bool, now: liuli_core::time::InstantMs);
+    fn frame(&mut self, pixels: &mut MonoFrame<W, P>, now: liuli_core::time::InstantMs) -> bool;
+}
+
 /// Return the smallest contiguous dirty span of a hardware page.
 pub fn changed_columns<const W: usize>(old: &[u8; W], new: &[u8; W]) -> Option<Range<usize>> {
-    let first = (0..W).find(|&i| old[i] != new[i])?;
-    let last = (first + 1..W).rfind(|&i| old[i] != new[i]).unwrap_or(first);
-    Some(first..last + 1)
+    let (words, tail) = old.as_chunks::<4>();
+    let (other, rest) = new.as_chunks::<4>();
+    let differing = |(a, b): (&[u8; 4], &[u8; 4])| u32::from_le_bytes(*a) ^ u32::from_le_bytes(*b);
+    let mut chunks = words.iter().zip(other).map(differing).enumerate();
+    let tail_at = W - tail.len();
+    let tail_end = tail.iter().zip(rest).rposition(|(a, b)| a != b).map(|i| tail_at + i + 1);
+    if let Some((i, bits)) = chunks.find(|&(_, bits)| bits != 0) {
+        let first = i * 4 + bits.trailing_zeros() as usize / 8;
+        let last = tail_end.unwrap_or_else(|| {
+            let (i, bits) = chunks.rfind(|&(_, bits)| bits != 0).unwrap_or((i, bits));
+            (i + 1) * 4 - bits.leading_zeros() as usize / 8
+        });
+        Some(first..last)
+    } else {
+        let end = tail_end?;
+        let start = tail.iter().zip(rest).position(|(a, b)| a != b)?;
+        Some(tail_at + start..end)
+    }
 }
 
 /// Surface operations used by the two-ink theme. Coordinates passed to the
@@ -220,30 +275,19 @@ impl<'a, S: InkSurface> DirectCanvas<'a, S> {
     }
 
     fn text_spans(&mut self, x: i32, y: i32, spans: [&str; 2], face: MonoFont<'_>, ink: MonoInk) -> i32 {
-        let font = face.0;
-        let mut run = GlyphRun::default();
-        let baseline = i64::from(y) + i64::from(font.ascent());
-        let mut draw = |pen: u64, glyph: &liuli_text::font::ResolvedGlyph| {
-            let (gx, gy, _) = glyph_origin(glyph, i64::from(x) * 4 + pen as i64, baseline);
+        let advance = (face.spans)(&face.font, spans, &mut |dx, dy, glyph| {
             let m = glyph.metrics;
-            let rect = Rect::new(gx, gy, m.width.into(), m.height.into());
+            let rect = Rect::new(x.saturating_add(dx), y.saturating_add(dy), m.width.into(), m.height.into());
             let visible = self.clip.intersect(rect);
             if visible.is_empty() { return; }
             let stride = usize::from(m.width).div_ceil(8);
-            let skip = (visible.left64() - rect.left64()) as usize;
-            let start = (visible.top64() - rect.top64()) as usize * stride;
-            let Ok(()) = font.with_glyph_bytes(m, |bits, _| {
-                let mut rows = bits[start..].chunks_exact(stride);
-                for yy in visible.top64()..visible.bottom64() {
-                    let row = rows.next().unwrap();
-                    self.surface.glyph_row(visible.x, yy as i32, visible.w as usize, row, skip, ink);
-                }
-            });
-        };
-        for text in spans {
-            let Ok(()) = run.visit(&font, FontId::Body16, text, 0, &mut draw);
-        }
-        (i64::from(x) + (run.advance_q2() / 4) as i64).clamp(i32::MIN.into(), i32::MAX.into()) as i32
+            let skip = (visible.x - rect.x) as usize;
+            let start = (visible.y - rect.y) as usize * stride;
+            for (row, bits) in glyph.data[start..].chunks_exact(stride).take(visible.h as usize).enumerate() {
+                self.surface.glyph_row(visible.x, visible.y + row as i32, visible.w as usize, bits, skip, ink);
+            }
+        });
+        x.saturating_add(advance)
     }
 
     /// Draw single-line text within `max_width`, appending `…` or `..` if truncated.
@@ -274,9 +318,9 @@ impl<'a, S: InkSurface> DirectCanvas<'a, S> {
         if face.width(text) <= max_width {
             return self.text_ink(x, y, text, face, ink);
         }
-        let ell = if face.0.lookup_exact('…').is_some() && face.width("…") <= max_width {
+        let ell = if (face.has)(&face.font, '…') && face.width("…") <= max_width {
             "…"
-        } else if face.0.lookup_exact('.').is_some() {
+        } else if (face.has)(&face.font, '.') {
             if face.width("..") <= max_width {
                 ".."
             } else if face.width(".") <= max_width {
@@ -288,10 +332,7 @@ impl<'a, S: InkSurface> DirectCanvas<'a, S> {
             ""
         };
         let ell_w = face.width(ell);
-        let budget_q2 = u64::from(max_width.saturating_sub(ell_w)) * 4;
-        let Ok((prefix_end, _)) = GlyphRun::fitting_prefix(
-            &face.0, FontId::Body16, text, 0, budget_q2,
-        );
+        let (prefix_end, _) = (face.fit)(&face.font, text, max_width.saturating_sub(ell_w));
         let prefix = text.get(..prefix_end).expect("glyph boundary").trim_end_matches([' ', '\t']);
         let clip_r = Rect::new(x, self.clip.y, max_width, self.clip.h);
         self.clipped(clip_r).text_spans(x, y, [prefix, ell], face, ink)

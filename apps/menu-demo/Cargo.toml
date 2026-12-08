@@ -7,6 +7,7 @@ license.workspace = true
 description = "Shared settings page declaration for the Liuli reference displays"
 
 [features]
+motion = ["mono", "liuli-widgets/flow-motion"]
 elevation = ["liuli-widgets/flow-elevation"]
 output-routing = ["liuli/output-routing", "liuli-widgets/output-routing"]
 mono = ["liuli/misc-fixed", "liuli-widgets/mono"]

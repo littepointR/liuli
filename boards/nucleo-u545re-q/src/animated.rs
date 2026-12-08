@@ -3,12 +3,12 @@ use super::{Button, SCREEN};
 use core::ops::{Deref, DerefMut};
 use liuli::prelude::*;
 use liuli::render::mono::MonoFrame;
-use liuli_menu_demo::MonoMenuDemo;
+use liuli_menu_demo::MenuDemo;
 
 pub type Frame = MonoFrame<128, 8>;
 
 pub struct AnimatedDemo {
-    demo: MonoMenuDemo<{ super::HEIGHT as u16 }>,
+    demo: MenuDemo<{ super::HEIGHT as u16 }>,
     button: Button,
 }
 
@@ -16,14 +16,14 @@ impl Default for AnimatedDemo {
     #[inline(never)]
     fn default() -> Self {
         Self {
-            demo: MonoMenuDemo::with_help(SCREEN, "U545 ", const { liuli_menu_demo::ButtonHelp::new(Button::CONFIG) }),
+            demo: MenuDemo::with_help(SCREEN, "U545 ", const { liuli_menu_demo::ButtonHelp::new(Button::CONFIG) }, 1024),
             button: Button::default(),
         }
     }
 }
 
 impl Deref for AnimatedDemo {
-    type Target = MonoMenuDemo<{ super::HEIGHT as u16 }>;
+    type Target = MenuDemo<{ super::HEIGHT as u16 }>;
     fn deref(&self) -> &Self::Target {
         &self.demo
     }
@@ -47,10 +47,6 @@ impl AnimatedDemo {
         }
     }
 
-    #[inline(never)]
-    pub fn frame(&mut self, frame: &mut Frame, now: InstantMs) -> bool {
-        self.demo.frame(frame, now)
-    }
 }
 
 #[cfg(test)]
@@ -87,17 +83,17 @@ mod tests {
         ];
         for (time, event) in frames {
             let now = InstantMs(time);
-            let before = full.level;
+            let before = full.values.level;
             if let Some(raw) = event {
                 routed.input(raw, now);
                 full.input(raw, now);
             }
-            if before != full.level {
+            if before != full.values.level {
                 full.invalidate_values();
             }
             let drawn = routed.frame(&mut screen, now);
             full.frame(&mut expected, now);
-            assert_eq!(routed.level, full.level);
+            assert_eq!(routed.values.level, full.values.level);
             assert_eq!(screen.0, expected.0, "{event:?} at {time}");
             let hash = screen
                 .0
@@ -109,9 +105,9 @@ mod tests {
             std::println!(
                 "menu-oled,{},{time},{event:?},{before},{},{drawn},{hash:016x}",
                 cfg!(feature = "motion"),
-                routed.level
+                routed.values.level
             );
         }
-        assert_eq!(routed.level, 0);
+        assert_eq!(routed.values.level, 0);
     }
 }
