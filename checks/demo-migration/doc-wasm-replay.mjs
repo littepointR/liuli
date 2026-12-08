@@ -8,6 +8,9 @@ import assert from 'node:assert/strict';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const site = process.argv.includes('--site');
+const option = name => process.argv.find(arg => arg.startsWith('--' + name + '='))?.split('=')[1];
+const selected = option('scenes')?.split(',');
+const includes = scene => !selected || selected.includes(scene);
 const results = process.env.LIULI_DOC_REPLAY_RESULTS ?? path.join(path.dirname(fileURLToPath(import.meta.url)), 'results');
 const tableRows = process.env.LIULI_DOC_TABLE_ROWS === '1';
 const artifact = site ? fs.readFileSync(path.join(root,'docs/assets/liuli-wasm.js')) : null;
@@ -85,6 +88,7 @@ const rows = ['scene,profile,width,height,event,value,x,y,time_ms,stage_commands
 const proven = new Set(), restored = new Set();
 for (const [profile,[width,height]] of dims.entries()) {
     for (const [id,scene] of names.entries()) {
+        if (!includes(scene)) continue;
         const [a,c] = modules.map(m => host(m,id,profile,width,height));
         let ms = 0;
         function event(kind, value=0, x=0, y=0, commands=[], inputText='') {
@@ -153,6 +157,9 @@ for (const [profile,[width,height]] of dims.entries()) {
         a.ex.liuli_web_drop(); c.ex.liuli_web_drop();
     }
 }
+if (selected) assert(selected.every(scene => names.includes(scene)), 'unknown scene filter');
+const frames = option('frames');
+if (frames) fs.writeFileSync(frames, rows.join('\n')+'\n');
 if (site) {
     const hash = bytes => createHash('sha256').update(bytes).digest('hex');
     const output = path.join(results,'doc-wasm-artifact.tsv');
@@ -162,10 +169,10 @@ if (site) {
     fs.writeFileSync(output,summary);
     console.log(summary.trim());
 } else {
-    for (const name of ['slider','knob']) assert(restored.has(name),name+' restored in one batch');
-    for (const name of ['knob','slider','spin','transaction']) assert(proven.has(name), name+' has no visible local update');
-    if (tableRows) assert(proven.has('table'), 'table selection must produce a visible local change');
+    for (const name of ['slider','knob'].filter(includes)) assert(restored.has(name),name+' restored in one batch');
+    for (const name of ['knob','slider','spin','transaction'].filter(includes)) assert(proven.has(name), name+' has no visible local update');
+    if (tableRows && includes('table')) assert(proven.has('table'), 'table selection must produce a visible local change');
     const output = path.join(results, 'doc-wasm.csv');
-    fs.writeFileSync(output, rows.join('\n')+'\n');
+    if (!selected) fs.writeFileSync(output, rows.join('\n')+'\n');
     console.log(rows.length-1+' identical RGB565 frames; visible updates without building the page: '+[...proven].join(', '));
 }

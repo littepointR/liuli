@@ -37,7 +37,7 @@ const ARM_SWITCH: Output = Output::toggle(Fields::Armed.source());
 
 标签文字、滑块和进度条数值、静态开关状态、标签和按钮配色有局部提交实现。同一标签的文字和颜色可分别声明，通过 `ui.outputs(key, props, values, &[&TEXT, &COLORS])` 挂载。输出先写入事务，文字容量、换行、度量或命令结构变化时按当前业务模型重建。带动画开关在切换时通过完整提交启动动画。
 
-`tools/build-ui.py` 根据可达声明规划源索引、绑定池与适配器。当前一组源可寻址 32 个字段，设备只为实际输出用到的编号分配源缓存。规划可用 `--plan-only --plan-aux` 查看。完整的设备应用在 `device-ui/src/lib.rs`，同节点多属性、独立逐像素参考及失败重试示例在 `capacity-consumer/tests/complex_outputs.rs`。
+`tools/build-ui.py` 根据可达声明规划源索引、绑定池与适配器。当前一组源可寻址 32 个字段，设备只为实际输出用到的编号分配源缓存。规划可用 `--plan-only --plan-aux` 查看。主机规划器逐页检查产品和固件 `[package.metadata.liuli.limits]` 中声明的节点、深度、文本与控件资源上限，并在生成绘制命令的规划样本上检查命令上限。超限错误列出应用类型、页号、资源名称、所需数和可用数。完整的设备应用在 `device-ui/src/lib.rs`，同节点多属性、独立逐像素参考及失败重试示例在 `capacity-consumer/tests/complex_outputs.rs`。
 
 已有的组合控件可以在所属容器中通过 `ui.bind_output(key, values, &OUTPUT)?` 绑定刚建好的叶节点。组件组合 API 提供对应的 `bind_component!`。例如 Alarms 编辑页声明一个模型字段，同时驱动库里的仪表和数值编辑器。拖动时业务事件只写入一次阈值。
 
@@ -168,7 +168,7 @@ page! { children(ui) {
 }}
 ```
 
-`props:` 提供完整的 `NodeProps` 基础样式，节点内的显式属性覆盖它，输出值最后生效。命名动态页也可用 `NAME!(model(Fields::read));` 接入 `OutputView::model`：业务更新用 `Change::View` 表示结构已变，字段更新只通知订阅控件。需要在保留树和直接单色帧缓冲上共用菜单时，见[菜单 Demo 的 `flow::page!` 声明](../apps/menu-demo/src/lib.rs)。
+`props:` 提供完整的 `NodeProps` 基础样式，节点内的显式属性覆盖它，输出值最后生效。命名动态页也可用 `NAME!(model(Fields::read));` 接入 `OutputView::model`：业务更新用 `Change::View` 表示结构已变，字段更新只通知订阅控件。需要在保留树和直接单色帧缓冲上共用菜单时，见[菜单 Demo 的 `page!` 声明](../apps/menu-demo/src/lib.rs)。
 
 ### 高层 UI 的覆盖范围
 
@@ -390,9 +390,9 @@ const MENU: Menu<'static, Command, 2> = Menu::new(Key(10000), SETTINGS, "Back");
 
 #### 跨屏菜单页面
 
-`liuli-menu-demo` 在 `src/lib.rs` 导出同一棵 `Menu` 和一份 `FlowLayout`。布局按父节点在前的顺序声明稳定键、行、列、标题、进度条、菜单和说明文字。`FlowValues` 按键提供文字、百分比和语义高度。彩屏通过 `PAGE.mount` 使用保留树、自动分栏、命中测试及主题；启用 `flow-elevation` 后根据绑定和主题绘制阴影。菜单的页面转场由 `menu-motion` 和主题共同控制。
+共享菜单在 `apps/menu-demo` 中用一个普通 `page!` 声明列、标题行、亮度、菜单占位和帮助文字。菜单项和预设值存放在只读表中。彩屏宿主提供语言、亮度和当前主题，OLED 使用板包配置的按钮和两块帧缓冲。两个宿主使用相同的标题和进度绑定。菜单占位、标题字体和默认间距仍通过流式布局适配器解析。
 
-单色页式屏幕可组合 `mono` 和 `flow-motion`。`MonoPage` 持有一份有界几何表，按键与旋钮经 `Menu::input` 驱动各菜单的独立导航状态。页状态中的几何容量取 `PAGE.node_count()`，进度动效轨道数取 `PAGE.meters()`。末尾的 MENUS 泛型是菜单槽上限，默认为一，可用 `PAGE.menus()` 按声明预留。纯状态页可把菜单层数和槽数都设为零，用 `draw_content` 绘制。多菜单页按声明顺序传给 `draw_menus`，局部更新时将变更菜单的键传给 `draw_menus_updated`。`needs_frame()` 表示当前有失效内容或未完成的运动。外部数据变化时调用 `invalidate_values()`，下次绘制将按文本和可用空间重新排版。[参考板及占用测量](nucleo-u545re-q.md)
+单色页式屏幕可组合 `mono` 和 `flow-motion`。`PageState` 持有一份有界几何表，按键与旋钮经 `Menu::input` 驱动各菜单的独立导航状态。页状态中的几何容量取 `PAGE.node_count()`，进度动效轨道数取 `PAGE.count(NodeKind::ProgressBar)`。末尾的 MENUS 泛型是菜单槽上限，默认为一，可用 `PAGE.count(NodeKind::Custom)` 按声明预留。纯状态页可把菜单层数和槽数都设为零，用 `draw_content` 绘制。多菜单页按声明顺序传给 `draw_menus`，局部更新时将模型的变更字段掩码交给 `draw_outputs`，页面声明负责定位标题、进度条和可见菜单行。`needs_frame()` 表示当前有失效内容或未完成的运动。外部数据变化时调用 `invalidate_values()`，下次绘制将按文本和可用空间重新排版。[参考板及占用测量](nucleo-u545re-q.md)
 
 ### 控件布局与部件样式
 

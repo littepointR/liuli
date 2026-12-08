@@ -139,8 +139,19 @@ def build_images(app, feature, plan_args, target_dir, offline, machine=DEFAULT_M
             target_dir / target / "release" / BINARY)
 
 
+def compare_checkpoints(previous, current, name):
+    if previous["trace_sha256"] != current["trace_sha256"]:
+        raise ValueError(f"{name}: raw input changed")
+    if len(previous["frames"]) != len(current["frames"]):
+        raise ValueError(f"{name}: checkpoint count changed")
+    for old, new in zip(previous["frames"], current["frames"], strict=True):
+        for field in ("name", "ms", "size", "format", "visible_keys", "page", "focus", "scroll", "sha256"):
+            if old[field] != new[field]:
+                raise ValueError(f"{name}/{new['name']}: {field} differs")
+
+
 def read_frames(data):
-    if len(data) < 13 or data[:4] != b"LQF2":
+    if len(data) < 13 or data[:4] != b"LQF3":
         raise ValueError("missing or truncated board frame stream")
     w, h, mono = struct.unpack_from("<IIB", data, 4)
     size = w * h // 8 if mono else 2 * w * h
@@ -160,13 +171,25 @@ def read_frames(data):
         offset += 8
         key_count, = struct.unpack_from("<H", data, offset)
         offset += 2
-        keys = struct.unpack_from(f"<{key_count}I", data, offset)
+        keys = list(struct.unpack_from(f"<{key_count}I", data, offset))
         offset += 4 * key_count
+        page, has_focus = struct.unpack_from("<BB", data, offset)
+        offset += 2
+        if has_focus > 1:
+            raise ValueError(f"invalid focus flag at {name}")
+        focus = None
+        if has_focus:
+            focus, = struct.unpack_from("<I", data, offset)
+            offset += 4
+        scroll_count, = struct.unpack_from("<H", data, offset)
+        offset += 2
+        scroll = [list(struct.unpack_from("<Ii", data, offset + 8 * i)) for i in range(scroll_count)]
+        offset += 8 * scroll_count
         frame = data[offset:offset+size]
         if len(frame) != size:
             raise ValueError(f"truncated frame {name}")
         offset += size
-        yield name, ms, w, h, mono, keys, frame
+        yield name, ms, w, h, mono, keys, dict(page=page, focus=focus, scroll=sorted(scroll)), frame
     if not seen:
         raise ValueError("empty capture")
 
@@ -324,11 +347,11 @@ def run_demo(qemu, demo, trace, binaries, out_dir, expected_changes, machine=DEF
     if len(native_frames) != len(frames):
         raise RuntimeError("host/board checkpoint counts differ")
     for record, ref in zip(frames, native_frames):
-        name, ms, w, h, mono, keys, pixels = record
-        if record[:6] != ref[:6]:
+        name, ms, w, h, mono, keys, state, pixels = record
+        if record[:-1] != ref[:-1]:
             raise RuntimeError(f"{demo}: host and board checkpoint headers differ")
-        if pixels != ref[6]:
-            bad = next(i for i, (a, b) in enumerate(zip(pixels, ref[6])) if a != b)
+        if pixels != ref[-1]:
+            bad = next(i for i, (a, b) in enumerate(zip(pixels, ref[-1])) if a != b)
             raise RuntimeError(f"{demo}/{name}: first host/board mismatch at framebuffer byte {bad}")
         if expected_changes:
             for key in expected_visible.get(name, ()):
@@ -344,7 +367,7 @@ def run_demo(qemu, demo, trace, binaries, out_dir, expected_changes, machine=DEF
         if raw:
             (out_dir / (name + ".raw")).write_bytes(pixels)
         out.append(dict(name=name, ms=ms, size=[w, h], format="ssd1306-pages" if mono else "rgb565le",
-                        pixels=w*h, visible_keys=keys, sha256=hashlib.sha256(pixels).hexdigest()))
+                        pixels=w*h, visible_keys=keys, **state, sha256=hashlib.sha256(pixels).hexdigest()))
         if FIRMWARE_BOARDS[machine].dma:
             transfers, copied = dma[len(out) - 1]
             out[-1].update(dma_transfers=transfers, dma_pixels=copied)

@@ -2,6 +2,10 @@
 
 这个独立消费者直接实例化 LVGL、Mono 和独立主题应用。每个场景启动两个引擎，送入相同的原始按键、指针、文本和定时输入。对照引擎关闭局部提交，继续用原应用声明创建完整页面。观察器统计自适应页面实际调用的 `App::resolve_layout` 和 `App::paint_model`。每一帧还比较两边完整命令序列，以及每一个 RGB565 像素。库内的普通控件 painter 不计入 `routed_model_paint_keys`。
 
+CSV 的 `messages` 按实际调用顺序记录送进 `App::update` 的业务消息，包括键和值。`model` 记录该场景操作的公开业务字段，`page`、`focus` 和 `scroll` 分别记录当前页、焦点和按键排序的滚动偏移。每个检查点同时核对局部更新与完整重建的这些结果。
+
+将同一版检查程序用于新旧源码，分别保存输出后，运行 `python3 checks/demo-migration/compare-replay.py before.csv after.csv`。同一命令也可以对比两个 Web 构建产生的 `doc-wasm.csv`。
+
 从仓库根运行两个配置可以复现 16 个场景、302 帧的记录。两个配置均允许 32 个源和 32 个绑定，分别打开 8 个动画槽和关闭动画槽。[原始输入、调用计数与逐帧结果](../results/apps-input.csv)
 
 ```sh

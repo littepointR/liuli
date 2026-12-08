@@ -182,6 +182,15 @@ pub const DEFAULT_BAND_HEIGHT: usize = 8;
 
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
 pub enum BuildError {
+    /// A declared board ceiling is smaller than a reachable page's demand.
+    #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
+    PageCapacity {
+        app: &'static str,
+        page: u8,
+        resource: &'static str,
+        required: usize,
+        available: usize,
+    },
     ItemLimit,
     CustomChildren,
     Nodes,

@@ -256,12 +256,13 @@ pub fn no_line_end(ch: char) -> bool {
 #[inline]
 pub fn line_align_offset(align: TextAlign, rtl: bool, max_width: u32, line_w: u32) -> i32 {
     let slack = max_width.saturating_sub(line_w);
-    match align {
-        TextAlign::Center => (slack / 2) as i32,
-        TextAlign::Start if rtl => slack as i32,
-        TextAlign::End if !rtl => slack as i32,
+    let offset = match align {
+        TextAlign::Center => slack / 2,
+        TextAlign::Start if rtl => slack,
+        TextAlign::End if !rtl => slack,
         _ => 0,
-    }
+    };
+    offset.min(i32::MAX as u32) as i32
 }
 
 #[inline]
@@ -307,15 +308,65 @@ fn step_pen_q2<P: FontProvider>(
     Ok((gx, gx.saturating_add(g_adv)))
 }
 
-#[inline]
-fn emit_glyph_provider(
-    res: &ResolvedGlyph,
-    pen_x_q2: i64,
-    baseline: i64,
-    line: u16,
-    ink: &mut Rect,
-    on_event: &mut impl FnMut(ProviderLayoutEvent),
-) {
+/// Position consecutive glyphs in one line, including fractional advances
+/// and kerning. It can feed a retained text command or a pixel surface.
+#[derive(Default)]
+pub struct GlyphRun {
+    pen: u64,
+    last_x: u64,
+    last: Option<char>,
+}
+
+impl GlyphRun {
+    pub fn advance_q2(&self) -> u64 { self.pen }
+
+    fn place<P: FontProvider>(
+        &mut self, fonts: &P, slot: FontId, ch: char, glyph: &ResolvedGlyph, spacing: i8,
+    ) -> Result<u64, P::Error> {
+        let (x, end) = step_pen_q2(fonts, slot, self.pen, self.last_x, self.last, ch, glyph, spacing)?;
+        self.last_x = x;
+        self.last = Some(ch);
+        self.pen = end;
+        Ok(x)
+    }
+
+    /// Consume a character and return its origin and resolved glyph.
+    pub fn push<P: FontProvider>(
+        &mut self, fonts: &P, slot: FontId, ch: char, spacing: i8,
+    ) -> Result<(u64, ResolvedGlyph), P::Error> {
+        let glyph = fonts.resolve_char(slot, ch)?;
+        Ok((self.place(fonts, slot, ch, &glyph, spacing)?, glyph))
+    }
+
+    /// Byte boundary and advance of the longest complete prefix within the budget.
+    pub fn fitting_prefix<P: FontProvider>(
+        fonts: &P, slot: FontId, text: &str, spacing: i8, budget_q2: u64,
+    ) -> Result<(usize, u64), P::Error> {
+        let mut run = Self::default();
+        for (index, ch) in text.char_indices() {
+            let before = run.pen;
+            let (_, glyph) = run.push(fonts, slot, ch, spacing)?;
+            if run.pen > budget_q2 && (index == 0 || !is_combining_mark(ch, glyph_raw_adv_q2(&glyph))) {
+                return Ok((index, before));
+            }
+        }
+        Ok((text.len(), run.pen))
+    }
+
+    pub fn visit<P: FontProvider>(
+        &mut self, fonts: &P, slot: FontId, text: &str, spacing: i8,
+        mut glyph: impl FnMut(u64, &ResolvedGlyph),
+    ) -> Result<(), P::Error> {
+        for ch in text.chars() {
+            let (x, resolved) = self.push(fonts, slot, ch, spacing)?;
+            glyph(x, &resolved);
+        }
+        Ok(())
+    }
+}
+
+/// The bitmap origin and subpixel phase for a positioned glyph.
+pub fn glyph_origin(res: &ResolvedGlyph, pen_x_q2: i64, baseline: i64) -> (i32, i32, u8) {
     let (px, phase) = if res.info.phases <= 1 {
         if res.info.advance_q2 {
             ((pen_x_q2 + 2) >> 2, 0)
@@ -329,6 +380,19 @@ fn emit_glyph_provider(
     };
     let gx = clamp_i64_to_i32(px + i64::from(res.metrics.bearing_x));
     let gy = clamp_i64_to_i32(baseline - i64::from(res.metrics.bearing_y));
+    (gx, gy, phase)
+}
+
+#[inline]
+fn emit_glyph_provider(
+    res: &ResolvedGlyph,
+    pen_x_q2: i64,
+    baseline: i64,
+    line: u16,
+    ink: &mut Rect,
+    on_event: &mut impl FnMut(ProviderLayoutEvent),
+) {
+    let (gx, gy, phase) = glyph_origin(res, pen_x_q2, baseline);
     let g_rect = Rect::new(
         gx,
         gy,
@@ -485,33 +549,12 @@ fn measure_segment_capped_q2<P: FontProvider>(
     cap_q2: Option<u64>,
     letter_spacing: i8,
 ) -> Result<(u64, Option<char>), P::Error> {
-    let mut pen_q2 = 0u64;
-    let mut prev_x_q2 = 0u64;
-    let mut prev: Option<char> = None;
-    let mut idx = start;
-    while idx < end {
-        let ch = next_char(text, &mut idx);
-        let res = provider.resolve_char(slot, ch)?;
-        let (gx, next_pen) = step_pen_q2(
-            provider,
-            slot,
-            pen_q2,
-            prev_x_q2,
-            prev,
-            ch,
-            &res,
-            letter_spacing,
-        )?;
-        pen_q2 = next_pen;
-        prev_x_q2 = gx;
-        prev = Some(ch);
-        if let Some(limit) = cap_q2
-            && pen_q2 > limit
-        {
-            break;
-        }
+    let mut run = GlyphRun::default();
+    for ch in text[start..end].chars() {
+        run.push(provider, slot, ch, letter_spacing)?;
+        if cap_q2.is_some_and(|limit| run.pen > limit) { break; }
     }
-    Ok((pen_q2, prev))
+    Ok((run.pen, run.last))
 }
 
 fn measure_segment_q2<P: FontProvider>(
@@ -569,93 +612,20 @@ fn emit_span<P: FontProvider>(
     ink: &mut Rect,
     on_event: &mut impl FnMut(ProviderLayoutEvent),
 ) -> Result<(), P::Error> {
-    let slack_px = max_width.saturating_sub(line_px);
-    let align_x: i64 = match align {
-        TextAlign::Start => 0,
-        TextAlign::Center => i64::from(slack_px / 2),
-        TextAlign::End => i64::from(slack_px),
-    };
+    let align_x = i64::from(line_align_offset(align, false, max_width, line_px));
     let align_x_q2 = align_x * 4;
-    let mut pen_q2 = 0u64;
-    let mut prev_x_q2 = 0u64;
-    let mut cur = prefix_start;
-    let mut prev_emit: Option<char> = None;
-    while cur < prefix_end {
-        let ch = next_char(text, &mut cur);
-        let res = provider.resolve_char(slot, ch)?;
-        let (gx, next_pen) = step_pen_q2(
-            provider,
-            slot,
-            pen_q2,
-            prev_x_q2,
-            prev_emit,
-            ch,
-            &res,
-            letter_spacing,
-        )?;
-        emit_glyph_provider(
-            &res,
-            align_x_q2 + gx as i64,
-            baseline,
-            line_idx,
-            ink,
-            on_event,
-        );
-        pen_q2 = next_pen;
-        prev_x_q2 = gx;
-        prev_emit = Some(ch);
-    }
+    let mut run = GlyphRun::default();
+    let mut emit = |x: u64, glyph: &ResolvedGlyph| {
+        emit_glyph_provider(glyph, align_x_q2 + x as i64, baseline, line_idx, ink, on_event)
+    };
+    run.visit(provider, slot, &text[prefix_start..prefix_end], letter_spacing, &mut emit)?;
     if let Some(ell) = ellipsis {
         for _ in 0..ell.count {
-            let (gx, next_pen) = step_pen_q2(
-                provider,
-                slot,
-                pen_q2,
-                prev_x_q2,
-                prev_emit,
-                ell.char_ch,
-                &ell.glyph,
-                letter_spacing,
-            )?;
-            emit_glyph_provider(
-                &ell.glyph,
-                align_x_q2 + gx as i64,
-                baseline,
-                line_idx,
-                ink,
-                on_event,
-            );
-            pen_q2 = next_pen;
-            prev_x_q2 = gx;
-            prev_emit = Some(ell.char_ch);
+            let x = run.place(provider, slot, ell.char_ch, &ell.glyph, letter_spacing)?;
+            emit(x, &ell.glyph);
         }
     }
-    let mut scur = suffix_start;
-    while scur < suffix_end {
-        let ch = next_char(text, &mut scur);
-        let res = provider.resolve_char(slot, ch)?;
-        let (gx, next_pen) = step_pen_q2(
-            provider,
-            slot,
-            pen_q2,
-            prev_x_q2,
-            prev_emit,
-            ch,
-            &res,
-            letter_spacing,
-        )?;
-        emit_glyph_provider(
-            &res,
-            align_x_q2 + gx as i64,
-            baseline,
-            line_idx,
-            ink,
-            on_event,
-        );
-        pen_q2 = next_pen;
-        prev_x_q2 = gx;
-        prev_emit = Some(ch);
-    }
+    run.visit(provider, slot, &text[suffix_start..suffix_end], letter_spacing, emit)?;
     if line_px > 0 || ellipsis.is_some() {
         on_event(ProviderLayoutEvent::Line(LineDecor {
             line: line_idx,
@@ -1031,39 +1001,9 @@ impl<'t, 'p, P: FontProvider> LineScanner<'t, 'p, P> {
         budget_q2: u64,
         trim_open_punct: bool,
     ) -> Result<(usize, u64), P::Error> {
-        let mut span_end = 0usize;
-        let mut pen_q2 = 0u64;
-        let mut prev_x_q2 = 0u64;
-        let mut prev: Option<char> = None;
-        let mut has_ch = false;
-        while span_end < slice.len() {
-            let saved = span_end;
-            let ch = next_char(slice, &mut span_end);
-            let res = self.provider.resolve_char(self.slot, ch)?;
-            let comb = is_combining_mark(ch, glyph_raw_adv_q2(&res));
-            let (gx, next_pen) = step_pen_q2(
-                self.provider,
-                self.slot,
-                pen_q2,
-                prev_x_q2,
-                prev,
-                ch,
-                &res,
-                self.letter_spacing,
-            )?;
-            if has_ch && !comb && next_pen > budget_q2 {
-                span_end = saved;
-                break;
-            }
-            if !has_ch && next_pen > budget_q2 {
-                span_end = saved;
-                break;
-            }
-            has_ch = true;
-            prev_x_q2 = gx;
-            pen_q2 = next_pen;
-            prev = Some(ch);
-        }
+        let (span_end, pen_q2) = GlyphRun::fitting_prefix(
+            self.provider, self.slot, slice, self.letter_spacing, budget_q2,
+        )?;
         let trimmed = trim_end_for_ellipsis(&slice[..span_end], trim_open_punct);
         if trimmed < span_end {
             let (t_adv, _, _) = measure_segment_q2(

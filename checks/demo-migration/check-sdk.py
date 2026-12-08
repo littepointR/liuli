@@ -27,7 +27,7 @@ def prepare():
     cache = CACHE / "pack"
     env = dict(os.environ, CARGO_TARGET_DIR=str(cache))
     run(["cargo", "package", "--workspace", "--no-verify", "--allow-dirty", "--locked", "--offline"], ROOT, env)
-    stage = Path(tempfile.mkdtemp(dir=CACHE, prefix="sdk-"))
+    stage = Path(tempfile.mkdtemp(prefix="liuli-sdk-")).resolve()
     vendor = stage / "vendor"
     run(["cargo", "vendor", "--locked", "--offline", "--versioned-dirs", vendor], ROOT)
     unpack = runpy.run_path(str(ROOT / "checks/package-sdk.py"))["unpack_crate"]

@@ -383,6 +383,38 @@ impl<'a> Lf4Font<'a> {
         })
     }
 
+    /// Remove the redundant index of a validated, dense built-in A1 strike at
+    /// compile time. LF4 files read from storage keep their original format.
+    #[cfg(feature = "misc-fixed")]
+    pub(crate) const fn pack_cells<const B: usize>(&self) -> [u8; B] {
+        let head = LF4_V2_HEADER_SIZE + LF4_COMPACT_ENTRY_SIZE;
+        assert!(self.table_offset as usize == LF4_V2_HEADER_SIZE && self.compact_index());
+        assert!(matches!(self.format(), GlyphFormat::A1) && matches!(self.encoding(), GlyphEncoding::Raw));
+        assert!(self.subpixel_phases() == 1 && !self.has_kerning());
+        assert!(self.ascii_lo == 0 && self.ascii_hi + 1 == self.count && self.flags & FN_ASCII_DENSE != 0);
+        assert!(read_u16(self.bytes, 14) == self.ascii_hi);
+        let cell = self.entry_at(0);
+        let stride = (cell.width as u32).div_ceil(8) * cell.height as u32;
+        let mut i = 0;
+        while i < self.count as usize {
+            let g = self.entry_at(i);
+            assert!(g.advance == cell.advance && g.bearing_x == cell.bearing_x && g.bearing_y == cell.bearing_y);
+            assert!(g.width == cell.width && g.height == cell.height && g.data_offset == i as u32 * stride);
+            i += 1;
+        }
+        let mut packed = [0; B];
+        let (header, pixels) = packed.split_at_mut(head);
+        header.copy_from_slice(self.bytes.split_at(head).0);
+        pixels.copy_from_slice(self.bytes.split_at(self.bitmap_offset as usize).1);
+        packed
+    }
+
+    #[cfg(feature = "misc-fixed")]
+    pub(crate) const fn with_cell_index(self, packed: &'a [u8]) -> Self {
+        Self { bytes: packed, table_offset: 0,
+            bitmap_offset: (LF4_V2_HEADER_SIZE + LF4_COMPACT_ENTRY_SIZE) as u32, ..self }
+    }
+
     #[inline]
     pub const fn version(&self) -> u16 {
         if (self.flags & FN_V2) != 0 {
@@ -467,6 +499,21 @@ impl<'a> Lf4Font<'a> {
         self.count
     }
 
+    /// Common advance of all glyphs, including the fallback. A bitmap display
+    /// can determine this once while its face is being constructed in flash.
+    pub const fn uniform_advance(&self) -> Option<u16> {
+        let advance = self.entry_at(0).advance;
+        if self.table_offset == 0 { return Some(advance); }
+        let mut i = 1;
+        while i < self.count as usize {
+            if self.entry_at(i).advance != advance {
+                return None;
+            }
+            i += 1;
+        }
+        Some(advance)
+    }
+
     #[inline]
     pub const fn overhang_px(&self) -> u32 {
         self.overhang_px
@@ -498,67 +545,52 @@ impl<'a> Lf4Font<'a> {
         0
     }
 
+    const fn index_stride(&self) -> usize {
+        if self.compact_index() { LF4_COMPACT_ENTRY_SIZE } else { LF4_ENTRY_SIZE }
+    }
+
+    const fn entry_at(&self, i: usize) -> GlyphMetrics {
+        if self.table_offset == 0 { self.cell_at(i) } else {
+            read_entry_mode(self.bytes, self.table_offset as usize + i * self.index_stride(), self.compact_index())
+        }
+    }
+
+    const fn cell_at(&self, i: usize) -> GlyphMetrics {
+        let mut entry = read_compact_entry(self.bytes, LF4_V2_HEADER_SIZE);
+        entry.unicode = if i == self.ascii_hi as usize { self.max_unicode } else {
+            self.ascii_first as u32 + i as u32
+        };
+        entry.data_offset = i as u32 * entry.height as u32 * (entry.width as u32).div_ceil(8);
+        entry
+    }
+
     pub fn lookup_exact_entry(&self, ch: char) -> Option<GlyphMetrics> {
         let target = ch as u32;
-        if target > self.max_unicode {
-            return None;
+        if target > self.max_unicode { return None; }
+        if (0x20..=0x7e).contains(&target) && self.flags & FN_ASCII_DENSE != 0 {
+            let i = target.checked_sub(u32::from(self.ascii_first))?;
+            return (i < u32::from(self.ascii_hi - self.ascii_lo))
+                .then(|| self.entry_at(self.ascii_lo as usize + i as usize));
         }
-        let compact = self.compact_index();
-        let table_offset = self.table_offset as usize;
-        let entry_size = if compact {
-            LF4_COMPACT_ENTRY_SIZE
-        } else {
-            LF4_ENTRY_SIZE
-        };
-        if (0x20..=0x7E).contains(&target) {
-            if (self.flags & FN_ASCII_DENSE) != 0 {
-                let first = u32::from(self.ascii_first);
-                let last = first + u32::from(self.ascii_hi - self.ascii_lo) - 1;
-                if target >= first && target <= last {
-                    let idx = self.ascii_lo as usize + (target - first) as usize;
-                    return Some(read_entry_mode(
-                        self.bytes,
-                        table_offset + idx * entry_size,
-                        compact,
-                    ));
-                }
-                return None;
-            }
-            if self.ascii_hi > self.ascii_lo {
-                let mut lo = self.ascii_lo as usize;
-                let mut hi = self.ascii_hi as usize;
-                while lo < hi {
-                    let mid = lo + (hi - lo) / 2;
-                    let off = table_offset + mid * entry_size;
-                    let code = peek_unicode(self.bytes, off);
-                    if code < target {
-                        lo = mid + 1;
-                    } else if code > target {
-                        hi = mid;
-                    } else {
-                        return Some(read_entry_mode(self.bytes, off, compact));
-                    }
-                }
-                return None;
-            }
+        if self.table_offset == 0 {
+            return (target == self.max_unicode).then(|| self.cell_at(self.ascii_hi as usize));
         }
-        let (mut lo, mut hi) = if target > 0x7E && self.ascii_hi > self.ascii_lo {
+        let (mut lo, mut hi) = if target > 0x7e && self.ascii_hi > self.ascii_lo {
             (self.ascii_hi as usize, self.count as usize)
-        } else if target < 0x20 && self.ascii_lo < self.count {
-            (0usize, self.ascii_lo as usize)
+        } else if target < 0x20 {
+            (0, self.ascii_lo as usize)
+        } else if self.ascii_hi > self.ascii_lo {
+            (self.ascii_lo as usize, self.ascii_hi as usize)
         } else {
-            (0usize, self.count as usize)
+            (0, self.count as usize)
         };
         while lo < hi {
             let mid = lo + (hi - lo) / 2;
-            let off = table_offset + mid * entry_size;
-            let code = peek_unicode(self.bytes, off);
-            if code < target {
-                lo = mid + 1;
-            } else if code > target {
-                hi = mid;
-            } else {
-                return Some(read_entry_mode(self.bytes, off, compact));
+            let off = self.table_offset as usize + mid * self.index_stride();
+            match peek_unicode(self.bytes, off).cmp(&target) {
+                core::cmp::Ordering::Less => lo = mid + 1,
+                core::cmp::Ordering::Greater => hi = mid,
+                core::cmp::Ordering::Equal => return Some(self.entry_at(mid)),
             }
         }
         None
@@ -570,22 +602,7 @@ impl<'a> Lf4Font<'a> {
     }
 
     pub(crate) fn fallback_glyph(&self) -> GlyphBitmap<'a> {
-        let compact = self.compact_index();
-        let entry_size = if compact {
-            LF4_COMPACT_ENTRY_SIZE
-        } else {
-            LF4_ENTRY_SIZE
-        };
-        let fallback_index = match self.bytes.get(14..16) {
-            Some(&[b0, b1]) => u16::from_le_bytes([b0, b1]) as usize,
-            _ => 0,
-        };
-        let fb_entry = read_entry_mode(
-            self.bytes,
-            (self.table_offset as usize) + fallback_index * entry_size,
-            compact,
-        );
-        self.glyph_at(fb_entry)
+        self.glyph_at(self.entry_at(read_u16(self.bytes, 14) as usize))
     }
 
     pub fn lookup_or_fallback(&self, ch: char) -> (GlyphBitmap<'a>, bool) {
@@ -818,17 +835,7 @@ impl FontFace for Lf4Font<'_> {
 
     #[inline(always)]
     fn fallback_metrics(&self) -> Result<GlyphMetrics, Self::Error> {
-        let fb = read_u16(self.bytes, 14) as usize;
-        let entry_size = if self.compact_index() {
-            LF4_COMPACT_ENTRY_SIZE
-        } else {
-            LF4_ENTRY_SIZE
-        };
-        Ok(read_entry_mode(
-            self.bytes,
-            (self.table_offset as usize) + fb * entry_size,
-            self.compact_index(),
-        ))
+        Ok(self.entry_at(read_u16(self.bytes, 14) as usize))
     }
 
     #[inline(always)]
@@ -1469,40 +1476,38 @@ const fn peek_unicode(bytes: &[u8], off: usize) -> u32 {
 
 #[inline]
 pub(crate) const fn read_entry(bytes: &[u8], off: usize) -> GlyphMetrics {
-    if off + LF4_ENTRY_SIZE > bytes.len() {
-        return ZERO_METRICS;
-    }
+    let Some((_, tail)) = bytes.split_at_checked(off) else { return ZERO_METRICS; };
+    let Some(bytes) = tail.first_chunk::<LF4_ENTRY_SIZE>() else { return ZERO_METRICS; };
     GlyphMetrics {
-        unicode: u32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]),
-        advance: u16::from_le_bytes([bytes[off + 4], bytes[off + 5]]),
-        bearing_x: i16::from_le_bytes([bytes[off + 6], bytes[off + 7]]),
-        bearing_y: i16::from_le_bytes([bytes[off + 8], bytes[off + 9]]),
-        width: u16::from_le_bytes([bytes[off + 10], bytes[off + 11]]),
-        height: u16::from_le_bytes([bytes[off + 12], bytes[off + 13]]),
+        unicode: u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]),
+        advance: u16::from_le_bytes([bytes[4], bytes[5]]),
+        bearing_x: i16::from_le_bytes([bytes[6], bytes[7]]),
+        bearing_y: i16::from_le_bytes([bytes[8], bytes[9]]),
+        width: u16::from_le_bytes([bytes[10], bytes[11]]),
+        height: u16::from_le_bytes([bytes[12], bytes[13]]),
         data_offset: u32::from_le_bytes([
-            bytes[off + 16],
-            bytes[off + 17],
-            bytes[off + 18],
-            bytes[off + 19],
+            bytes[16],
+            bytes[17],
+            bytes[18],
+            bytes[19],
         ]),
     }
 }
 
 #[inline]
 pub(crate) const fn read_compact_entry(bytes: &[u8], off: usize) -> GlyphMetrics {
-    if off + LF4_COMPACT_ENTRY_SIZE > bytes.len() {
-        return ZERO_METRICS;
-    }
-    let data_offset = (bytes[off + 9] as u32)
-        | ((bytes[off + 10] as u32) << 8)
-        | ((bytes[off + 11] as u32) << 16);
+    let Some((_, tail)) = bytes.split_at_checked(off) else { return ZERO_METRICS; };
+    let Some(bytes) = tail.first_chunk::<LF4_COMPACT_ENTRY_SIZE>() else { return ZERO_METRICS; };
+    let data_offset = (bytes[9] as u32)
+        | ((bytes[10] as u32) << 8)
+        | ((bytes[11] as u32) << 16);
     GlyphMetrics {
-        unicode: u32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]),
-        advance: bytes[off + 4] as u16,
-        bearing_x: (bytes[off + 5] as i8) as i16,
-        bearing_y: (bytes[off + 6] as i8) as i16,
-        width: bytes[off + 7] as u16,
-        height: bytes[off + 8] as u16,
+        unicode: u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]),
+        advance: bytes[4] as u16,
+        bearing_x: (bytes[5] as i8) as i16,
+        bearing_y: (bytes[6] as i8) as i16,
+        width: bytes[7] as u16,
+        height: bytes[8] as u16,
         data_offset,
     }
 }

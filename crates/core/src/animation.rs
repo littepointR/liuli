@@ -801,6 +801,25 @@ fn release_detent_slice(
     best_i
 }
 
+// One spring integration step converts milliseconds to seconds. Divide the
+// signed Q8 product exactly with 32-bit operations on small targets.
+#[inline]
+fn per_second(product: i64) -> i64 {
+    #[cfg(any(target_pointer_width = "32", test))]
+    {
+        let value = product.unsigned_abs();
+        let high = (value >> 32) as u32;
+        let low = value as u32;
+        let middle = ((high % 1000) << 16) | (low >> 16);
+        let last = ((middle % 1000) << 16) | (low & 0xffff);
+        let quotient = ((u64::from(high / 1000) << 32)
+            | (u64::from(middle / 1000) << 16) | u64::from(last / 1000)) as i64;
+        if product < 0 { -quotient } else { quotient }
+    }
+    #[cfg(not(any(target_pointer_width = "32", test)))]
+    { product / 1000 }
+}
+
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn advance_detent_slice(
@@ -832,8 +851,8 @@ fn advance_detent_slice(
         rem -= step as u64;
         let disp = p - target_q8;
         let accel = -stiffness * disp - damping * v;
-        v += accel * step / 1000;
-        p += v * step / 1000;
+        v += per_second(accel * step);
+        p += per_second(v * step);
     }
 
     if (p - target_q8).abs() <= i64::from(config.settle_pos_q8)
@@ -1029,6 +1048,14 @@ impl<const N: usize> Animation for SpringDetents<N> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn millisecond_scaling_preserves_wide_signed_products() {
+        for value in [i64::MIN, i64::MAX, i64::from(i32::MIN), 999, 1000, -1001,
+            0x3e8_ffff_0042, -0x3e8_ffff_0042] {
+            assert_eq!(super::per_second(value), value / 1000);
+        }
+    }
+
     use super::*;
     use crate::{
         effects::PressDepth,

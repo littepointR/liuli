@@ -4,8 +4,8 @@ use liuli::prelude::*;
 use liuli::render::mono::{MonoFont, MonoFrame};
 use liuli::text::misc_fixed::{bold_8x13, medium_6x10};
 use liuli_sim::screen::MemoryScreen;
-use liuli_widgets::flow::mono::{MonoPage, MonoStyle};
-use liuli_widgets::flow::{Control, FlowItem, FlowLayout, FlowValues};
+use liuli_widgets::page::{PageState, InkStyle};
+use liuli_widgets::page::{PageBody, PageValues};
 use liuli_widgets::{Menu, MenuItem, *};
 
 fn mono_fonts() -> FontSet<'static> {
@@ -228,17 +228,19 @@ fn checkbox_and_monopage_text_are_vertically_centered() {
         "checkbox text top={top_pad}, bot={bot_pad}"
     );
 
-    // MonoPage row centering: row_height=13, body=6x10 (2px descender reserve) -> >=2px clearance and <=2px cap-only delta.
+    // PageState row centering: row_height=13, body=6x10 (2px descender reserve) -> >=2px clearance and <=2px cap-only delta.
     static ITEMS: [MenuItem<'static, u8>; 2] = [
         MenuItem::action(1, "LEVEL", 1),
         MenuItem::action(2, "DISPLAY", 2),
     ];
-    static PAGE: FlowLayout<2> = FlowLayout::new([
-        FlowItem::new(0, Key(90), Control::Column),
-        FlowItem::new(0, Key(1), Control::Menu),
-    ]);
+    page! { page DECLARATION {
+        Column(Key(90)) {
+            Custom(Key(1)) {}
+        }
+    } }
+    static PAGE: PageBody = DECLARATION.body();
     struct V;
-    impl FlowValues for V {
+    impl PageValues for V {
         fn text(&self, _: Key) -> &str {
             ""
         }
@@ -246,9 +248,9 @@ fn checkbox_and_monopage_text_are_vertically_centered() {
             0
         }
     }
-    let mut mp: MonoPage<'static, 2, 2, 0> = MonoPage::new(
+    let mut mp: PageState<'static, 2, 2, 0> = PageState::new(
         &PAGE,
-        MonoStyle {
+        &const { InkStyle {
             title: MonoFont::new(bold_8x13()).unwrap(),
             body: MonoFont::new(medium_6x10()).unwrap(),
             inset: 0,
@@ -256,7 +258,7 @@ fn checkbox_and_monopage_text_are_vertically_centered() {
             row_height: 13,
             meter_height: 6,
             title_leading: 1,
-        },
+        } },
         Rect::new(0, 0, 128, 64),
     );
     #[cfg(feature = "flow-motion")]
@@ -275,7 +277,7 @@ fn checkbox_and_monopage_text_are_vertically_centered() {
     let mp_bot = 12 - *r_lit.last().expect("row 1 ink");
     assert!(
         mp_top >= 2 && mp_bot >= 2 && (mp_top as i32 - mp_bot as i32).abs() <= 2,
-        "MonoPage row 1 ink must keep >=2px margins and <=2px descender reserve delta (top={mp_top}, bot={mp_bot})"
+        "PageState row 1 ink must keep >=2px margins and <=2px descender reserve delta (top={mp_top}, bot={mp_bot})"
     );
 }
 
@@ -701,23 +703,27 @@ fn mono_circles_and_dials_match_bit_for_bit_across_oled_and_st7565() {
 }
 
 #[test]
-fn direct_flow_reads_only_changed_fields_until_a_label_changes_width() {
+fn a_column_label_reuses_its_full_width_when_the_text_grows_or_shrinks() {
     use core::cell::Cell;
-    static PAGE: FlowLayout<5> = liuli_widgets::flow::page! {
+    const LEVEL: Source<i16> = Source::new(2);
+    const PERCENT: Output = Output::progress(LEVEL);
+    const TEXT: Output = text_output!([value = LEVEL], "{}%", value);
+    page! { page STATUS {
         Column(Key(1)) {
-            Title(Key(2)) {}
-            ProgressBar(Key(3)) {}
-            Menu(Key(4)) {}
+            Label(Key(2)) { variant: Title; output: &TEXT; }
+            ProgressBar(Key(3)) { output: &PERCENT; }
+            Custom(Key(4)) {}
             Label(Key(5)) {}
         }
-    };
+    } }
+    static PAGE: PageBody = STATUS.body();
     static ITEMS: [MenuItem<'static, u8>; 1] = [MenuItem::action(1, "Settings", 1)];
     struct Readout<'a> {
         title: &'a str,
         value: u8,
         footer_reads: &'a Cell<usize>,
     }
-    impl FlowValues for Readout<'_> {
+    impl PageValues for Readout<'_> {
         fn text(&self, key: Key) -> &str {
             if key == Key(2) {
                 self.title
@@ -733,9 +739,9 @@ fn direct_flow_reads_only_changed_fields_until_a_label_changes_width() {
         }
     }
     let make_page = || {
-        let mut page: MonoPage<'static, 5, 2, 1> = MonoPage::new(
+        let mut page: PageState<'static, 5, 2, 1> = PageState::new(
             &PAGE,
-            MonoStyle {
+            &const { InkStyle {
                 title: MonoFont::new(bold_8x13()).unwrap(),
                 body: MonoFont::new(medium_6x10()).unwrap(),
                 inset: 2,
@@ -743,7 +749,7 @@ fn direct_flow_reads_only_changed_fields_until_a_label_changes_width() {
                 row_height: 13,
                 meter_height: 6,
                 title_leading: 1,
-            },
+            } },
             Rect::new(0, 0, 128, 64),
         );
         #[cfg(feature = "flow-motion")]
@@ -764,18 +770,18 @@ fn direct_flow_reads_only_changed_fields_until_a_label_changes_width() {
     };
     let mut previous = values("25%", 25);
     local.draw(&mut actual, &previous, menu, InstantMs(0));
-    for (title, value, must_arrange) in [("50%", 50, false), ("100%", 100, true), ("0%", 0, true)] {
+    for (title, value) in [("50%", 50), ("100%", 100), ("0%", 0)] {
         footer_reads.set(0);
         let current = values(title, value);
-        local.draw_updated(
+        local.draw_outputs(
             &mut actual,
             &previous,
             &current,
-            &[Key(2), Key(3)],
-            menu,
+            LEVEL.mask(),
+            &[menu],
             InstantMs(16),
         );
-        assert_eq!(footer_reads.get() != 0, must_arrange);
+        assert_eq!(footer_reads.get(), 0);
         full.invalidate_values();
         full.draw(&mut expected, &current, menu, InstantMs(16));
         assert_eq!(actual.0, expected.0);

@@ -347,9 +347,16 @@ pub enum Message {
     Action(UiAction),
     Pointer(Key, PointerEvent),
 }
+page! {
+    page WIDGET_PAGES(Key(1)) {
+        bg: model.theme().background; dir: model.presentation.locale.direction(); align_cross: Align::Stretch;
+        on_action: |_, action| Some(Message::Action(action));
+        include pages::content(model);
+    }
+}
+
 impl App for WidgetsApp {
     type Model = Model;
-    type ViewState = ();
     type Msg = Message;
     const ADAPTIVE_LAYOUT: bool = true;
     fn resolve_layout(m: &mut Model, ctx: &mut LayoutContext<'_>) -> bool {
@@ -402,8 +409,7 @@ impl App for WidgetsApp {
             },
         )
     }
-    const OUTPUT_VIEW: Option<OutputView<Model, ()>> =
-        Some(OutputView::model(read_output, pages::view));
+    WIDGET_PAGES!(model(read_output));
     fn custom_view_sources(_model: &Self::Model, _: Key) -> u32 {
         // Chart and dial readers subscribe on their own leaves. Editing and
         // changes to page structure are committed through the full view.
@@ -414,9 +420,6 @@ impl App for WidgetsApp {
     }
     fn is_tab_key(key: Key) -> bool {
         (10..=12).contains(&key.0)
-    }
-    fn on_action(_: &Model, a: UiAction) -> Option<Message> {
-        Some(Message::Action(a))
     }
     fn on_pointer(_: &Model, key: Key, ev: PointerEvent) -> Option<Message> {
         Some(Message::Pointer(key, ev))

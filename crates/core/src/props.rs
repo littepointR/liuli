@@ -57,7 +57,7 @@
 mod appearance;
 #[doc(hidden)]
 pub use appearance::Appearance;
-pub use appearance::{ButtonVariant, PageControl, PageTheme};
+pub use appearance::{ButtonVariant, LabelVariant, PageControl, PageTheme};
 
 use core::marker::PhantomData;
 
@@ -323,12 +323,25 @@ impl<W: Container> Props<W> {
         self.base = self.base.monochrome(monochrome);
         self
     }
+    pub(crate) const fn container_props(self) -> NodeProps {
+        self.base
+    }
+}
+impl<W: Widget, V: Copy, C: Copy> Props<W, V, C> {
     pub const fn align_cross(mut self, align: Align) -> Self {
+        self.appearance.fields |= Appearance::LABEL_ALIGN;
         self.base = self.base.align_cross(align);
         self
     }
-    pub(crate) const fn container_props(self) -> NodeProps {
-        self.base
+}
+
+impl<V: Copy, C: Copy> Props<Label, V, C> {
+    pub const fn variant(mut self, variant: LabelVariant) -> Self {
+        if self.appearance.label_variant as u8 != variant as u8 {
+            self.appearance.fields &= !Appearance::RESOLVED;
+        }
+        self.appearance.label_variant = variant;
+        self
     }
 }
 impl<V: Copy, C: Copy> Props<Button, V, C> {

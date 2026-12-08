@@ -23,16 +23,11 @@ fn wide(height: Length) -> NodeProps {
         ..NodeProps::new()
     }
 }
-pub(super) fn build(
-    m: &Model,
-    values: OutputValues<'_>,
-    out: &mut ViewBuilder<'_>,
-) -> Result<(), BuildError> {
-    #[cfg(all(test, feature = "desktop"))]
-    crate::output_tests::count_build();
-    let t = m.theme();
-    page! { scene(Key(1)) {
-        values: values; bg: t.background;
+page! {
+    page STUDIO(Key(1)) {
+        bg: model.theme().background;
+        let m: &Model = model;
+        let t = m.theme();
         let page = ui.variant_with(m.page, PAGES.len() + 1, |i| {
             if i == 0 { Page::Home } else { PAGES[i - 1].0 }
         });
@@ -65,7 +60,17 @@ pub(super) fn build(
                 theme: t;
             }
         }
-    }}.build(out)
+    }
+}
+
+pub(super) fn build(
+    m: &Model,
+    values: OutputValues<'_>,
+    out: &mut ViewBuilder<'_>,
+) -> Result<(), BuildError> {
+    #[cfg(all(test, feature = "desktop"))]
+    crate::output_tests::count_build();
+    STUDIO!(scene(m, values)).build(out)
 }
 
 #[liuli::page_widget(::liuli_widgets::ThemedUi, name = StudioBody)]

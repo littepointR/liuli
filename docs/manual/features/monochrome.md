@@ -37,9 +37,9 @@
 ```rust
 use liuli::render::mono::{changed_columns, MonoFont, MonoFrame};
 use liuli::text::misc_fixed::{BOLD_8X13, MEDIUM_6X10};
-use liuli_widgets::flow::mono::{MonoPage, MonoStyle};
+use liuli_widgets::page::{PageState, InkStyle};
 
-const STYLE: MonoStyle<'static> = MonoStyle {
+const STYLE: InkStyle<'static> = InkStyle {
     title: MonoFont::new(BOLD_8X13).unwrap(),
     body: MonoFont::new(MEDIUM_6X10).unwrap(),
     inset: 2,
@@ -49,7 +49,7 @@ const STYLE: MonoStyle<'static> = MonoStyle {
     title_leading: 1,
 };
 // 启用 flow-motion 后可使用异速弹簧反白游标、按压内缩、进度跟随与双页滑动
-let mut page: MonoPage<'static, 6, 3, 1> = MonoPage::new(&PAGE, STYLE, SCREEN);
+let mut page: PageState<'static, { PAGE.node_count() }, 3, 1> = PageState::new(&PAGE, &STYLE, SCREEN);
 page.pressed(pressed, now);
 if page.draw(&mut next_frame, &values, menu, now) {
     // 仅提交 changed_columns(&prev_frame[p], &next_frame[p])
@@ -95,7 +95,7 @@ python tools/build-ui.py --app apps/mono-demo/Cargo.toml --firmware boards/nucle
 
 | 接口与预设 | 用途 | 适用场合 |
 |---|---|---|
-| `flow::mono::MonoPage` / `MonoStyle` (`flow-motion`) | 原生列页弹簧菜单页，含异速反白条、按压内缩、双页滑移与 `set_reduced_motion` | 需要焦点和翻页动效的单色页面 |
+| `page::PageState` / `InkStyle` (`flow-motion`) | 原生列页弹簧菜单页，含异速反白条、按压内缩、双页滑移与 `set_reduced_motion` | 需要焦点和翻页动效的单色页面 |
 | `Theme::MONO_DARK` / `Theme::MONO_LIGHT` / `Theme::MONO_COMPACT_DARK` / `Theme::MONO_COMPACT_LIGHT` / `Theme::mono_for_viewport` | 保留树单色主题预设（微屏与紧凑视口自适应），自带 `Density::MONO_COMPACT`、`Shape::MONO`、`ElevationScale::MONO_DARK`/`ElevationScale::MONO_LIGHT`、`Motion::MONO` 与 `ComponentParts::MONO_DARK`/`MONO_LIGHT` | 全尺寸与微屏 1bpp 保留树 UI (`128×64` / `240×160` / `240×536` / `800×480`) |
 | `Engine::set_focused_pressed` / `try_set_focused_pressed` | 将物理按键持续按压态注入当前聚焦节点，实时驱动单色/彩色按压内缩形变 | 单键硬件与板级长按交互 |
 | `IndicatorShape::Invert` / `INVERT_ALPHA` | 子内容之后执行的像素异或反白指示器（`*px ^= 0xFFFF`），滑过标签或图形时逐像素实时反转文字与图标 | 单色滑块式标签栏与选中条 |

@@ -46,7 +46,9 @@ const fn panel_capacity() -> (usize, usize) {
         #[cfg(feature = "mono")]
         (Some(oled_panel::SCREEN.size()), true),
         (LANDSCAPE, cfg!(feature = "widget")),
+        (mode_size("studio"), cfg!(feature = "widget")),
         (COMPACT, cfg!(feature = "settings")),
+        (mode_size("terminal"), cfg!(feature = "settings")),
         (Some(LVGL_SCREEN), cfg!(feature = "lvgl")),
         (PORTRAIT, cfg!(feature = "alarms")),
     ];
@@ -401,7 +403,7 @@ fn replay<A: App>(
         live(&mut engine, &mut panel, &mut scratch, mono);
     }
     let mut output = io::Output::new();
-    output.write(b"LQF2");
+    output.write(b"LQF3");
     output.write(&screen.w.to_le_bytes());
     output.write(&screen.h.to_le_bytes());
     output.write(&[u8::from(mono)]);
@@ -453,6 +455,16 @@ fn replay<A: App>(
             output.write(&visible_count.to_le_bytes());
             for (_, node) in visible {
                 output.write(&node.key.0.to_le_bytes());
+            }
+            let focus = engine.focus().focused_key();
+            output.write(&[A::page_id(engine.model()), u8::from(focus.is_some())]);
+            if let Some(key) = focus {
+                output.write(&key.0.to_le_bytes());
+            }
+            output.write(&u16::try_from(tree.scroll_slots().count()).unwrap().to_le_bytes());
+            for (_, node) in tree.scroll_slots() {
+                output.write(&node.key.0.to_le_bytes());
+                output.write(&node.scroll_y.to_le_bytes());
             }
             output.write(panel.bytes());
             if let Some(log) = dma_log.as_mut() {

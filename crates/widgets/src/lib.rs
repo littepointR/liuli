@@ -1,6 +1,20 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+// Host-only measurements. Disabled builds neither evaluate the arguments nor
+// link any formatting into the firmware.
+#[cfg(all(feature = "menu", feature = "routing-trace", not(target_os = "none")))]
+macro_rules! page_trace {
+    ($($arg:tt)*) => {{
+        extern crate std;
+        std::eprintln!($($arg)*);
+    }};
+}
+#[cfg(all(feature = "menu", not(all(feature = "routing-trace", not(target_os = "none")))))]
+macro_rules! page_trace {
+    ($($arg:tt)*) => {};
+}
+
 pub mod canvas_ext;
 pub mod charts;
 pub mod components;
@@ -12,7 +26,7 @@ pub mod datetime;
 #[cfg(feature = "output-routing")]
 pub mod dsl;
 #[cfg(feature = "menu")]
-pub mod flow;
+pub mod page;
 pub mod hmi;
 pub mod ime;
 pub mod inputs;
@@ -321,7 +335,7 @@ pub fn virtual_list_fill(
     row_height: core::num::NonZeroU16,
     state: &VirtualListState,
     policy: ScrollPolicy,
-    row: impl FnMut(&mut Children<'_, '_>, u32) -> Result<(), BuildError>,
+    mut row: impl FnMut(&mut Children<'_, '_>, u32) -> Result<(), BuildError>,
 ) -> Result<(), BuildError> {
     let h = u32::from(row_height.get());
     let fallback_vp = h.saturating_mul(4).min(u32::from(u16::MAX));
@@ -340,7 +354,7 @@ pub fn virtual_list_fill(
         range,
         policy,
         NodeProps::initial_scroll_offset,
-        row,
+        |list, mut indices| indices.try_for_each(|i| row(list, i)),
     )
 }
 
@@ -354,7 +368,7 @@ fn virtual_window(
     viewport: u16,
     policy: ScrollPolicy,
     position: impl FnOnce(NodeProps, i32) -> NodeProps,
-    row: impl FnMut(&mut Children<'_, '_>, u32) -> Result<(), BuildError>,
+    mut row: impl FnMut(&mut Children<'_, '_>, u32) -> Result<(), BuildError>,
 ) -> Result<(), BuildError> {
     let h = u32::from(row_height.get());
     let offset = ui.for_capacity(offset, (2 * h - 1) as i32);
@@ -366,7 +380,7 @@ fn virtual_window(
         range,
         policy,
         position,
-        row,
+        |list, mut indices| indices.try_for_each(|i| row(list, i)),
     )
 }
 
@@ -378,7 +392,7 @@ fn virtual_window_with_range(
     range: VirtualRange,
     policy: ScrollPolicy,
     position: impl FnOnce(NodeProps, i32) -> NodeProps,
-    mut row: impl FnMut(&mut Children<'_, '_>, u32) -> Result<(), BuildError>,
+    rows: impl FnOnce(&mut Children<'_, '_>, core::ops::Range<u32>) -> Result<(), BuildError>,
 ) -> Result<(), BuildError> {
     let mut props = NodeProps {
         scroll: Some(policy),
@@ -398,9 +412,7 @@ fn virtual_window_with_range(
             ..NodeProps::new()
         };
         list.leaf(keys[1], NodeKind::Label, spacer(range.before_px))?;
-        for index in range.first..range.end {
-            row(list, index)?;
-        }
+        rows(list, range.first..range.end)?;
         list.leaf(keys[2], NodeKind::Label, spacer(range.after_px))
     })
 }

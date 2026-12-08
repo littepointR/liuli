@@ -20,6 +20,15 @@ pub fn page(page: &Page) -> Result<Tokens> {
     let slot = &compiler.slot;
     let base = &compiler.auto_base;
     let reservations = reserve_keys(root);
+    let content = match compact_requirement(page) {
+        Some(reason) => {
+            let message = format!("page {name} requires {reason} in its storage profile");
+            quote!(Err(#message))
+        }
+        None => quote!(Ok(&const { #core::view::fixed_page::PageNode::literal_table::<{
+            #core::view::fixed_page::PageNode::literal_count(&#nodes)
+        }>(&#nodes) })),
+    };
     let glue = compiler.app()?;
     Ok(quote! {
         #(#cfg)*
@@ -55,6 +64,7 @@ pub fn page(page: &Page) -> Result<Tokens> {
             struct Definition {}
             impl #core::view::fixed_page::PageDefinition<{ #nodes.len() }> for Definition {
                 const NODES: [#core::view::fixed_page::PageNode; #nodes.len()] = #nodes;
+                const CONTENT: Result<&'static [#core::view::PageContent], &'static str> = #content;
             }
             #core::view::FixedPage::from_definition::<Definition>()
         };
@@ -226,7 +236,13 @@ impl<'a> Compiler<'a> {
                 quote!(#constructor::named(#local_key, #parent_key, #core::view::NodeKind::#kind, #core::view::NodeProps::new()#input))
             }
         };
-        crate::native::finish(self, n, insert, typed)
+        let node = crate::native::finish(self, n, insert, typed)?;
+        let literal = n.props.iter().any(|(name, (_, value))| literal_content(n, name, value));
+        Ok(if !self.runtime && literal {
+            quote!((#node).with_literal_content())
+        } else {
+            node
+        })
     }
 
     fn child(&mut self, child: &Child, parent: &Tokens) -> Result<Tokens> {
@@ -300,8 +316,11 @@ impl<'a> Compiler<'a> {
                     let args = &tuple.elems;
                     quote!(.#prop(#args))
                 }
+                "variant" if kind == "Label" && simple_ident(value).is_some_and(|v|
+                    matches!(v.to_string().as_str(), "Paragraph" | "Title" | "Caption")
+                ) => quote!(.variant(#core::props::LabelVariant::#value)),
                 "variant"
-                    if simple_ident(value).is_some_and(|v| {
+                    if kind == "Button" && simple_ident(value).is_some_and(|v| {
                         matches!(
                             &*v.to_string(),
                             "Surface" | "Primary" | "Secondary" | "Outline" | "Ghost" | "Danger"
@@ -477,6 +496,53 @@ fn child_handles(c: &Child) -> bool {
 
 fn has_handlers(n: &Node) -> bool {
     !n.handlers.is_empty() || n.children.iter().any(child_handles)
+}
+
+fn literal_content(n: &Node, name: &str, expr: &Expr) -> bool {
+    match (name, expr) {
+        ("text", Expr::Lit(lit)) if n.kind == "Label" => matches!(&lit.lit, Lit::Str(s)
+            if bindings::captures(s).is_ok_and(|fields| fields.is_empty())),
+        ("value", Expr::Lit(lit)) if n.kind == "ProgressBar" => matches!(lit.lit, Lit::Int(_)),
+        _ => false,
+    }
+}
+
+fn compact_requirement(page: &Page) -> Option<String> {
+    fn children(nodes: &[Child], inputs: bool) -> Option<String> {
+        nodes.iter().find_map(|child| match child {
+            Child::Node(node) => check(node, inputs),
+            Child::Repeat { children: nodes, .. } => children(nodes, inputs),
+            Child::Dynamic(_) => Some("dynamic structure".into()),
+        })
+    }
+    fn check(node: &Node, inputs: bool) -> Option<String> {
+        if !matches!(node.kind.to_string().as_str(), "Root" | "Row" | "Column" | "Label" | "ProgressBar" | "Custom") {
+            return Some(format!("the {} control", node.kind));
+        }
+        if let Some(handler) = node.handlers.first() {
+            return Some(format!("the {} event on {}", handler.variant, node.kind));
+        }
+        for (name, (_, value)) in &node.props {
+            let routed = match (name.as_str(), value) {
+                ("output" | "outputs", _) => true,
+                ("variant", _) if node.kind == "Label" => true,
+                ("text", value) if !matches!(value, Expr::Lit(_)) => inputs && !bindings::reads(value).is_empty(),
+                ("value", _) => inputs && !bindings::reads(value).is_empty(),
+                ("text", Expr::Lit(lit)) => matches!(&lit.lit, Lit::Str(s)
+                    if inputs && bindings::captures(s).is_ok_and(|fields| !fields.is_empty())),
+                _ => false,
+            };
+            if !routed && !literal_content(node, name, value) {
+                return Some(format!("the {} property on {}", name, node.kind));
+            }
+        }
+        children(&node.children, inputs)
+    }
+    if page.theme.is_some() {
+        Some("a page theme".into())
+    } else {
+        check(&page.root, page.inputs.is_some())
+    }
 }
 pub fn handlers<P>(page: &Page, node: &Node<P>, key: &Tokens, locals: &[Ident]) -> Tokens {
     if node.handlers.is_empty() {

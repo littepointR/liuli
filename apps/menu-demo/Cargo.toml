@@ -7,9 +7,10 @@ license.workspace = true
 description = "Shared settings page declaration for the Liuli reference displays"
 
 [features]
-output-routing = ["liuli/output-routing"]
+elevation = ["liuli-widgets/flow-elevation"]
+output-routing = ["liuli/output-routing", "liuli-widgets/output-routing"]
 mono = ["liuli/misc-fixed", "liuli-widgets/mono"]
 
 [dependencies]
-liuli.workspace = true
-liuli-widgets = { version = "=1.0.0", path = "../../crates/widgets", features = ["menu"] }
+liuli = { workspace = true, features = ["output-routing"] }
+liuli-widgets = { version = "=1.0.0", path = "../../crates/widgets", features = ["menu", "output-routing"] }

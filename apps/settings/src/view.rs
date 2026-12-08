@@ -99,23 +99,9 @@ pub const PERCENT: Output =
     text_output!([value = SettingsInput::Brightness.source()], "{value:>3}%");
 pub const SLIDER: Output = Output::slider(SettingsInput::Brightness.source());
 
-#[liuli::page_widget(name = BrightnessSlider)]
-pub(crate) fn brightness_slider(
-    ui: &mut Children<'_, '_>,
-    key: Key,
-    width: u32,
-    t: &Theme,
-    values: OutputValues<'_>,
-) -> Result<(), BuildError> {
-    let control = t.control();
-    page! { children(ui) {
-        values: values;
-        Slider(key) {
-            width: Px(width); height: Px(24); range: 0..=100; step: 5;
-            bg: t.track_off; accent: t.accent; fg: t.knob; focusable: true;
-            focus_ring: (control.focus_color, control.focus_ring); output: &SLIDER;
-        }
-    }}
+pub(crate) fn brightness_slider(t: &Theme, width: u32) -> NodeProps {
+    t.control().size(Length::Px(width), Length::Px(24))
+        .bg(t.track_off).accent(t.accent).fg(t.knob).focusable(true)
 }
 
 pub const TEMPERATURE: Output = text_output!(
@@ -150,9 +136,76 @@ impl SettingsApp {
     }
 }
 
+page! { page SETTINGS(keys::ROOT) {
+        inputs: SettingsInput;
+        on_action: settings_action;
+        bg: palette(dark_theme).bg; theme_id: palette(dark_theme).id;
+        let t = palette(dark_theme);
+        let density = RowDensity::STANDALONE;
+        Stack(keys::STACK) {
+            width: Fill; height: Fill;
+            Column(keys::MAIN_COL) {
+                width: Fill; height: Fill; align_cross: Align::Stretch;
+                Row(keys::HEADER) {
+                    width: Fill; height: Px(32); padding: EdgeInsets::symmetric(12, 6);
+                    bg: t.header_bg; border: (t.border, 1); align_cross: Align::Center;
+                    Label(keys::HEADER_TITLE) { width: Fill; height: Content; fg: t.text; text: "设备设置"; max_lines: 1; }
+                }
+                ScrollY(keys::SCROLL) {
+                    width: Fill; height: Fill; gap: 4; accent: t.accent;
+                    padding: EdgeInsets { top: 10, right: 8, bottom: 10, left: 6 };
+                    Row(keys::ROW_BRIGHTNESS) {
+                        props: setting_row_props(t, density, false);
+                        AddRowLabel(keys::LBL_BRIGHTNESS) { text: "屏幕亮度"; theme: t; }
+                        Label(keys::VAL_BRIGHTNESS) { width: Px(48); height: Content; max_lines: 1; fg: t.text_muted; output: &PERCENT; }
+                        Slider(keys::SLIDER_BRIGHTNESS) { props: brightness_slider(t, 96); range: 0..=100; step: 5; output: &SLIDER; }
+                    }
+                    Row(keys::ROW_SOUND) {
+                        props: setting_row_props(t, density, true);
+                        AddRowLabel(keys::LBL_SOUND) { text: "提示音"; theme: t; }
+                        Label(keys::STATE_SOUND) { width: Px(44); height: Content; max_lines: 1; fg: t.text_muted; output: &SOUND_TEXT; }
+                        Toggle(keys::TOGGLE_SOUND) { props: toggle_props(t, density); output: &SOUND_SWITCH; }
+                    }
+                    Row(keys::ROW_THEME) {
+                        props: setting_row_props(t, density, true);
+                        AddRowLabel(keys::LBL_THEME) { text: "深色主题"; theme: t; }
+                        Label(keys::STATE_THEME) { width: Px(44); height: Content; max_lines: 1; fg: t.text_muted; text: if dark_theme { "开启" } else { "关闭" }; }
+                        Toggle(keys::TOGGLE_THEME) { props: toggle_props(t, density); checked: dark_theme; }
+                    }
+                    Row(keys::ROW_MONITOR) {
+                        props: setting_row_props(t, density, true);
+                        AddRowLabel(keys::LBL_MONITOR) { text: "实时监测"; theme: t; }
+                        Label(keys::STATE_MONITOR) { width: Px(44); height: Content; max_lines: 1; fg: t.text_muted; output: &MONITOR_TEXT; }
+                        Toggle(keys::TOGGLE_MONITOR) { props: toggle_props(t, density); output: &MONITOR_SWITCH; }
+                    }
+                    Row(keys::ROW_TEMP) {
+                        props: setting_row_props(t, density, false);
+                        AddRowLabel(keys::LBL_TEMP) { text: "设备温度"; theme: t; }
+                        Label(keys::VAL_TEMP) { width: Px(80); height: Content; max_lines: 1; fg: t.text_muted; output: &TEMPERATURE; }
+                    }
+                    Row(keys::ROW_RESET) {
+                        props: setting_row_props(t, density, true);
+                        AddRowLabel(keys::LBL_RESET) { text: "恢复默认"; theme: t; }
+                        Button(keys::BTN_RESET) {
+                            props: t.button().into(); width: Px(76); height: Px(26); padding: EdgeInsets::symmetric(8, 3);
+                            bg: t.surface_alt; radius: 6; fg: t.danger_text; accent: t.surface_alt; text: "重设";
+                            max_lines: 1; focusable: true; border: (t.border, 1);
+                        }
+                    }
+                }
+                Row(keys::FOOTER) {
+                    width: Fill; height: Px(24); padding: EdgeInsets::symmetric(10, 3);
+                    bg: t.header_bg; border: (t.border, 1); align_cross: Align::Center;
+                    Label(keys::FOOTER_TEXT) { width: Fill; height: Content; fg: t.text_muted; text: "旋钮切换 · 确认编辑 · 返回"; max_lines: 1; }
+                }
+            }
+            if reset_modal_open { ResetModal { dialog_keys: MODAL_DIALOG_KEYS; theme: t; } }
+        }
+}}
+
 impl App for SettingsApp {
     type Model = SettingsModel;
-    type ViewState = SettingsLayout;
+    SETTINGS!();
     type Msg = SettingsMsg;
 
     fn update(model: &mut Self::Model, msg: Self::Msg, now: InstantMs) -> Change {
@@ -185,41 +238,6 @@ impl App for SettingsApp {
         }
     }
 
-    fn on_action(model: &Self::Model, event: UiAction) -> Option<Self::Msg> {
-        if model.reset_modal_open {
-            return resolve_reset_modal(
-                MODAL_DIALOG_KEYS,
-                event,
-                SettingsMsg::ConfirmReset,
-                SettingsMsg::CancelReset,
-            );
-        }
-        match (event.key, event.kind) {
-            (keys::SLIDER_BRIGHTNESS, ActionKind::SetValue(v)) => {
-                Some(SettingsMsg::SetBrightness(v))
-            }
-            (keys::TOGGLE_SOUND | keys::ROW_SOUND, ActionKind::Toggle | ActionKind::Activate) => {
-                Some(SettingsMsg::ToggleSound)
-            }
-            (keys::TOGGLE_THEME | keys::ROW_THEME, ActionKind::Toggle | ActionKind::Activate) => {
-                Some(SettingsMsg::ToggleTheme)
-            }
-            (
-                keys::TOGGLE_MONITOR | keys::ROW_MONITOR,
-                ActionKind::Toggle | ActionKind::Activate,
-            ) => Some(SettingsMsg::ToggleMonitoring),
-            (keys::BTN_RESET | keys::ROW_RESET, ActionKind::Activate) => {
-                Some(SettingsMsg::OpenResetModal)
-            }
-            _ => resolve_reset_modal(
-                MODAL_DIALOG_KEYS,
-                event,
-                SettingsMsg::ConfirmReset,
-                SettingsMsg::CancelReset,
-            ),
-        }
-    }
-
     fn next_deadline(model: &Self::Model, _now: InstantMs) -> Option<InstantMs> {
         if model.live_monitoring {
             model.next_sample_ms
@@ -236,83 +254,43 @@ impl App for SettingsApp {
         }
     }
 
-    const OUTPUT_VIEW: Option<OutputView<SettingsModel, SettingsLayout>> = Some(
-        OutputView::tracked(SETTINGS_LAYOUT, SettingsInput::read, settings_layout),
-    );
 }
 
-fn settings_layout(
-    model: &SettingsLayout,
-    values: OutputValues<'_>,
-    out: &mut ViewBuilder<'_>,
-) -> Result<(), BuildError> {
-    let t = if model.dark_theme {
-        &DARK_THEME
-    } else {
-        &LIGHT_THEME
-    };
+fn palette(dark: bool) -> &'static Theme {
+    if dark { &DARK_THEME } else { &LIGHT_THEME }
+}
 
-    let density = RowDensity::STANDALONE;
-    page! { scene(keys::ROOT) {
-        values: values; bg: t.bg; theme_id: t.id;
-        Stack(keys::STACK) {
-            width: Fill; height: Fill;
-            Column(keys::MAIN_COL) {
-                width: Fill; height: Fill; align_cross: Align::Stretch;
-                Row(keys::HEADER) {
-                    width: Fill; height: Px(32); padding: EdgeInsets::symmetric(12, 6);
-                    bg: t.header_bg; border: (t.border, 1); align_cross: Align::Center;
-                    Label(keys::HEADER_TITLE) { width: Fill; height: Content; fg: t.text; text: "设备设置"; max_lines: 1; }
-                }
-                ScrollY(keys::SCROLL) {
-                    width: Fill; height: Fill; gap: 4; accent: t.accent;
-                    padding: EdgeInsets { top: 10, right: 8, bottom: 10, left: 6 };
-                    Row(keys::ROW_BRIGHTNESS) {
-                        props: setting_row_props(t, density, false);
-                        AddRowLabel(keys::LBL_BRIGHTNESS) { text: "屏幕亮度"; theme: t; }
-                        Label(keys::VAL_BRIGHTNESS) { width: Px(48); height: Content; max_lines: 1; fg: t.text_muted; output: &PERCENT; }
-                        BrightnessSlider(keys::SLIDER_BRIGHTNESS) { width: 96; theme: t; values: values; }
-                    }
-                    Row(keys::ROW_SOUND) {
-                        props: setting_row_props(t, density, true);
-                        AddRowLabel(keys::LBL_SOUND) { text: "提示音"; theme: t; }
-                        Label(keys::STATE_SOUND) { width: Px(44); height: Content; max_lines: 1; fg: t.text_muted; output: &SOUND_TEXT; }
-                        Toggle(keys::TOGGLE_SOUND) { props: toggle_props(t, density); output: &SOUND_SWITCH; }
-                    }
-                    Row(keys::ROW_THEME) {
-                        props: setting_row_props(t, density, true);
-                        AddRowLabel(keys::LBL_THEME) { text: "深色主题"; theme: t; }
-                        Label(keys::STATE_THEME) { width: Px(44); height: Content; max_lines: 1; fg: t.text_muted; text: if model.dark_theme { "开启" } else { "关闭" }; }
-                        Toggle(keys::TOGGLE_THEME) { props: toggle_props(t, density); checked: model.dark_theme; }
-                    }
-                    Row(keys::ROW_MONITOR) {
-                        props: setting_row_props(t, density, true);
-                        AddRowLabel(keys::LBL_MONITOR) { text: "实时监测"; theme: t; }
-                        Label(keys::STATE_MONITOR) { width: Px(44); height: Content; max_lines: 1; fg: t.text_muted; output: &MONITOR_TEXT; }
-                        Toggle(keys::TOGGLE_MONITOR) { props: toggle_props(t, density); output: &MONITOR_SWITCH; }
-                    }
-                    Row(keys::ROW_TEMP) {
-                        props: setting_row_props(t, density, false);
-                        AddRowLabel(keys::LBL_TEMP) { text: "设备温度"; theme: t; }
-                        Label(keys::VAL_TEMP) { width: Px(80); height: Content; max_lines: 1; fg: t.text_muted; output: &TEMPERATURE; }
-                    }
-                    Row(keys::ROW_RESET) {
-                        props: setting_row_props(t, density, true);
-                        AddRowLabel(keys::LBL_RESET) { text: "恢复默认"; theme: t; }
-                        Button(keys::BTN_RESET) {
-                            props: t.button().into(); width: Px(76); height: Px(26); padding: EdgeInsets::symmetric(8, 3);
-                            bg: t.surface_alt; radius: 6; fg: t.danger_text; accent: t.surface_alt; text: "重设";
-                            max_lines: 1; focusable: true; border: (t.border, 1);
-                        }
-                    }
-                }
-                Row(keys::FOOTER) {
-                    width: Fill; height: Px(24); padding: EdgeInsets::symmetric(10, 3);
-                    bg: t.header_bg; border: (t.border, 1); align_cross: Align::Center;
-                    Label(keys::FOOTER_TEXT) { width: Fill; height: Content; fg: t.text_muted; text: "旋钮切换 · 确认编辑 · 返回"; max_lines: 1; }
-                }
-            }
-            if model.reset_modal_open { ResetModal { dialog_keys: MODAL_DIALOG_KEYS; theme: t; } }
+fn settings_action(model: &SettingsModel, event: UiAction) -> Option<SettingsMsg> {
+    if model.reset_modal_open {
+        return resolve_reset_modal(
+            MODAL_DIALOG_KEYS,
+            event,
+            SettingsMsg::ConfirmReset,
+            SettingsMsg::CancelReset,
+        );
+    }
+    match (event.key, event.kind) {
+        (keys::SLIDER_BRIGHTNESS, ActionKind::SetValue(v)) => {
+            Some(SettingsMsg::SetBrightness(v))
         }
-    }}.build(out)
+        (keys::TOGGLE_SOUND | keys::ROW_SOUND, ActionKind::Toggle | ActionKind::Activate) => {
+            Some(SettingsMsg::ToggleSound)
+        }
+        (keys::TOGGLE_THEME | keys::ROW_THEME, ActionKind::Toggle | ActionKind::Activate) => {
+            Some(SettingsMsg::ToggleTheme)
+        }
+        (
+            keys::TOGGLE_MONITOR | keys::ROW_MONITOR,
+            ActionKind::Toggle | ActionKind::Activate,
+        ) => Some(SettingsMsg::ToggleMonitoring),
+        (keys::BTN_RESET | keys::ROW_RESET, ActionKind::Activate) => {
+            Some(SettingsMsg::OpenResetModal)
+        }
+        _ => resolve_reset_modal(
+            MODAL_DIALOG_KEYS,
+            event,
+            SettingsMsg::ConfirmReset,
+            SettingsMsg::CancelReset,
+        ),
+    }
 }

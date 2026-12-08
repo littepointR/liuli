@@ -2,8 +2,7 @@ use crate::settings_helpers::AddRowLabel;
 use crate::settings_helpers::{RowDensity, setting_row_props, toggle_props};
 use crate::terminal::{TerminalLayout, terminal_keys as tk};
 use crate::theme::Theme;
-use crate::view::BrightnessSlider;
-use crate::view::{PERCENT, SOUND_SWITCH, SOUND_TEXT, TEMPERATURE};
+use crate::view::{PERCENT, SLIDER, SOUND_SWITCH, SOUND_TEXT, TEMPERATURE, brightness_slider};
 use liuli::prelude::*;
 
 #[liuli::page_widget(name = Settings)]
@@ -39,7 +38,7 @@ pub fn build_settings(
                 AddRowLabel(tk::SET_LBL_BRIGHTNESS) { text: "屏幕亮度"; theme: t; }
                 Label(tk::SET_VAL_BRIGHTNESS) { width: Px(38); height: Content; max_lines: 1; font: FontId::Small12; text_align: TextAlign::End; fg: t.text_muted; output: &PERCENT; }
                 Button(tk::SET_BTN_BRIGHT_DEC) { props: step.into(); fg: t.text; text: "-"; }
-                BrightnessSlider(tk::SET_SLIDER_BRIGHTNESS) { width: 74; theme: t; values: values; }
+                Slider(tk::SET_SLIDER_BRIGHTNESS) { props: brightness_slider(t, 74); range: 0..=100; step: 5; output: &SLIDER; }
                 Button(tk::SET_BTN_BRIGHT_INC) { props: step.into(); fg: t.text; text: "+"; }
             }
             Row(tk::SET_ROW_SOUND) {

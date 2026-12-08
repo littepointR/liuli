@@ -812,10 +812,6 @@ struct WalkCursor {
     slot: crate::capacity::RawSlot,
     entered: bool,
     next_child: SlotLink,
-    #[cfg(any(feature = "overlays", feature = "layout-plus"))]
-    cur_z: i16,
-    #[cfg(any(feature = "overlays", feature = "layout-plus"))]
-    next_z: i16,
 }
 
 impl WalkCursor {
@@ -823,10 +819,6 @@ impl WalkCursor {
         slot: 0,
         entered: false,
         next_child: SlotLink::NONE,
-        #[cfg(any(feature = "overlays", feature = "layout-plus"))]
-        cur_z: 256,
-        #[cfg(any(feature = "overlays", feature = "layout-plus"))]
-        next_z: 256,
     };
 
     #[inline]
@@ -835,10 +827,6 @@ impl WalkCursor {
             slot: slot as crate::capacity::RawSlot,
             entered: false,
             next_child: SlotLink::NONE,
-            #[cfg(any(feature = "overlays", feature = "layout-plus"))]
-            cur_z: 256,
-            #[cfg(any(feature = "overlays", feature = "layout-plus"))]
-            next_z: 256,
         }
     }
 }
@@ -3925,23 +3913,6 @@ fn hit_unblocked_modeless_overlays(
     None
 }
 
-#[cfg(any(feature = "overlays", feature = "layout-plus"))]
-fn min_child_z_focus(tree: &RetainedTree, parent_kind: NodeKind, first_child: SlotLink) -> i16 {
-    let mut best = 256i16;
-    let mut link = first_child;
-    while let Some(idx) = link.get() {
-        let cn = &tree.nodes[idx];
-        if cn.occupied
-            && cn.props.visible()
-            && (!crate::node::HAS_OVERLAY_POOL || cn.kind != NodeKind::Modal)
-        {
-            best = best.min(tree.child_effective_z(parent_kind, idx));
-        }
-        link = cn.next_sibling;
-    }
-    best
-}
-
 fn modal_child_blocks_backdrop(n: &crate::node::RetainedNode) -> bool {
     let has_text = match n.props.text() {
         crate::view::TextRef::Dynamic(r) => r.len > 0,
@@ -4029,136 +4000,79 @@ fn hits_light_dismiss_backdrop(tree: &RetainedTree, modal_slot: u16, pos: Point)
     true
 }
 
+/// Choose the frontmost enabled target in paint order. Candidates may come
+/// from a retained tree or directly from a visible row of a fixed page.
+pub struct PointerTargets<T> {
+    exact: Option<T>,
+    #[cfg(feature = "interactions")]
+    nearest: Option<(T, u64)>,
+}
+
+impl<T> PointerTargets<T> {
+    pub const fn new() -> Self {
+        Self { exact: None, #[cfg(feature = "interactions")] nearest: None }
+    }
+
+    pub fn offer(&mut self, id: T, rect: Rect, clip: Rect, local: Option<Point>) -> bool {
+        if local.is_some_and(|point| rect.intersect(clip).contains_point(point)) {
+            self.exact = Some(id);
+            true
+        } else {
+            false
+        }
+    }
+
+    #[cfg(feature = "interactions")]
+    fn offer_slop(&mut self, id: T, rect: Rect, clip: Rect, point: Point, slop: u32) {
+        if !rect.expand(slop).intersect(clip).contains_point(point) { return; }
+        let dx = (i64::from(point.x) - rect.left64() - i64::from(rect.w / 2)).unsigned_abs();
+        let dy = (i64::from(point.y) - rect.top64() - i64::from(rect.h / 2)).unsigned_abs();
+        let distance = dx.saturating_mul(dx).saturating_add(dy.saturating_mul(dy));
+        if self.nearest.as_ref().is_none_or(|(_, best)| distance <= *best) {
+            self.nearest = Some((id, distance));
+        }
+    }
+
+    pub fn finish(self) -> Option<T> {
+        #[cfg(feature = "interactions")]
+        { self.exact.or_else(|| self.nearest.map(|(id, _)| id)) }
+        #[cfg(not(feature = "interactions"))]
+        { self.exact }
+    }
+}
+
 pub fn hit_test_in_scope(tree: &RetainedTree, scope_root: u16, pos: Point) -> Option<u16> {
     if (scope_root as usize) >= MAX_NODES || !tree.nodes[scope_root as usize].occupied {
         return None;
     }
     let modal_skip = tree.root.get_u16() == Some(scope_root);
-    let mut order = [0 as crate::capacity::RawSlot; MAX_NODES];
-    let mut order_len = 0usize;
+    let mut hit = PointerTargets::new();
 
-    let mut stack = [WalkCursor::EMPTY; MAX_DEPTH + 2];
-    let mut sp = 0usize;
-    stack[sp] = WalkCursor::enter(scope_root);
-    sp += 1;
-
-    while sp > 0 {
-        let top = sp - 1;
-        let slot = stack[top].slot as usize;
-        let n = &tree.nodes[slot];
-
-        if !stack[top].entered {
-            let skip_modal = n.kind == NodeKind::Modal
-                && ((modal_skip && n.props.overlay_policy().traps_focus())
-                    || (crate::node::HAS_OVERLAY_POOL && slot as u16 != scope_root));
-            if !n.occupied || !n.props.visible() || !n.props.enabled() || skip_modal {
-                sp -= 1;
-                continue;
-            }
-            order[order_len] = slot as crate::capacity::RawSlot;
-            order_len += 1;
-            stack[top].entered = true;
-            stack[top].next_child = n.first_child;
-            #[cfg(any(feature = "overlays", feature = "layout-plus"))]
-            {
-                stack[top].cur_z = min_child_z_focus(tree, n.kind, n.first_child);
-                stack[top].next_z = 256;
-            }
-        } else {
-            let mut next_link = stack[top].next_child;
-            let mut found = None;
-            while let Some(ch) = next_link.get() {
-                let cn = &tree.nodes[ch];
-                if cn.occupied
-                    && cn.props.visible()
-                    && cn.props.enabled()
-                    && (!crate::node::HAS_OVERLAY_POOL || cn.kind != NodeKind::Modal)
-                {
-                    #[cfg(any(feature = "overlays", feature = "layout-plus"))]
-                    {
-                        let cz = tree.child_effective_z(n.kind, ch as usize);
-                        if cz == stack[top].cur_z {
-                            found = Some((ch, cn.next_sibling));
-                            break;
-                        } else if cz > stack[top].cur_z && cz < stack[top].next_z {
-                            stack[top].next_z = cz;
-                        }
-                    }
-                    #[cfg(not(any(feature = "overlays", feature = "layout-plus")))]
-                    {
-                        found = Some((ch, cn.next_sibling));
-                        break;
-                    }
-                }
-                next_link = cn.next_sibling;
-            }
-            #[cfg(any(feature = "overlays", feature = "layout-plus"))]
-            if found.is_none() && stack[top].next_z <= i16::from(i8::MAX) {
-                stack[top].cur_z = stack[top].next_z;
-                stack[top].next_z = 256;
-                stack[top].next_child = tree.nodes[slot].first_child;
-                continue;
-            }
-            let Some((ch, after)) = found else {
-                sp -= 1;
-                continue;
-            };
-            stack[top].next_child = after;
-            if sp < stack.len() {
-                stack[sp] = WalkCursor::enter(ch as u16);
-                sp += 1;
-            }
+    let mut order = crate::paint::RetainedOrder::new(tree);
+    crate::view::walk_page::<false>(&mut order, scope_root, |visit| {
+        let slot = visit.slot;
+        let n = &tree.nodes[usize::from(slot)];
+        let skip_modal = n.kind == NodeKind::Modal
+            && ((modal_skip && n.props.overlay_policy().traps_focus())
+                || (crate::node::HAS_OVERLAY_POOL && slot != scope_root));
+        if !n.occupied || !n.props.visible() || !n.props.enabled() || skip_modal {
+            return Ok(false);
         }
-    }
-
-    #[cfg(feature = "interactions")]
-    let mut best_slop: Option<(u16, i64)> = None;
-    for &slot_raw in order[..order_len].iter().rev() {
-        let slot = slot_raw as usize;
-        let n = &tree.nodes[slot];
-        if !n.props.enabled() {
-            continue;
-        }
-        if !(is_interactive_leaf_or_row(n)
-            || n.kind.is_scroll_view()
-            || (n.kind == NodeKind::Modal && n.props.overlay_policy().traps_focus()))
+        if is_interactive_leaf_or_row(n) || n.kind.is_scroll_view()
+            || (n.kind == NodeKind::Modal && n.props.overlay_policy().traps_focus())
         {
-            continue;
-        }
-        let hit_box = n.layout_rect.intersect(n.clip_rect);
-        if tree
-            .hit_point(slot as u16, pos)
-            .is_some_and(|p| hit_box.contains_point(p))
-        {
-            return Some(slot as u16);
-        }
-        #[cfg(feature = "interactions")]
-        {
-            let slop = u32::from(tree.layout_extras.hit_slop(slot));
-            if slop > 0
-                && let Some(p) = tree.hit_point_slop(slot as u16, pos, slop)
-                && n.layout_rect
-                    .expand(slop)
-                    .intersect(n.clip_rect)
-                    .contains_point(p)
-            {
-                let cx = i64::from(n.layout_rect.x) + i64::from(n.layout_rect.w) / 2;
-                let cy = i64::from(n.layout_rect.y) + i64::from(n.layout_rect.h) / 2;
-                let dx = i64::from(p.x) - cx;
-                let dy = i64::from(p.y) - cy;
-                let dist2 = dx * dx + dy * dy;
-                if best_slop.is_none_or(|(_, best)| dist2 < best) {
-                    best_slop = Some((slot as u16, dist2));
+            let exact = hit.offer(slot, n.layout_rect, n.clip_rect, tree.hit_point(slot, pos));
+            #[cfg(feature = "interactions")]
+            if !exact && hit.exact.is_none() {
+                let slop = u32::from(tree.layout_extras.hit_slop(usize::from(slot)));
+                if slop != 0 && let Some(point) = tree.hit_point_slop(slot, pos, slop) {
+                    hit.offer_slop(slot, n.layout_rect, n.clip_rect, point, slop);
                 }
             }
+            #[cfg(not(feature = "interactions"))]
+            let _ = exact;
         }
-    }
-    #[cfg(feature = "interactions")]
-    {
-        best_slop.map(|(slot, _)| slot)
-    }
-    #[cfg(not(feature = "interactions"))]
-    {
-        None
-    }
+        Ok(true)
+    }).ok()?;
+    hit.finish()
 }

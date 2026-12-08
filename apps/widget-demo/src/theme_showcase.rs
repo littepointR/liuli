@@ -348,99 +348,101 @@ impl App for ThemeShowcaseApp {
     }
 }
 
+page! {
+    page THEME_SHOWCASE(KEY_ROOT) {
+        bg: outer_background(model);
+        let snapshot: &ShowcaseModel = model;
+        let theme = snapshot.active_theme();
+        let vw = snapshot.viewport.width.max(96);
+        let vh = snapshot.viewport.height.max(64);
+        let wide = vw >= 520;
+        let is_md2 = snapshot.system == DesignSystem::Md2;
+        Stack(KEY_OUTER_STACK) {
+            width: Fill; height: Fill;
+            Column(KEY_MAIN_SHELL) {
+                apply: apply_modal_backdrop_scale(if snapshot.system == DesignSystem::Ios && snapshot.ios_sheet_open { 1000 } else { 0 }, 920);
+                width: Fill; height: Fill; bg: theme.background;
+                PageHeader { model: snapshot; theme: theme; wide: wide; }
+                SubBar { model: snapshot; theme: theme; _vw: vw as u16; }
+                PageBody { model: snapshot; theme: theme; wide: wide; values: values; }
+                BottomBar { model: snapshot; theme: theme; }
+            }
+            if snapshot.snackbar_open {
+                Modal(KEY_SNACKBAR_OVERLAY) {
+                    width: Fill; height: Fill; overlay_policy: OverlayPolicy::Modeless;
+                    stack_align: StackAlign::BottomCenter;
+                    padding: EdgeInsets { top: 0, right: 12, bottom: 50, left: 12 };
+                    Row(KEY_SNACKBAR_BOX) {
+                        width: Fill; height: Content; padding: EdgeInsets::symmetric(10, 4); gap: 6;
+                        radius: 4; bg: rgb8(50, 50, 52); fg: rgb8(255, 255, 255);
+                        font: snapshot.font; align_cross: Align::Center;
+                        Label(Key(87)) {
+                            width: Fill; height: Content; text: "Action saved";
+                            fg: rgb8(255, 255, 255); font: snapshot.font;
+                        }
+                        Button(KEY_SNACKBAR_CLOSE) {
+                            width: Px(48); height: Content; padding: EdgeInsets::symmetric(4, theme.density.pad_y);
+                            text: "OK"; fg: if theme.is_monochrome() { rgb8(255, 255, 255) } else { md1::PINK_A100 };
+                            font: snapshot.font; clickable: true; focusable: true;
+                        }
+                    }
+                }
+            }
+            if matches!(snapshot.system, DesignSystem::Md1 | DesignSystem::Md2) && snapshot.page == ShowcasePage::Overview {
+                Modal(KEY_FAB_OVERLAY) {
+                    width: Fill; height: Fill; overlay_policy: OverlayPolicy::Modeless;
+                    stack_align: if is_md2 { StackAlign::BottomCenter } else { StackAlign::BottomEnd };
+                    padding: EdgeInsets { top: 0, right: if is_md2 { 0 } else { 16 },
+                        bottom: (if is_md2 { 10 } else { 48 }) + if snapshot.snackbar_open { 44 } else { 0 },
+                        left: if is_md2 { 0 } else { 16 } };
+                    Button(KEY_FAB) {
+                        props: { let p = md1::fab_props(snapshot.variant, snapshot.font);
+                            if is_md2 { p.bg(md2::TEAL_200).fg(rgb8(18, 18, 18)).accent(md2::TEAL_200) } else { p } };
+                        surface: md1::fab_surface(snapshot.variant);
+                        parts: md1::raised_button_parts();
+                    }
+                }
+            }
+            if snapshot.ios_sheet_open {
+                let w = vw.saturating_sub(if wide { 220 } else { 16 }).max(180);
+                let h = vh.saturating_sub(if wide { 140 } else { 220 }).max(150);
+                Modal(KEY_SHEET_MODAL) {
+                    width: Fill; height: Fill; overlay_policy: OverlayPolicy::LightDismiss; padding: 0;
+                    Column(KEY_SHEET_CARD) {
+                        width: Px(w); height: Px(h); padding: 14; gap: 10; radius: 18; smooth_corners: true;
+                        parts: Column::parts().background( PartStyle::new().corners(CornerRadii::top(18)));
+                        bg: theme.colors.surface_floating; border: (theme.border, 1);
+                        offset: (((vw as i32 - w as i32) / 2).max(0) as i16, (vh as i32 - h as i32).max(40) as i16);
+                        Label(Key(93)) { text: "Detent Sheet"; fg: theme.text; font: snapshot.font; }
+                        Label(Key(94)) {
+                            text: if snapshot.system == DesignSystem::Ios { "Background scaled 920‰" } else { "LightDismiss modal sheet" };
+                            fg: theme.text_muted; font: snapshot.font;
+                        }
+                        Button(KEY_SHEET_DONE) { props: theme.primary_button().into(); width: Px(112); height: Px(36); text: "Done"; }
+                    }
+                }
+            }
+        }
+    }
+}
+
 impl ThemeShowcaseApp {
     fn build_view(
         model: &ShowcaseModel,
         values: OutputValues<'_>,
         out: &mut ViewBuilder<'_>,
     ) -> Result<(), BuildError> {
-        let theme = model.active_theme();
-        let vw = model.viewport.width.max(96);
-        let vh = model.viewport.height.max(64);
-        let wide = vw >= 520;
-        let snapshot = model;
-
-        let outer_bg = if snapshot.system == DesignSystem::Ios && snapshot.ios_sheet_open {
-            Rgb565::new(0, 0, 0)
-        } else {
-            theme.background
-        };
-
-        let is_md2 = snapshot.system == DesignSystem::Md2;
-        page! { scene(KEY_ROOT) {
-            values: values;
-            bg: outer_bg;
-            Stack(KEY_OUTER_STACK) {
-                width: Fill; height: Fill;
-                Column(KEY_MAIN_SHELL) {
-                    apply: apply_modal_backdrop_scale(if snapshot.system == DesignSystem::Ios && snapshot.ios_sheet_open { 1000 } else { 0 }, 920);
-                    width: Fill; height: Fill; bg: theme.background;
-                    PageHeader { model: snapshot; theme: theme; wide: wide; }
-                    SubBar { model: snapshot; theme: theme; _vw: vw as u16; }
-                    PageBody { model: snapshot; theme: theme; wide: wide; values: values; }
-                    BottomBar { model: snapshot; theme: theme; }
-                }
-                if snapshot.snackbar_open {
-                    Modal(KEY_SNACKBAR_OVERLAY) {
-                        width: Fill; height: Fill; overlay_policy: OverlayPolicy::Modeless;
-                        stack_align: StackAlign::BottomCenter;
-                        padding: EdgeInsets { top: 0, right: 12, bottom: 50, left: 12 };
-                        Row(KEY_SNACKBAR_BOX) {
-                            width: Fill; height: Content; padding: EdgeInsets::symmetric(10, 4); gap: 6;
-                            radius: 4; bg: rgb8(50, 50, 52); fg: rgb8(255, 255, 255);
-                            font: snapshot.font; align_cross: Align::Center;
-                            Label(Key(87)) {
-                                width: Fill; height: Content; text: "Action saved";
-                                fg: rgb8(255, 255, 255); font: snapshot.font;
-                            }
-                            Button(KEY_SNACKBAR_CLOSE) {
-                                width: Px(48); height: Content; padding: EdgeInsets::symmetric(4, theme.density.pad_y);
-                                text: "OK"; fg: if theme.is_monochrome() { rgb8(255, 255, 255) } else { md1::PINK_A100 };
-                                font: snapshot.font; clickable: true; focusable: true;
-                            }
-                        }
-                    }
-                }
-                if matches!(snapshot.system, DesignSystem::Md1 | DesignSystem::Md2) && snapshot.page == ShowcasePage::Overview {
-                    Modal(KEY_FAB_OVERLAY) {
-                        width: Fill; height: Fill; overlay_policy: OverlayPolicy::Modeless;
-                        stack_align: if is_md2 { StackAlign::BottomCenter } else { StackAlign::BottomEnd };
-                        padding: EdgeInsets { top: 0, right: if is_md2 { 0 } else { 16 },
-                            bottom: (if is_md2 { 10 } else { 48 }) + if snapshot.snackbar_open { 44 } else { 0 },
-                            left: if is_md2 { 0 } else { 16 } };
-                        Button(KEY_FAB) {
-                            props: { let p = md1::fab_props(snapshot.variant, snapshot.font);
-                                if is_md2 { p.bg(md2::TEAL_200).fg(rgb8(18, 18, 18)).accent(md2::TEAL_200) } else { p } };
-                            surface: md1::fab_surface(snapshot.variant);
-                            parts: md1::raised_button_parts();
-                        }
-                    }
-                }
-                if snapshot.ios_sheet_open {
-                    let w = vw.saturating_sub(if wide { 220 } else { 16 }).max(180);
-                    let h = vh.saturating_sub(if wide { 140 } else { 220 }).max(150);
-                    Modal(KEY_SHEET_MODAL) {
-                        width: Fill; height: Fill; overlay_policy: OverlayPolicy::LightDismiss; padding: 0;
-                        Column(KEY_SHEET_CARD) {
-                            width: Px(w); height: Px(h); padding: 14; gap: 10; radius: 18; smooth_corners: true;
-                            parts: Column::parts().background( PartStyle::new().corners(CornerRadii::top(18)));
-                            bg: theme.colors.surface_floating; border: (theme.border, 1);
-                            offset: (((vw as i32 - w as i32) / 2).max(0) as i16, (vh as i32 - h as i32).max(40) as i16);
-                            Label(Key(93)) { text: "Detent Sheet"; fg: theme.text; font: snapshot.font; }
-                            Label(Key(94)) {
-                                text: if snapshot.system == DesignSystem::Ios { "Background scaled 920‰" } else { "LightDismiss modal sheet" };
-                                fg: theme.text_muted; font: snapshot.font;
-                            }
-                            Button(KEY_SHEET_DONE) { props: theme.primary_button().into(); width: Px(112); height: Px(36); text: "Done"; }
-                        }
-                    }
-                }
-            }
-        }}
-        .build(out)
+        THEME_SHOWCASE!(scene(model, values)).build(out)
     }
 }
 
+fn outer_background(model: &ShowcaseModel) -> Rgb565 {
+    if model.system == DesignSystem::Ios && model.ios_sheet_open {
+        Rgb565::new(0, 0, 0)
+    } else {
+        model.active_theme().background
+    }
+}
 fn handle_action(model: &mut ShowcaseModel, act: UiAction) -> Change {
     match act.kind {
         ActionKind::Dismiss => {

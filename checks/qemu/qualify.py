@@ -5,18 +5,104 @@ from pathlib import Path
 import subprocess
 import sys
 
-from support import CHECKS, CONFIGS, DEFAULT_MACHINE, DEMOS, MACHINES, ROOT, TOOLS
+from support import CHECKS, CONFIGS, DEFAULT_MACHINE, DEMOS, MACHINES, ROOT, TOOLS, compare_checkpoints
+
+
+def check_released_menu(record):
+    # The two captures are from the same press/release. A spare transition tree
+    # previously left tab 14 pressed on the forced-full desktop render.
+    expected = [
+        ("menu", 900, "7f33d9b9edd7065f6fd8bb487c6d6652f5c141cf1c9dcd7822a75228724b5c1b"),
+        ("submenu", 1400, "8a50fa51ff5210abe58876a688ec61ada8aab4ba950278624b2f5f3a386e9402"),
+    ]
+    frames = [(f["name"], f["ms"], f["sha256"]) for f in record["frames"]]
+    if frames != expected or record["trace_sha256"] != "28d0018bdaf1ed1096a83bbb4da43781e342bd81af93b4591fead323346b3b4c":
+        raise ValueError(f"{record['machine']}: menu differs from the released-tab reference")
+
+
+def compare_matrix(baseline, out):
+    def load(path):
+        return json.loads(path.read_text())
+
+    old_summary, new_summary = load(baseline / "summary.json"), load(out / "summary.json")
+    for field in ("qemu", "application_machines", "board_manifests", "demos", "additional_sizes", "application_captures"):
+        if old_summary[field] != new_summary[field]:
+            raise ValueError(f"matrix configuration or coverage differs: {field}")
+
+    def runs(root):
+        found = {}
+        for path in root.rglob("result.json"):
+            record = load(path)
+            if isinstance(record, dict) and "trace_sha256" in record:
+                found[path.relative_to(root)] = record
+        return found
+
+    old_runs, new_runs = runs(baseline), runs(out)
+    if old_runs.keys() != new_runs.keys():
+        raise ValueError(f"matrix replay coverage differs: {old_runs.keys() ^ new_runs.keys()}")
+    captures = 0
+    for name, current in new_runs.items():
+        compare_checkpoints(old_runs[name], current, name)
+        if current.get("demo") == "menu":
+            check_released_menu(current)
+        captures += len(current["frames"])
+
+    peripheral_runs = 0
+    for name, inputs in [
+        ("sensors", ("cpuid", "millidegrees", "brightness", "eeprom_prefix")),
+        ("spi-flash", ("machine", "jedec", "temperature_tenths", "brightness", "spi_readback")),
+    ]:
+        rel = Path(name) / "result.json"
+        for old, new in zip(load(baseline / rel), load(out / rel), strict=True):
+            if any(old[field] != new[field] for field in inputs):
+                raise ValueError(f"{name}: peripheral data changed")
+            compare_checkpoints(old, new, f"{name}/{new['brightness']}")
+            peripheral_runs += 1
+            captures += len(new["frames"])
+    for name in ("panels/result.json", "led/result.json", "ramfb/result.json", "drivers/commands.bin"):
+        if (baseline / name).read_bytes() != (out / name).read_bytes():
+            raise ValueError(f"{name}: scanout or controller transactions changed")
+
+    old_perf = load(baseline / "performance/result.json")
+    new_perf = load(out / "performance/result.json")
+    periods = []
+    for old, new in zip(old_perf, new_perf, strict=True):
+        for field in ("machine", "raster_backend", "policy", "unit", "icount_shift", "repetitions", "trace", "qemu"):
+            if old[field] != new[field]:
+                raise ValueError(f"performance workload or machine differs: {field}")
+        for a, b in zip(old["records"], new["records"], strict=True):
+            if a["record"] != b["record"]:
+                raise ValueError("performance sample name differs")
+            row = {field: new[field] for field in ("machine", "raster_backend", "policy", "unit")}
+            row["record"] = b["record"]
+            for operation in ("dispatch", "present"):
+                row[operation] = {p: b[operation][p] - a[operation][p] for p in ("p50", "p95", "worst")}
+            periods.append(row)
+    (out / "comparison.json").write_text(json.dumps(
+        dict(replays=len(new_runs) + peripheral_runs, captures=captures, performance_delta=periods), indent=2) + "\n")
+    print(f"Matched {captures} checkpoints in {len(new_runs) + peripheral_runs} replays; {len(periods)} counter comparisons")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--offline", action="store_true")
+    parser.add_argument("--baseline", type=Path, help="directory of a frozen matrix replay")
     parser.add_argument("--out", type=Path, default=ROOT / "target/qemu-matrix")
+    parser.add_argument("--compare-only", action="store_true", help="compare two completed matrix directories")
     args = parser.parse_args()
     out = args.out.resolve()
+    if args.baseline and args.baseline.resolve() == out:
+        parser.error("--baseline and --out must be different directories")
+    if args.compare_only:
+        if not args.baseline:
+            parser.error("--compare-only requires --baseline")
+        return compare_matrix(args.baseline, out)
     cargo_flags = ["--offline"] if args.offline else []
 
     def run(script, *options):
+        if args.baseline and script == TOOLS / "run.py":
+            folder = Path(options[options.index("--out") + 1])
+            options = (*options, "--baseline", args.baseline / folder.relative_to(out))
         subprocess.run([sys.executable, script, *options], check=True)
 
     hashes = {}
@@ -25,6 +111,8 @@ def main():
         folder = out if machine == DEFAULT_MACHINE else out / machine
         for demo in (["mono"] if MACHINES[machine].mono_only else DEMOS):
             record = json.loads((folder / demo / "result.json").read_text())
+            if demo == "menu":
+                check_released_menu(record)
             observed = [(f["name"], f["ms"], f["size"], f["sha256"]) for f in record["frames"]]
             if observed != hashes.setdefault(demo, observed):
                 raise RuntimeError(f"{machine}/{demo}: CPU replay diverged")
@@ -83,6 +171,8 @@ def main():
                    driver_traces=list(json.loads((out / "drivers/commands.json").read_text())),
                    sensor_captures=sum(len(r["frames"]) for r in json.loads((out / "sensors/result.json").read_text())))
     (out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+    if args.baseline:
+        compare_matrix(args.baseline, out)
     print(f"PASS. Results in {out / 'summary.json'}")
 
 

@@ -14,6 +14,7 @@ from runner import (
     build,
     build_env,
     check_cpuid,
+    compare_checkpoints,
     default_trace,
     demo_plan_args,
     png_rows,

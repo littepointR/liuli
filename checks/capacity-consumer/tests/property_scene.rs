@@ -187,6 +187,25 @@ fn ordinary_events_patch_multiple_controls_and_retry_only_the_view() {
 }
 
 #[test]
+fn changing_utf8_length_with_identical_glyphs_keeps_the_mounted_layout() {
+    // Both characters use the same fallback glyph in this font.
+    let mut model = Model { reading: "\u{378}", value: 50, narrow: false, overflow: false, messages: 0 };
+    let mut storage = Storage::new();
+    let mut ui = Engine::<Device>::new_in_place(&mut storage, model,
+        liuli::text::misc_fixed::MEDIUM_6X10, Rect::new(0, 0, 160, 120), InstantMs(0)).unwrap();
+    let builds = BUILDS.get();
+    for (i, reading) in ["\u{10ffff}", "\u{378}"].into_iter().enumerate() {
+        model.reading = reading;
+        ui.try_message(model, InstantMs(i as u64 + 1), false).unwrap();
+        assert_eq!(BUILDS.get(), builds);
+        let tree = ui.active_tree();
+        for key in [LABEL, MIRROR] {
+            assert_eq!(tree.text_str(tree.node_by_key(key).unwrap().props.text()), reading);
+        }
+    }
+}
+
+#[test]
 fn captured_pointer_move_updates_bound_slider_without_rebuilding_layout() {
     let mut storage = Storage::new();
     let mut ui = Engine::<Device>::new_in_place_with_profile(

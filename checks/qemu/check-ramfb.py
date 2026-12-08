@@ -49,7 +49,7 @@ def main():
                 frame = list(read_frames((work / "frames.bin").read_bytes()))[-1]
                 (work / "frames.bin").unlink()
                 ppm = capture(board, elf, work)
-            w, h, raw = frame[2], frame[3], frame[6]
+            w, h, raw = frame[2], frame[3], frame[-1]
             if [w, h] != config["screen"]["size"]:
                 raise ValueError(f"{board}: unexpected framebuffer size {w}x{h}")
             header = f"P6\n{w} {h}\n255\n".encode()

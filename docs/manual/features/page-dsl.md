@@ -14,7 +14,7 @@
 
 :::cards
 @item 固定页与动态页自动分流 | 编译期静态决策
-页面宏在编译器检查节点种类、父子层次、数值范围与字段读写依赖。若整棵树仅由原生节点、常量尺寸、静态循环及可独立路由的输出属性构成，宏自动生成只读常量固定页表，连主模型结构也不常驻重算；一旦包含条件分支、有界列表、局部变量或复合控件构建器，宏切换为带精确脏源掩码的动态构建函数，且未变化分支跳过建树。
+编译器检查节点种类、键、父子层次与字段依赖，并将固定结构和常量放入 Flash。挂载条件分支、有界行、片段或槽时，页面只登记当前分支使用的结构字段。隐藏分支独有的字段变化会跳过建树。手写 Rust 组件也可以在挂载时登记依赖。
 @item 一次遍历同时生成构建与分发 | 动作路线零重算
 包含局部条件与受控行循环的片段或槽位会在同一轮编译展开中分别导出建树闭包与动作解码分支。事件派发时直接比对显式键或通过查表反推业务主键，既不构造屏幕之外的虚拟列表行，也不把只读用于消息编码的模型字段引入页面重布局依赖。
 :::
@@ -211,19 +211,12 @@ impl App for EditorApp {
     }}
 }
 
-// 同构声明保留树与 1bpp OLED 的单色流式页面（liuli_widgets::flow::page!）：
-pub const FLOW_PAGE: liuli_widgets::flow::FlowLayout<6> = liuli_widgets::flow::page! {
-    Column(Key(801)) {
-        Row(HEADER) {
-            Title(TITLE) {}
-            ProgressBar(GAUGE) {}
-        }
-        Menu(MENU) {}
-        Label(HELP) {}
-    }
-};
 ```
 :::
+
+共享菜单将普通 `page!` 生成的固定结构用于 OLED 和彩屏。OLED 使用编译期提取的字段订阅表直接更新标题和进度值。宽度固定的标题变化只刷新自己的区域，同行进度条随文字宽度移动时会重排并重画这一行。当前紧凑布局支持行、列、文字、进度条和由宿主提供的菜单。实现和可运行的用例见[共享菜单源码](../../../apps/menu-demo/src/lib.rs)和[行宽变更回归](../../../crates/widgets/tests/menu_flow.rs)。
+
+命名动态页用 `NAME!()` 接入 `App` 时，分支条件本身始终订阅。分支内部用于布局的字段随 `if`、`match`、有界循环行及内容槽的实际挂载登记。例如，关闭的列表收到新行数据时可以保留当前树，再次打开会读取最近的数据。在已挂载的分支中，直接读取整个 `model` 的 Rust 表达式会保守地订阅整个模型。[动态分支消费者回归](../../../checks/capacity-consumer/tests/page_dsl.rs)
 
 ### 从默认控件到局部定制
 
@@ -262,11 +255,15 @@ ProgressBar(K_DOWNLOAD) {
 
 ### 入口形态与主题规则
 
+普通正文可写 `Label(KEY) { text: "就绪"; }`。标题添加 `variant: Title;`，说明文字添加 `variant: Caption;`。两种样式随主题解析，同一个声明也能为小屏选择标题或正文字体。
+
 | 声明原语 | 返回类型 / 展开位置 | 核心用途与约束 |
 |---|---|---|
 | `page! { page NAME(ROOT) { ... } }` | 生成静态页或动态页构建器及 `NAME!` 宏 | 仅含原生固定节点/常量布局/可路由绑定时折叠为 `FixedPage`（ROM 只读表），否则自动退为动态构建函数 |
 | `fixed_page! { page NAME(ROOT) { ... } }` | 编译期强制校验为静态 `FixedPage` | 若误写动态分支、组合控件或运行时属性，宏直接报错拦截，适合极端低体积固定界面 |
 | `NAME!();` / `NAME!(model(Fields::read));` | 在 `impl App` 内展开 | 生成 `ViewState`、`OUTPUT_VIEW` 和 `on_action`；后者改用 `OutputView::model` 借用全模型构建并支持局部输出刷新 |
+| `NAME!(pages(reader))` | 在 `impl App` 内展开 | 从当前业务页读取字段并保留该页的结构状态，见 Mono 全控件示例。 |
+| `NAME!(scene(model, values))` | 由命名动态页面创建 `Scene` | 宿主可传入同一份字段读者，以同一页面声明构建转场快照或独立全量参考。 |
 | `page! { scene(ROOT) { ... } }` | 实现 `Scene`（含动作时兼实现 `ActionRoute<Msg>`） | 嵌入传统 `App::view`，用 `scene.dispatch(event)` 转发动作；支持 `values:` 与 `on_action:` |
 | `page! { children(ui) { ... } }` | 向已有 `Children` 挂载子树（含动作时返回解码闭包） | 在局部辅助函数或组件内部用声明式语法构建子元素，支持 `let` 与 `values:` |
 | `page! { fragment::<Theme>(base_key) { ... } }` | `impl Fragment<Msg, Theme> + '_` | 可在命名页、`scene` 或其它片段中通过 `include expr;` 多次复用，省略键自动派生自 `base_key` |

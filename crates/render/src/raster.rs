@@ -3349,27 +3349,11 @@ fn blit_glyph_row(
             }
         }
         GlyphFormat::A1 => {
-            let mut px = vis_x0;
-            while px < vis_x1 {
-                let sx = (px - gx) as usize;
-                let lx = (px - band_x) as usize;
-                if (sx & 7) == 0 && px + 8 <= vis_x1 {
-                    let b = row[sx >> 3];
-                    if b == 0 {
-                        px += 8;
-                        continue;
-                    }
-                    if b == 0xff && !has_alpha {
-                        target.words_mut()[row_off + lx..row_off + lx + 8].fill(fg_raw);
-                        px += 8;
-                        continue;
-                    }
-                }
-                if ((row[sx >> 3] >> (7 - (sx & 7))) & 1) != 0 {
-                    blit_a4_cov(target, has_alpha, row_off + lx, fg_raw, 15, false);
-                }
-                px += 1;
-            }
+            let dst = row_off + (vis_x0 - band_x) as usize;
+            liuli_text::coverage::a1_spans(row, (vis_x0 - gx) as usize, (vis_x1 - vis_x0) as usize, |i, n| {
+                target.words_mut()[dst+i..dst+i+n].fill(fg_raw);
+                if has_alpha { target.set_opaque_span(dst+i, n); }
+            });
         }
         GlyphFormat::A2 => {
             for px in vis_x0..vis_x1 {

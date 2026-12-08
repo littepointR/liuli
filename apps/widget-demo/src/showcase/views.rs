@@ -1,7 +1,7 @@
 use super::{DemoTheme, ShowcaseModel, i18n};
 use core::num::NonZeroU16;
 use liuli::prelude::*;
-use liuli_menu_demo::{PAGE, Values, with_menu};
+use liuli_menu_demo::{mount_menu, with_menu};
 use liuli_widgets::{
     BannerKind, ButtonVariant, TabController, TabLayout, TabPage, Theme, VirtualList, banner,
     paint_overscroll_glow, paint_qr_code, rgb8, softkey_bar, wizard_steps,
@@ -289,33 +289,15 @@ fn build_menu(
     let zh = model.is_zh();
     let val = model.level.clamp(0, 100) as u8;
     let t = super::menu_theme(theme, model.menu_inverse);
-    let values = Values::new(
-        if zh { "数值 " } else { "Level " },
-        if zh {
-            "选择预设 · 切换深浅色调"
-        } else {
-            "Choose preset or toggle menu palette"
-        },
-        val,
+    use super::ControlField;
+    let readout = liuli_menu_demo::menu_readout!(
+        ControlField::Level.source(), [locale = ControlField::Locale.source()] =>
+        if locale.0 == 1 { "数值 " } else { "Level " }
     );
+    let help = if zh { "选择预设 · 切换深浅色调" } else { "Choose preset or toggle menu palette" };
     with_menu::<{ u16::MAX }, 16, _>(zh, val, model.menu_inverse, |menu| {
-        PAGE.mount(ui, &values, menu, &model.menu.state, t)
-    })?;
-    if liuli_menu_demo::level_changes_only_header(&model.menu.state) {
-        use super::ControlField;
-        const TITLE: Output = text_output!(
-            [
-                locale = ControlField::Locale.source(),
-                v = ControlField::Level.source()
-            ],
-            "{} {}%",
-            if locale.0 == 1 { "数值" } else { "Level" },
-            v
-        );
-        const GAUGE: Output = Output::progress(ControlField::Level.source());
-        liuli_menu_demo::bind_level_header(ui, model.outputs, &TITLE, &GAUGE)?;
-    }
-    Ok(())
+        mount_menu(ui, menu, &model.menu.state, &t, model.outputs, readout, Some(help))
+    })
 }
 
 fn build_coord_scroll(

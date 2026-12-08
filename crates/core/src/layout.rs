@@ -14,7 +14,7 @@ const HAS_CUSTOM_CONTAINER: bool = has_kind(NodeKind::CustomContainer);
 use crate::geometry::{Point, Rect, Size};
 use crate::node::{RetainedNode, RetainedTree, TextCache};
 use crate::part_style::{ContentIcon, IconPosition};
-use crate::view::{Align, FontId, Justify, Length, NodeKind, SlotLink, StackAlign, TextAlign};
+use crate::view::{Align, FontId, Length, NodeKind, SlotLink, StackAlign, TextAlign};
 
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
 pub struct Constraints {
@@ -401,6 +401,19 @@ pub struct VirtualRange {
     pub clamped_offset: i32,
 }
 
+/// Row indices intersecting a half-open window in content coordinates. The
+/// offset can run beyond the content during motion. Overscan is applied by
+/// callers that keep neighboring rows mounted.
+pub fn visible_rows(
+    count: usize, height: core::num::NonZeroU32, pixels: core::ops::Range<u32>,
+) -> core::ops::Range<usize> {
+    let row = height.get();
+    let first = ((pixels.start / row) as usize).min(count);
+    if pixels.is_empty() { return first..first; }
+    let end = (pixels.end.div_ceil(row) as usize).min(count);
+    first..end
+}
+
 /// Compute the materialized row window `[first, end)` and top/bottom spacer heights for a
 /// fixed-row-height virtualized scroll container.
 pub fn compute_virtual_range(
@@ -410,20 +423,18 @@ pub fn compute_virtual_range(
     viewport_height: u32,
     overscan: u32,
 ) -> Result<VirtualRange, crate::capacity::BuildError> {
-    if row_height == 0 {
-        return Err(crate::capacity::BuildError::InvalidRange);
-    }
+    let row = core::num::NonZeroU32::new(row_height).ok_or(crate::capacity::BuildError::InvalidRange)?;
     let extent = count
         .checked_mul(row_height)
         .filter(|v| *v <= i32::MAX as u32)
         .ok_or(crate::capacity::BuildError::InvalidRange)?;
     let y = (offset.max(0) as u32).min(extent.saturating_sub(viewport_height));
-    let first = (y / row_height).saturating_sub(overscan);
-    let end = y
-        .saturating_add(viewport_height)
-        .div_ceil(row_height)
-        .saturating_add(overscan)
-        .min(count);
+    let visible = visible_rows(count as usize, row, y..y.saturating_add(viewport_height));
+    let first = (visible.start as u32).saturating_sub(overscan);
+    // An empty viewport at a fractional row offset still keeps the boundary
+    // row in the mounted window for the existing virtual-list contract.
+    let end = if viewport_height == 0 { y.div_ceil(row_height) } else { visible.end as u32 };
+    let end = end.saturating_add(overscan).min(count);
     let before_px = first * row_height;
     let after_px = (count - end) * row_height;
     Ok(VirtualRange {
@@ -1104,9 +1115,8 @@ fn measure_leaf<M: TextMeasurer>(
                         .line_spacing(line_spacing),
                     n.props.is_rtl(),
                 );
-                let mut content_w = tm.size.width.max(tm.ink.w);
-                let (_, mut block_height) =
-                    label_vertical_bounds(height_prop, tm.size.height, tm.ink);
+                let Size { width: mut content_w, height: mut block_height } =
+                    label_intrinsic_size(tm.size, tm.ink, height_prop);
                 if let Some(i) = icon {
                     let (width, height) = if text_str.is_empty() {
                         (i.size, i.size)
@@ -1768,7 +1778,7 @@ fn measure_iterative<M: TextMeasurer>(
                             0
                         };
                         let first_share =
-                            ((remaining as u64 * weight as u64) / w_total as u64) as u32 + extra;
+                            flow::weighted_share(remaining, weight, w_total) + extra;
 
                         stack[top].phase = 2;
                         stack[top].active_child =
@@ -1986,7 +1996,7 @@ fn measure_iterative<M: TextMeasurer>(
                         0
                     };
                     let share =
-                        ((remaining as u64 * weight as u64) / w_total as u64) as u32 + extra;
+                        flow::weighted_share(remaining, weight, w_total) + extra;
 
                     stack[top].phase = 2;
                     stack[top].active_child = SlotLink::from_slot_u16(ff).unwrap_or(SlotLink::NONE);
@@ -2059,7 +2069,7 @@ fn measure_iterative<M: TextMeasurer>(
                             0
                         };
                         let share =
-                            ((remaining as u64 * weight as u64) / w_total as u64) as u32 + extra;
+                            flow::weighted_share(remaining, weight, w_total) + extra;
                         stack[top].active_child =
                             SlotLink::from_slot_u16(nf).unwrap_or(SlotLink::NONE);
                         let child_c = child_constraints_flex(
@@ -2354,7 +2364,7 @@ fn distribute_base_sum(
     while let Some(idx) = ch {
         let cn = &tree.nodes[idx as usize];
         if let Some(w) = is_main_fill(parent_kind, cn.props.width_len(), cn.props.height_len()) {
-            sum += ((remaining as u64 * w as u64) / w_total as u64) as u32;
+            sum += flow::weighted_share(remaining, u32::from(w), w_total);
         }
         ch = next_visible_sibling(tree, idx);
     }
@@ -2951,12 +2961,7 @@ struct ArrangeDepthFrame {
     rect_or_content: Rect,
     clip: Rect,
     hard_clip: Rect,
-    cursor: i64,
-    remaining: u32,
-    w_total: u32,
-    rem_left: u32,
-    extra_gap: u16,
-    extra_gap_rem: u16,
+    line: flow::LineCursor,
     grid_cols: u8,
     grid_col: u8,
     grid_row_h: u16,
@@ -2974,12 +2979,7 @@ impl ArrangeDepthFrame {
         rect_or_content: Rect::ZERO,
         clip: Rect::ZERO,
         hard_clip: Rect::ZERO,
-        cursor: 0,
-        remaining: 0,
-        w_total: 1,
-        rem_left: 0,
-        extra_gap: 0,
-        extra_gap_rem: 0,
+        line: flow::LineCursor::EMPTY,
         grid_cols: 1,
         grid_col: 0,
         grid_row_h: 0,
@@ -3116,86 +3116,21 @@ fn arrange_iterative(
             match kind {
                 NodeKind::Row | NodeKind::Column => {
                     let is_row = kind == NodeKind::Row;
-                    let mut vis_count = 0u16;
-                    let mut non_fill_sum = 0u32;
-                    let mut total_weight = 0u32;
-
-                    let mut ch = first_visible_child(tree, first_child);
-                    while let Some(ch_idx) = ch {
-                        vis_count += 1;
-                        let cn = &tree.nodes[ch_idx as usize];
-                        if let Some(w) =
-                            is_main_fill(kind, cn.props.width_len(), cn.props.height_len())
-                        {
-                            total_weight += w as u32;
+                    let rtl = tree.nodes[slot as usize].props.is_rtl();
+                    let axis = if is_row { flow::Axis::Horizontal } else { flow::Axis::Vertical };
+                    let children = core::iter::successors(first_visible_child(tree, first_child),
+                        |&child| next_visible_sibling(tree, child));
+                    let line = flow::LineCursor::start(axis, content, rtl,
+                        tree.nodes[slot as usize].props.justify(), children.map(|child| {
+                            let props = &tree.nodes[usize::from(child)].props;
+                            let weight = is_main_fill(kind, props.width_len(), props.height_len()).map(u32::from);
+                            let outer = child_outer_size(tree, child);
+                            (weight, if is_row { outer.width } else { outer.height })
+                        }), |count| if is_row {
+                            count.saturating_sub(1) * u32::from(gap)
                         } else {
-                            let outer = child_outer_size(tree, ch_idx);
-                            non_fill_sum = non_fill_sum.saturating_add(if is_row {
-                                outer.width
-                            } else {
-                                outer.height
-                            });
-                        }
-                        ch = next_visible_sibling(tree, ch_idx);
-                    }
-
-                    let gap_total = if is_row {
-                        (vis_count.saturating_sub(1) as u32) * (gap as u32)
-                    } else {
-                        vertical_gap_total(tree, first_child, vis_count, gap as u32)
-                    };
-                    let avail_main = if is_row { content.w } else { content.h };
-                    let remaining =
-                        avail_main.saturating_sub(non_fill_sum.saturating_add(gap_total));
-                    let w_total = total_weight.max(1);
-                    let rem_left = if total_weight > 0 {
-                        remaining - distribute_base_sum(tree, kind, first_child, remaining, w_total)
-                    } else {
-                        0
-                    };
-                    let (justify_cursor, extra_gap, extra_gap_rem) =
-                        if total_weight == 0 && vis_count > 0 && remaining > 0 {
-                            let cnt = vis_count as u32;
-                            match tree.nodes[slot as usize].props.justify() {
-                                Justify::Start => (0i64, 0u16, 0u16),
-                                Justify::Center => ((remaining / 2) as i64, 0, 0),
-                                Justify::End => (remaining as i64, 0, 0),
-                                Justify::SpaceBetween => {
-                                    if cnt > 1 {
-                                        let gaps = cnt - 1;
-                                        (
-                                            0,
-                                            (remaining / gaps).min(u16::MAX as u32) as u16,
-                                            (remaining % gaps).min(u16::MAX as u32) as u16,
-                                        )
-                                    } else {
-                                        (0, 0, 0)
-                                    }
-                                }
-                                Justify::SpaceAround => {
-                                    let unit = remaining / cnt;
-                                    let rem = remaining % cnt;
-                                    (
-                                        (unit / 2) as i64,
-                                        unit.min(u16::MAX as u32) as u16,
-                                        rem.min(u16::MAX as u32) as u16,
-                                    )
-                                }
-                                Justify::SpaceEvenly => {
-                                    let gaps = cnt + 1;
-                                    let unit = remaining / gaps;
-                                    let rem = remaining % gaps;
-                                    let lead = u32::from(rem > 0);
-                                    (
-                                        (unit + lead) as i64,
-                                        unit.min(u16::MAX as u32) as u16,
-                                        rem.saturating_sub(lead).min(u16::MAX as u32) as u16,
-                                    )
-                                }
-                            }
-                        } else {
-                            (0i64, 0u16, 0u16)
-                        };
+                            vertical_gap_total(tree, first_child, count as u16, u32::from(gap))
+                        });
 
                     #[cfg(feature = "layout-plus")]
                     let row_baseline = if is_row
@@ -3215,7 +3150,6 @@ fn arrange_iterative(
                         0
                     };
 
-                    let rtl = tree.nodes[slot as usize].props.is_rtl();
                     stack[top].phase = 1;
                     stack[top].next_child = first_visible_child(tree, first_child)
                         .and_then(SlotLink::from_slot_u16)
@@ -3223,16 +3157,7 @@ fn arrange_iterative(
                     stack[top].rect_or_content = content;
                     stack[top].clip = child_clip;
                     stack[top].hard_clip = child_hard_clip;
-                    stack[top].cursor = if is_row && rtl {
-                        content.w as i64 - justify_cursor
-                    } else {
-                        justify_cursor
-                    };
-                    stack[top].remaining = remaining;
-                    stack[top].w_total = w_total;
-                    stack[top].rem_left = rem_left;
-                    stack[top].extra_gap = extra_gap;
-                    stack[top].extra_gap_rem = extra_gap_rem;
+                    stack[top].line = line;
                     #[cfg(feature = "layout-plus")]
                     {
                         stack[top].row_baseline = row_baseline;
@@ -3288,7 +3213,7 @@ fn arrange_iterative(
                     stack[top].rect_or_content = content;
                     stack[top].clip = child_clip;
                     stack[top].hard_clip = child_hard_clip;
-                    stack[top].cursor = if is_x {
+                    stack[top].line.cursor = if is_x {
                         if rtl {
                             content.x as i64 + content.w as i64 + scroll_off as i64
                         } else {
@@ -3306,7 +3231,7 @@ fn arrange_iterative(
                     stack[top].rect_or_content = content;
                     stack[top].clip = child_clip;
                     stack[top].hard_clip = child_hard_clip;
-                    stack[top].cursor = 0;
+                    stack[top].line.cursor = 0;
                     #[cfg(feature = "grid-tracks")]
                     if let Some(template) = tree.layout_extras.grid_at(slot as usize, content.w) {
                         crate::grid::arrange(tree, slot as usize, template, content);
@@ -3333,9 +3258,9 @@ fn arrange_iterative(
                     stack[top].rect_or_content = content;
                     stack[top].clip = child_clip;
                     stack[top].hard_clip = child_hard_clip;
-                    stack[top].cursor = 0;
-                    stack[top].remaining = 0;
-                    stack[top].w_total = 0;
+                    stack[top].line.cursor = 0;
+                    stack[top].line.remaining = 0;
+                    stack[top].line.w_total = 0;
                 }
                 NodeKind::TabBar if HAS_TAB_BAR => {
                     let plan = tabs::BarLayout::measure(tree, slot, content.w);
@@ -3387,128 +3312,27 @@ fn arrange_iterative(
                     let is_row = kind == NodeKind::Row;
                     let cn = &tree.nodes[ch as usize];
                     let m = tree.layout_extras.get(ch as usize).margin;
-                    let (m_main, m_cross) = if is_row {
-                        (m.horizontal(), m.vertical())
+                    let (axis, cross_len, outer, spacing) = if is_row {
+                        (flow::Axis::Horizontal, cn.props.height_len(),
+                            cn.measured_size.width.saturating_add(m.horizontal()), gap)
                     } else {
-                        (m.vertical(), m.horizontal())
+                        (flow::Axis::Vertical, cn.props.width_len(), child_outer_size(tree, ch).height,
+                            i64::from(vertical_gap_after(tree, ch, gap.max(0) as u32)))
                     };
-                    let (box_main, outer_main) = if let Some(w) =
-                        is_main_fill(kind, cn.props.width_len(), cn.props.height_len())
-                    {
-                        let extra = if stack[top].rem_left > 0 {
-                            stack[top].rem_left -= 1;
-                            1
-                        } else {
-                            0
-                        };
-                        let total_main = ((frame.remaining as u64 * w as u64)
-                            / frame.w_total as u64) as u32
-                            + extra;
-                        (total_main.saturating_sub(m_main), total_main)
-                    } else {
-                        let bm = if is_row {
-                            cn.measured_size.width
-                        } else {
-                            cn.measured_size.height
-                        };
-                        let om = if is_row {
-                            bm.saturating_add(m_main)
-                        } else {
-                            child_outer_size(tree, ch).height
-                        };
-                        (bm, om)
-                    };
-
-                    let avail_cross = if is_row { content.h } else { content.w };
-                    let child_cross_len = if is_row {
-                        cn.props.height_len()
-                    } else {
-                        cn.props.width_len()
-                    };
-                    let (box_cross, outer_cross) = if align_cross == Align::Stretch
-                        || matches!(child_cross_len, Length::Fill(_))
-                    {
-                        (avail_cross.saturating_sub(m_cross), avail_cross)
-                    } else {
-                        let bc = if is_row {
-                            cn.measured_size.height
-                        } else {
-                            cn.measured_size.width
-                        };
-                        (bc, bc.saturating_add(m_cross))
-                    };
-                    let eff_align_cross = if !is_row && rtl {
-                        match align_cross {
-                            Align::Start => Align::End,
-                            Align::End => Align::Start,
-                            other => other,
-                        }
-                    } else {
-                        align_cross
-                    };
-                    let cross_off: i64 = match eff_align_cross {
-                        Align::Start | Align::Stretch => 0,
-                        #[cfg(feature = "layout-plus")]
-                        Align::Baseline if is_row => {
-                            let cb = child_baseline_in_outer(tree, ch, measurer).min(outer_cross);
-                            (i64::from(frame.row_baseline) - i64::from(cb))
-                                .min((avail_cross as i64) - (outer_cross as i64))
-                        }
-                        #[cfg(feature = "layout-plus")]
-                        Align::Baseline => 0,
-                        #[cfg(not(feature = "layout-plus"))]
-                        Align::Center | Align::Baseline => {
-                            ((avail_cross as i64) - (outer_cross as i64)) / 2
-                        }
-                        #[cfg(feature = "layout-plus")]
-                        Align::Center => ((avail_cross as i64) - (outer_cross as i64)) / 2,
-                        Align::End => (avail_cross as i64) - (outer_cross as i64),
-                    }
-                    .max(0);
-
-                    let rect = if is_row {
-                        let rx = if rtl {
-                            content.x as i64 + frame.cursor - outer_main as i64 + i64::from(m.left)
-                        } else {
-                            content.x as i64 + frame.cursor + i64::from(m.left)
-                        };
-                        Rect::new(
-                            rx.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
-                            (content.y as i64 + cross_off + i64::from(m.top))
-                                .clamp(i32::MIN as i64, i32::MAX as i64)
-                                as i32,
-                            box_main,
-                            box_cross,
-                        )
-                    } else {
-                        Rect::new(
-                            (content.x as i64 + cross_off + i64::from(m.left))
-                                .clamp(i32::MIN as i64, i32::MAX as i64)
-                                as i32,
-                            (content.y as i64 + frame.cursor + i64::from(m.top))
-                                .clamp(i32::MIN as i64, i32::MAX as i64)
-                                as i32,
-                            box_cross,
-                            box_main,
-                        )
-                    };
-                    let mut step_extra = u32::from(frame.extra_gap);
-                    if stack[top].extra_gap_rem > 0 {
-                        stack[top].extra_gap_rem -= 1;
-                        step_extra += 1;
-                    }
-                    let step_gap = if is_row {
-                        gap
-                    } else {
-                        vertical_gap_after(tree, ch, gap.max(0) as u32) as i64
-                    };
-                    let step = outer_main as i64 + step_gap + step_extra as i64;
-                    if is_row && rtl {
-                        stack[top].cursor -= step;
-                    } else {
-                        stack[top].cursor += step;
-                    }
-                    rect
+                    let weight = is_main_fill(kind, cn.props.width_len(), cn.props.height_len());
+                    stack[top].line.next(axis, content, rtl, m, weight.map(u32::from),
+                        cn.measured_size, outer, matches!(cross_len, Length::Fill(_)),
+                        align_cross, spacing, |outer| {
+                            #[cfg(feature = "layout-plus")]
+                            {
+                                if is_row {
+                                    let child = child_baseline_in_outer(tree, ch, measurer).min(outer);
+                                    i64::from(frame.row_baseline) - i64::from(child)
+                                } else { 0 }
+                            }
+                            #[cfg(not(feature = "layout-plus"))]
+                            { i64::from((if is_row { content.h } else { content.w }).saturating_sub(outer) / 2) }
+                        })
                 }
                 NodeKind::ScrollY if HAS_SCROLL => {
                     let cn = &tree.nodes[ch as usize];
@@ -3539,12 +3363,12 @@ fn arrange_iterative(
                         Align::End => content.x + content.w.saturating_sub(outer_w) as i32,
                         _ => content.x,
                     };
-                    let raw_y = frame.cursor + i64::from(m.top);
+                    let raw_y = frame.line.cursor + i64::from(m.top);
                     #[allow(unused_mut)]
                     let mut final_y = raw_y;
                     #[cfg(feature = "layout-plus")]
                     if tree.layout_extras.is_sticky(ch as usize) && raw_y < i64::from(content.y) {
-                        let mut scan_cursor = frame.cursor
+                        let mut scan_cursor = frame.line.cursor
                             + child_outer_size(tree, ch).height as i64
                             + vertical_gap_after(tree, ch, gap.max(0) as u32) as i64;
                         let mut next_sticky_y = i64::MAX;
@@ -3570,7 +3394,7 @@ fn arrange_iterative(
                     );
                     let step_h = child_outer_size(tree, ch).height as i64;
                     let step_gap = vertical_gap_after(tree, ch, gap.max(0) as u32) as i64;
-                    stack[top].cursor += step_h + step_gap;
+                    stack[top].line.cursor += step_h + step_gap;
                     rect
                 }
                 NodeKind::ScrollX if HAS_SCROLL => {
@@ -3597,9 +3421,9 @@ fn arrange_iterative(
                         _ => content.y,
                     };
                     let rx = if rtl {
-                        frame.cursor - outer_w as i64 + i64::from(m.left)
+                        frame.line.cursor - outer_w as i64 + i64::from(m.left)
                     } else {
-                        frame.cursor + i64::from(m.left)
+                        frame.line.cursor + i64::from(m.left)
                     };
                     let rect = Rect::new(
                         rx.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
@@ -3609,9 +3433,9 @@ fn arrange_iterative(
                     );
                     let step = outer_w as i64 + gap;
                     if rtl {
-                        stack[top].cursor -= step;
+                        stack[top].line.cursor -= step;
                     } else {
-                        stack[top].cursor += step;
+                        stack[top].line.cursor += step;
                     }
                     rect
                 }
@@ -3662,7 +3486,7 @@ fn arrange_iterative(
                     };
                     let rect = Rect::new(
                         x,
-                        (content.y as i64 + frame.cursor + i64::from(m.top))
+                        (content.y as i64 + frame.line.cursor + i64::from(m.top))
                             .clamp(i32::MIN as i64, i32::MAX as i64) as i32,
                         cw,
                         ch_h,
@@ -3670,7 +3494,7 @@ fn arrange_iterative(
                     let outer_h = ch_h.saturating_add(m.vertical());
                     let next_row_h = u32::from(frame.grid_row_h).max(outer_h);
                     if col + 1 >= cols {
-                        stack[top].cursor += next_row_h as i64 + row_gap;
+                        stack[top].line.cursor += next_row_h as i64 + row_gap;
                         stack[top].grid_col = 0;
                         stack[top].grid_row_h = 0;
                     } else {
@@ -3692,9 +3516,9 @@ fn arrange_iterative(
                     } else {
                         gap.max(0)
                     };
-                    let mut rx = frame.remaining;
-                    let mut ry = frame.cursor;
-                    let mut rh = frame.w_total;
+                    let mut rx = frame.line.remaining;
+                    let mut ry = frame.line.cursor;
+                    let mut rh = frame.line.w_total;
                     if rx > 0 && rx.saturating_add(gap_h).saturating_add(outer_w) > content.w {
                         ry += rh as i64 + row_gap;
                         rx = 0;
@@ -3717,9 +3541,9 @@ fn arrange_iterative(
                         cw,
                         ch_h,
                     );
-                    stack[top].remaining = x_off.saturating_add(outer_w);
-                    stack[top].cursor = ry;
-                    stack[top].w_total = rh.max(outer_h);
+                    stack[top].line.remaining = x_off.saturating_add(outer_w);
+                    stack[top].line.cursor = ry;
+                    stack[top].line.w_total = rh.max(outer_h);
                     rect
                 }
                 NodeKind::CustomContainer | NodeKind::TabBar
@@ -4066,6 +3890,11 @@ pub(crate) fn label_boxes(
 }
 
 /// The font's logical lines and its rasterized accents or descenders can have different extents.
+pub fn label_intrinsic_size(logical: Size, ink: Rect, height: Length) -> Size {
+    let (_, height) = label_vertical_bounds(height, logical.height, ink);
+    Size::new(logical.width.max(ink.w), height)
+}
+
 pub(crate) fn label_vertical_bounds(height: Length, logical: u32, ink: Rect) -> (i32, u32) {
     if height != Length::Content || ink.is_empty() {
         return (0, logical);

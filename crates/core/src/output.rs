@@ -1426,3 +1426,40 @@ impl<A: ?Sized, M, S> Scene<S> for Declared<'_, A, M, S> {
         }
     }
 }
+
+/// Dispatch a batch in declaration order. Fixed pages provide subscriber rows
+/// from Flash. Dynamic pages provide the rows of their currently mounted leaves.
+/// Interaction changes can also select outputs independently of model fields.
+#[doc(hidden)]
+pub fn visit_subscribers<'a>(
+    bindings: usize,
+    changed: u32,
+    interaction: &[u32],
+    subscribers: impl Fn(usize) -> Option<&'a [u32]>,
+    mut visit: impl FnMut(usize) -> Result<(), BuildError>,
+) -> Result<(), BuildError> {
+    for word in 0..bindings.div_ceil(32) {
+        let mut selected = interaction.get(word).copied().unwrap_or(0);
+        for field in bits(changed) {
+            let row = subscribers(field).ok_or(BuildError::InvalidKind)?;
+            selected |= row[word];
+        }
+        for bit in bits(selected) {
+            visit(word * 32 + bit)?;
+        }
+    }
+    Ok(())
+}
+
+/// Visit the enabled source or subscriber slots in declaration order.
+#[doc(hidden)]
+pub fn bits(mut mask: u32) -> impl Iterator<Item = usize> {
+    core::iter::from_fn(move || {
+        if mask == 0 {
+            return None;
+        }
+        let index = mask.trailing_zeros();
+        mask &= mask - 1;
+        Some(index as usize)
+    })
+}

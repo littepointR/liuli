@@ -119,8 +119,8 @@ RUST_TYPES = {
     "SampleRing", "TelemetryInteraction", "RichTextInteraction", "RichTextLinkPress",
     "VirtualListState", "SwipeBack", "SelectableTable", "DateField", "DateFieldLabels",
     "CalendarLabels", "CalendarParts", "CalendarTitleOrder", "DateOrder",
-    "SoftKeyboardParts", "SoftKeyLabels", "WizardStepParts", "MenuPainter",
-    "MonoPage", "MonoStyle", "FlowLayout", "FlowValues", "GridTemplate", "GridTrack",
+    "SoftKeyboardParts", "SoftKeyLabels", "WizardStepParts",
+    "PageState", "InkStyle", "PageBody", "PageValues", "GridTemplate", "GridTrack",
     "GridCell", "GridBreakpoint", "IconPainter", "InitCommand",
 }
 

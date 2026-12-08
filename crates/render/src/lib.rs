@@ -50,7 +50,7 @@ pub use pixel::{PixelArgb8888, PixelRgb565, SurfacePixel, TypedBandTarget};
 pub use raster::{draw_eg, render_band, render_band_with_accel, render_band_with_provider};
 pub use spi::{RECOMMENDED_SPI_CHUNK_BYTES, SpiWindowBus, SpiWindowTarget};
 pub use sync::{
-    FrameError, present_frame_sink_with_accel, present_frame_sync_with_provider, present_sink,
+    FrameError, present_regions, present_frame_sink_with_accel, present_frame_sync_with_provider, present_sink,
     present_sink_with_blend, present_sync, present_sync_with, present_sync_with_provider,
 };
 pub use wire::{

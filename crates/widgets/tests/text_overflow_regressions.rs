@@ -455,7 +455,7 @@ fn marquee_focus_sleep_wakeup_and_narrow_widget_overflows() {
 
 #[test]
 fn mono_menu_preserves_right_value_and_retained_menu_uses_middle_ellipsis() {
-    // 1. Direct 1-bit MenuPainter + MonoCanvas::text_truncated on 128x64 OLED.
+    // 1. 1-bit menu + MonoCanvas::text_truncated on 128x64 OLED.
     let face = MonoFont::new(liuli::text::misc_fixed::medium_6x10()).unwrap();
     let mut frame = MonoFrame::<128, 8>::new();
     let screen = frame.bounds();

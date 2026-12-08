@@ -32,6 +32,59 @@ fn badge_action(_: &Model, e: UiAction) -> Option<Msg> {
 }
 
 #[test]
+fn only_mounted_branches_invalidate_structure() {
+    page! { page CONDITIONAL(ROOT) {
+        inputs: Fields;
+        Column(Key(10)) {
+            Label(Key(11)) { text: "Always"; }
+            if open {
+                match level {
+                    41 => { Label(Key(12)) { text: "Forty-one"; } }
+                    _ => { Label(Key(13)) { text: "Other"; } }
+                }
+                for id in rows.iter().copied() bounded(3, |i| SAMPLES[i]) {
+                    Label(row_key(id)) { text: "Row"; }
+                }
+            }
+        }
+    } }
+    struct Screen;
+    impl App for Screen {
+        type Model = Model;
+        type Msg = Msg;
+        CONDITIONAL!();
+        fn update(model: &mut Model, message: Msg, _: InstantMs) -> Change {
+            match message {
+                Msg::Open => Fields::Open.set(model, !model.open),
+                Msg::Level(n) => Fields::Level.set(model, n),
+                Msg::Replace(rows) => { model.rows = rows; Change::Sources(Fields::Rows.source().mask()) }
+                Msg::Select(_) => Change::Unchanged,
+            }
+        }
+    }
+    let storage = &mut *Box::new(Storage::new());
+    let mut engine = Engine::<Screen>::new_in_place(storage, Model::default(),
+        liuli::text::misc_fixed::MEDIUM_6X10, Rect::new(0, 0, 128, 64), InstantMs(0)).unwrap();
+    let initial = core::ptr::from_ref(engine.active_tree());
+    engine.send(Msg::Level(41), InstantMs(1)).unwrap();
+    assert_eq!(core::ptr::from_ref(engine.active_tree()), initial);
+    engine.send(Msg::Replace(vec![22]), InstantMs(2)).unwrap();
+    assert_eq!(core::ptr::from_ref(engine.active_tree()), initial);
+    engine.send(Msg::Open, InstantMs(3)).unwrap();
+    assert!(engine.active_tree().node_by_key(Key(12)).is_some());
+    assert!(engine.active_tree().node_by_key(row_key(22)).is_some());
+    engine.send(Msg::Level(42), InstantMs(4)).unwrap();
+    assert!(engine.active_tree().node_by_key(Key(13)).is_some());
+    engine.send(Msg::Replace(vec![33]), InstantMs(5)).unwrap();
+    assert!(engine.active_tree().node_by_key(row_key(22)).is_none());
+    assert!(engine.active_tree().node_by_key(row_key(33)).is_some());
+    engine.send(Msg::Open, InstantMs(6)).unwrap();
+    let closed = core::ptr::from_ref(engine.active_tree());
+    engine.send(Msg::Level(41), InstantMs(7)).unwrap();
+    assert_eq!(core::ptr::from_ref(engine.active_tree()), closed);
+}
+
+#[test]
 #[cfg(feature = "part-fills")]
 fn checked_transition_inherits_enter_and_reverses_from_the_visible_radius() {
     use liuli::core::paint::PaintCmd;

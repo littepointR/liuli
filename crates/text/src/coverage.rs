@@ -1,5 +1,24 @@
 use liuli_core::geometry::{IntoStorage, RawU16, Rgb565};
 
+/// Visit the opaque runs of a clipped, MSB-first bitmap row. Offsets passed
+/// to the destination are relative to the first visible pixel.
+pub fn a1_spans(bits: &[u8], skip: usize, count: usize, mut write: impl FnMut(usize, usize)) {
+    let end = skip + count;
+    let mut bit = skip;
+    while bit < end {
+        let byte = bits[bit / 8] << (bit % 8);
+        let left = (8 - bit % 8).min(end - bit);
+        let zeros = (byte.leading_zeros() as usize).min(left);
+        bit += zeros;
+        if zeros < left {
+            let ones = ((byte << zeros).leading_ones() as usize).min(left - zeros);
+            write(bit - skip, ones);
+            bit += ones;
+        }
+    }
+}
+
+
 /// Reads the 1-bit A1 coverage (`0` or `15`) at `(x, y)` from an MSB-first packed bitmap.
 #[inline]
 pub fn a1_pixel(bitmap: &[u8], width: u16, x: u16, y: u16) -> u8 {

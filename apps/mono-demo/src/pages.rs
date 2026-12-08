@@ -277,19 +277,12 @@ fn compact_btn(
     )
 }
 
-pub fn build_view(
-    m: &MonoDemoModel,
-    values: OutputValues<'_>,
-    out: &mut ViewBuilder<'_>,
-) -> Result<(), BuildError> {
+pub(super) fn content(m: &MonoDemoModel) -> impl Fragment<crate::MonoMsg> + '_ {
     let t = m.active_theme();
     let is_micro = liuli_widgets::ViewportClass::from_size(m.viewport).is_micro();
     let body_pad = if is_micro { 1 } else { 4 };
     let gap = if is_micro { 1 } else { t.spacing() };
-    page! { scene(KEY_ROOT) {
-        values: values;
-        bg: t.background;
-        monochrome: t.is_monochrome();
+    page! { fragment(KEY_ROOT) {
         Column(KEY_SHELL) {
             width: Fill; height: Fill;
             padding: EdgeInsets::symmetric(body_pad, 0);
@@ -317,7 +310,6 @@ pub fn build_view(
             }
         }
     }}
-    .build(out)
 }
 
 #[liuli::page_widget(name = PageScroll)]

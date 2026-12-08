@@ -27,7 +27,7 @@ liuli-sim = { version = "=1.0.0", path = "../../host/sim", optional = true, defa
 layer-pool = ["liuli/layer-pool","liuli-sim?/layer-pool"]
 part-painters = ["liuli/part-painters"]
 desktop = ["dep:liuli-sim"]
-enhanced = ["liuli/enhanced", "liuli-widgets/flow-elevation", "liuli-themes/layers"]
+enhanced = ["liuli/enhanced", "liuli-menu-demo/elevation", "liuli-themes/layers"]
 design-system = ["liuli/design-system", "liuli-widgets/design-system"]
 
 [[bin]]

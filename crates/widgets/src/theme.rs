@@ -117,6 +117,13 @@ impl Default for Theme {
 }
 
 impl PageTheme for Theme {
+    fn label_defaults(&self, variant: LabelVariant) -> Option<NodeProps> {
+        Some(match variant {
+            LabelVariant::Paragraph => self.paragraph(),
+            LabelVariant::Title => self.title(),
+            LabelVariant::Caption => self.caption(),
+        })
+    }
     fn transition_defaults(&self) -> Option<liuli::core::view::TransitionDefaults> {
         Some(liuli::core::view::TransitionDefaults {
             normal: (self.motion.state_ms, self.motion.toggle_easing),

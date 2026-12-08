@@ -117,7 +117,7 @@ def main():
     else:
         app = resolve_package_manifest(rust_manifest, ("liuli-alarms", "device-ui"), offline=args.offline)
     plan = subprocess.check_output([sys.executable, str(PLANNER), "--app", str(app),
-                                    "--plan-only", "--plan-aux", *planner_args,
+                                    "--firmware", str(rust_manifest), "--plan-only", "--plan-aux", *planner_args,
                                     *(["--offline"] if args.offline else [])], text=True)
     plan_lines = plan.splitlines()
     _, nodes, depth, slots = plan_lines[0].split()

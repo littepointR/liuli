@@ -66,7 +66,15 @@ pub const BODY_FONT: Lf4Font<'static> =
         Err(_) => panic!("invalid bundled alarm font"),
     };
 
-output_sources! { struct Fields for Model { Draft: i16 => draft } }
+output_sources! { struct Fields for Model {
+    Draft: i16 => draft,
+    Routes: [Navigator<Page, 2>] => routes,
+    Threshold: i16 => threshold,
+    Offset: i32 => offset,
+    Viewport: u16 => viewport,
+    Confirm: bool => confirm,
+    Light: bool => light,
+} }
 const METER_VALUE: Output = output!(
     value(NodeKind::Custom),
     [value = Fields::Draft.source()],
@@ -74,19 +82,19 @@ const METER_VALUE: Output = output!(
 );
 const EDIT_VALUE: Output = Output::slider(Fields::Draft.source());
 
-fn alarm_theme(m: &Model) -> &'static Theme {
+fn alarm_theme(light: bool) -> &'static Theme {
     #[cfg(test)]
     tests::BUILDS.set(tests::BUILDS.get() + 1);
-    if m.light { &Theme::LIGHT } else { &Theme::DARK }
+    if light { &Theme::LIGHT } else { &Theme::DARK }
 }
 
 #[liuli::page_widget(component, name = AlarmRows)]
-fn alarm_rows<const MAX_VIEWPORT: u16>(m: &Model, t: &Theme) -> impl Component {
+fn alarm_rows<const MAX_VIEWPORT: u16>(offset: i32, viewport: u16, t: &Theme) -> impl Component {
     VirtualRows::<COUNT, ROW, MAX_VIEWPORT>::rows(
         [LIST, Key(11), Key(12)],
         COUNT,
-        m.offset,
-        m.viewport.min(MAX_VIEWPORT),
+        offset,
+        viewport.min(MAX_VIEWPORT),
         t.scroll_policy(ScrollPolicy::FREE),
         move |id| {
             #[cfg(test)]
@@ -117,21 +125,21 @@ fn row_action(event: UiAction) -> Option<Msg> {
     .then_some(Msg::Open(id))
 }
 
-fn alarm_detail(model: &Model, id: u32) -> impl Fragment<Msg, Theme> + '_ {
+fn alarm_detail(id: u32, editing: bool, threshold: i16) -> impl Fragment<Msg, Theme> {
     page! { fragment::<Theme>(Key(2)) {
         Label(Key(4)) {
             props: NodeProps::new(); fg: theme.text; height: Px(32);
             text: ui.text_fmt(format_args!("告警 {:04}", id + 1))?;
         }
-        if matches!(model.routes.current(), Page::Edit(_)) {
-            liuli_widgets::dsl::Meter(METER) { range: 0..=100; value: model.draft; output: &METER_VALUE; }
+        if editing {
+            liuli_widgets::dsl::Meter(METER) { range: 0..=100; value: 0; output: &METER_VALUE; }
             Slider(Key(5)) {
                 props: theme.slider(0); range: 0..=100; output: &EDIT_VALUE;
                 changed(v) => Msg::Adjust(v);
             }
             Button(Key(6)) { props: theme.control(); text: "保存"; activated => Msg::Ask; }
         } else {
-            liuli_widgets::dsl::Meter(METER) { range: 0..=100; value: model.threshold; }
+            liuli_widgets::dsl::Meter(METER) { range: 0..=100; value: threshold; }
             Button(Key(7)) { props: theme.control(); text: "编辑阈值"; activated => Msg::Edit; }
         }
         Button(Key(8)) { props: theme.control(); text: "Back"; activated => Msg::Back; }
@@ -139,21 +147,21 @@ fn alarm_detail(model: &Model, id: u32) -> impl Fragment<Msg, Theme> + '_ {
 }
 
 page! { page ALARMS(Key(1)) {
-    theme: *alarm_theme(model);
+    inputs: Fields;
+    theme: *alarm_theme(light);
     on_action: |_, event: UiAction| (event.kind == ActionKind::Dismiss).then_some(Msg::Back);
     Column(Key(2)) {
         width: Fill; height: Fill; bg: theme.background; align_cross: Align::Stretch;
-        match model.routes.current() variants([Page::List, Page::Detail(COUNT - 1), Page::Edit(COUNT - 1)]) {
+        match routes.current() variants([Page::List, Page::Detail(COUNT - 1), Page::Edit(COUNT - 1)]) {
             Page::List => {
                 Button(Key(3)) { props: theme.control(); text: "告警 / 主题"; activated => Msg::Theme; }
-                AlarmRows::<MAX_VIEWPORT> { m: model; theme: theme; } => row_action;
+                AlarmRows::<MAX_VIEWPORT> { offset: offset; viewport: viewport; theme: theme; } => row_action;
             }
-            Page::Detail(id) | Page::Edit(id) => {
-                include alarm_detail(model, id);
-            }
+            Page::Detail(id) => { include alarm_detail(id, false, threshold); }
+            Page::Edit(id) => { include alarm_detail(id, true, 0); }
         }
     }
-    if model.confirm {
+    if confirm {
         liuli_widgets::dsl::Dialog { keys: CONFIRM_KEYS; confirm: "确认"; cancel: "取消"; }
             => |event| CONFIRM_KEYS.resolve(event).map(|outcome| match outcome {
                 DialogOutcome::Confirm => Msg::Save, DialogOutcome::Cancel => Msg::Back,
@@ -162,7 +170,7 @@ page! { page ALARMS(Key(1)) {
 }}
 impl<const MAX_VIEWPORT: u16> App for AlarmApp<MAX_VIEWPORT> {
     type Model = Model;
-    ALARMS!(model(Fields::read));
+    ALARMS!();
     type Msg = Msg;
     fn update(m: &mut Model, msg: Msg, _: InstantMs) -> Change {
         match msg {

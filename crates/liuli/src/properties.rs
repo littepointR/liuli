@@ -78,6 +78,18 @@ struct TextBuffer<'a> {
     bytes: &'a mut [u8],
     len: usize,
 }
+
+/// Reuse an existing range or append after the last staged write. Only the
+/// journal cursor moves until every property in the batch has been validated.
+fn reserve_text_range(old: TextRange, bytes: usize, tail: &mut usize, capacity: usize) -> Result<TextRange, BuildError> {
+    let len = u16::try_from(bytes).map_err(|_| BuildError::TextBytes)?;
+    let at_tail = old.len != 0 && usize::from(old.start) + usize::from(old.len) == *tail;
+    let start = if len <= old.len || at_tail { usize::from(old.start) } else { *tail };
+    let end = start + bytes;
+    if end > capacity || end > usize::from(u16::MAX) { return Err(BuildError::TextBytes); }
+    if at_tail || end > *tail { *tail = end; }
+    Ok(TextRange { start: start as u16, len })
+}
 impl Write for TextBuffer<'_> {
     fn write_str(&mut self, text: &str) -> fmt::Result {
         let end = self.len.checked_add(text.len()).ok_or(fmt::Error)?;
@@ -212,7 +224,6 @@ struct Journal<'a, F> {
         any(liuli_output_widget, liuli_output_toggle_motion)
     ))]
     motion: Option<MotionStage<'a>>,
-    #[cfg(all(feature = "output-routing", liuli_output_widget))]
     pool_end: usize,
     fonts: &'a F,
     slots: &'a [SlotLink],
@@ -440,31 +451,13 @@ impl<F: TextMeasurer> Properties for Journal<'_, F> {
                         return Err(BuildError::InvalidRange);
                     }
                 }
-                let len = u16::try_from(text.len()).map_err(|_| BuildError::TextBytes)?;
-                let old_end = usize::from(old.start) + usize::from(old.len);
-                let at_tail = old.len != 0 && old_end == self.pool_end;
-                let dest = if len <= old.len || at_tail {
-                    usize::from(old.start)
-                } else {
-                    self.pool_end
-                };
-                let end = dest + usize::from(len);
-                if end > self.tree.text_buf.len() || end > usize::from(u16::MAX) {
-                    return Err(BuildError::TextBytes);
-                }
-                if at_tail || end > self.pool_end {
-                    self.pool_end = end;
-                }
-                let range = TextRange {
-                    start: dest as u16,
-                    len,
-                };
+                let range = reserve_text_range(old, text.len(), &mut self.pool_end, self.tree.text_buf.len())?;
                 candidate.set_output_text(range);
                 replacement = Some((
                     range,
                     TextRange {
                         start: start as u16,
-                        len,
+                        len: range.len,
                     },
                 ));
                 staged_text = Some(text);
@@ -543,8 +536,7 @@ impl<F: TextMeasurer> Properties for Journal<'_, F> {
             return Ok(());
         }
         let cache = self.tree.text_cache(slot);
-        if bytes.len() != usize::from(range.len)
-            || !cache.valid()
+        if !cache.valid()
             || cache.lines() != 1
             || p.fit_font()
             || text.contains(['\n', '\r'])
@@ -570,6 +562,15 @@ impl<F: TextMeasurer> Properties for Journal<'_, F> {
         {
             return Err(BuildError::InvalidRange);
         }
+        // Native label commands resolve TextId against the committed node. A
+        // change of UTF-8 length alone does not move the glyphs or their clip.
+        let range = if bytes.len() == usize::from(range.len) {
+            range
+        } else if kind == NodeKind::Label {
+            reserve_text_range(range, bytes.len(), &mut self.pool_end, self.tree.text_buf.len())?
+        } else {
+            return Err(BuildError::InvalidRange);
+        };
         self.patches[self.count] = Patch::Text {
             slot,
             start: usize::from(range.start),
@@ -823,7 +824,6 @@ fn transaction<F: TextMeasurer>(
             any(liuli_output_widget, liuli_output_toggle_motion)
         ))]
         motion,
-        #[cfg(all(feature = "output-routing", liuli_output_widget))]
         pool_end: usize::from(tree.text_len),
         tree,
         #[cfg(all(feature = "output-routing", liuli_output_samples))]
@@ -859,10 +859,7 @@ fn transaction<F: TextMeasurer>(
     }
     let count = journal.count;
     let patches = journal.patches;
-    #[cfg(all(feature = "output-routing", liuli_output_widget))]
-    {
-        tree.text_len = journal.pool_end as u16;
-    }
+    tree.text_len = journal.pool_end as u16;
     #[cfg(all(feature = "output-routing", liuli_output_behavior))]
     behavior.publish(list);
     for &patch in &patches[..count] {
@@ -910,6 +907,7 @@ fn transaction<F: TextMeasurer>(
                 let offset = usize::from(source.start);
                 tree.text_buf[start..start + len]
                     .copy_from_slice(&scratch.text_buf[offset..offset + len]);
+                tree.nodes[slot].props.set_output_text(TextRange { start: start as u16, len: source.len });
                 slot
             }
             #[cfg(all(feature = "output-routing", liuli_output_control))]
@@ -1095,7 +1093,10 @@ pub(crate) mod routed {
                 entry.set(Some(value));
                 Some(value)
             };
-            let mut affected = [0u32; WORDS];
+            #[cfg(liuli_output_widget)]
+            let mut interaction_outputs = [0u32; WORDS];
+            #[cfg(not(liuli_output_widget))]
+            let interaction_outputs = [];
             let mut changed = 0u32;
             for source in bits(selected) {
                 let Some(value) = cached(Source::new(source as u8)) else {
@@ -1106,22 +1107,18 @@ pub(crate) mod routed {
                     continue;
                 }
                 changed |= 1 << source;
-                #[cfg(liuli_dynamic_routes)]
-                let subscribers = Some(&self.subscribers[slot][..]);
-                #[cfg(not(liuli_dynamic_routes))]
-                let subscribers: Option<&[u32]> = None;
-                #[cfg(liuli_fixed_routes)]
-                let subscribers = draft
-                    .fixed_page()
-                    .and_then(|p| p.subscribers(source))
-                    .or(subscribers);
-                let Some(subscribers) = subscribers else {
-                    return false;
-                };
-                for (dst, src) in affected.iter_mut().zip(subscribers) {
-                    *dst |= *src;
-                }
             }
+            let subscribers = |source: usize| {
+                #[cfg(liuli_dynamic_routes)]
+                let dynamic = Some(&self.subscribers[output_source_slot(source)?][..]);
+                #[cfg(not(liuli_dynamic_routes))]
+                let dynamic: Option<&[u32]> = None;
+                #[cfg(liuli_fixed_routes)]
+                if let Some(row) = draft.fixed_page().and_then(|p| p.subscribers(source)) {
+                    return Some(row);
+                }
+                dynamic
+            };
             #[cfg(liuli_output_widget)]
             if forced {
                 let (mut remaining, blocked_sources) = interaction;
@@ -1141,7 +1138,7 @@ pub(crate) mod routed {
                         {
                             return false;
                         }
-                        affected[index / 32] |= 1 << (index % 32);
+                        interaction_outputs[index / 32] |= 1 << (index % 32);
                         remaining.clear(slot);
                     }
                 }
@@ -1178,64 +1175,61 @@ pub(crate) mod routed {
                     any(liuli_output_widget, liuli_output_toggle_motion)
                 ))]
                 Some(motion),
-                |j| {
-                    for (word, mask) in affected.into_iter().enumerate() {
-                        for bit in bits(mask) {
-                            let index = word * 32 + bit;
-                            let program =
-                                draft.output_program(index).ok_or(BuildError::InvalidKind)?;
-                            let slot = slots[index].get().ok_or(BuildError::InvalidKind)?;
-                            let node = &j.tree.nodes[slot];
-                            #[cfg(liuli_output_selectors)]
-                            {
-                                #[cfg(liuli_output_widget)]
-                                let force_leaf = interaction.0.get(slot);
-                                #[cfg(not(liuli_output_widget))]
-                                let force_leaf = false;
-                                if !force_leaf
-                                    && !program.affected_by(node.key, page, changed, |source| {
-                                        let slot = output_source_slot(source)?;
-                                        let new = cache[slot].get()?.key()?;
-                                        (self.keyed & (1 << source) != 0)
-                                            .then_some((self.published[slot], new))
-                                    })
-                                {
-                                    continue;
-                                }
-                            }
-                            if liuli_core::capacity::MAX_ANIMATIONS != 0
-                                && node.has_value_motion()
-                                && !(cfg!(liuli_output_widget)
-                                    && (program.uses_behavior()
-                                        || matches!(
-                                            node.kind,
-                                            NodeKind::Slider | NodeKind::ProgressBar
-                                        )))
-                                && direct_value != Some(node.id(slot as u16))
-                            {
-                                return Err(BuildError::Commands);
-                            }
-                            let key = j.tree.nodes[slot].key;
+                |j| liuli_core::output::visit_subscribers(
+                    slots.len(), changed, &interaction_outputs, subscribers, |index| {
+                        let program =
+                            draft.output_program(index).ok_or(BuildError::InvalidKind)?;
+                        let slot = slots[index].get().ok_or(BuildError::InvalidKind)?;
+                        let node = &j.tree.nodes[slot];
+                        #[cfg(liuli_output_selectors)]
+                        {
                             #[cfg(liuli_output_widget)]
+                            let force_leaf = interaction.0.get(slot);
+                            #[cfg(not(liuli_output_widget))]
+                            let force_leaf = false;
+                            if !force_leaf
+                                && !program.affected_by(node.key, page, changed, |source| {
+                                    let slot = output_source_slot(source)?;
+                                    let new = cache[slot].get()?.key()?;
+                                    (self.keyed & (1 << source) != 0)
+                                        .then_some((self.published[slot], new))
+                                })
                             {
-                                j.mounted_widget_fields = program
-                                    .uses_widget()
-                                    .then(|| draft.widget_field_masks[index]);
-                            }
-                            j.next = index;
-                            #[cfg(all(feature = "routing-trace", not(target_os = "none")))]
-                            {
-                                extern crate std;
-                                std::eprintln!("EVALUATE {}", key.0);
-                            }
-                            program.emit(values, key, j)?;
-                            if j.next != index + 1 {
-                                return Err(BuildError::InvalidKind);
+                                return Ok(());
                             }
                         }
-                    }
-                    Ok(())
-                },
+                        if liuli_core::capacity::MAX_ANIMATIONS != 0
+                            && node.has_value_motion()
+                            && !(cfg!(liuli_output_widget)
+                                && (program.uses_behavior()
+                                    || matches!(
+                                        node.kind,
+                                        NodeKind::Slider | NodeKind::ProgressBar
+                                    )))
+                            && direct_value != Some(node.id(slot as u16))
+                        {
+                            return Err(BuildError::Commands);
+                        }
+                        let key = j.tree.nodes[slot].key;
+                        #[cfg(liuli_output_widget)]
+                        {
+                            j.mounted_widget_fields = program
+                                .uses_widget()
+                                .then(|| draft.widget_field_masks[index]);
+                        }
+                        j.next = index;
+                        #[cfg(all(feature = "routing-trace", not(target_os = "none")))]
+                        {
+                            extern crate std;
+                            std::eprintln!("EVALUATE {}", key.0);
+                        }
+                        program.emit(values, key, j)?;
+                        if j.next != index + 1 {
+                            return Err(BuildError::InvalidKind);
+                        }
+                        Ok(())
+                    },
+                ),
             );
             if committed {
                 for source in bits(changed) {
@@ -1252,14 +1246,5 @@ pub(crate) mod routed {
         }
     }
 
-    fn bits(mut mask: u32) -> impl Iterator<Item = usize> {
-        core::iter::from_fn(move || {
-            if mask == 0 {
-                return None;
-            }
-            let index = mask.trailing_zeros();
-            mask &= mask - 1;
-            Some(index as usize)
-        })
-    }
+    use liuli_core::output::bits;
 }

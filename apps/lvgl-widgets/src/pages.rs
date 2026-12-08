@@ -133,12 +133,8 @@ fn card(theme: Theme) -> Props<Column> {
         .bg(theme.surface)
         .radius(theme.shape.radius_md)
 }
-pub(super) fn view(
-    m: &Model,
-    values: OutputValues<'_>,
-    out: &mut ViewBuilder<'_>,
-) -> Result<(), BuildError> {
-    let theme = m.theme();
+pub(super) fn content(m: &Model) -> impl Fragment<Message> + '_ {
+    let appearance = m.theme();
     let locale = m.presentation.locale;
     let tabs = ["Profile", "Analytics", "Shop"].map(|name| locale.text(name));
     let tabs = [
@@ -152,62 +148,59 @@ pub(super) fn view(
         cancel: locale.text("Cancel"),
         confirm: locale.text("Apply"),
     };
-    let control = u32::from(theme.control_height());
+    let control = u32::from(appearance.control_height());
     let keyboard_header = m.size.height >= 3 * control;
-    page! { scene(Key(1)) {
-        values: values;
-        bg: theme.background; dir: locale.direction(); align_cross: Align::Stretch;
+    page! { fragment::<()>(Key(1)) {
         let page = ui.variant(m.page, &[Page::Profile, Page::Analytics, Page::Shop]);
         Column(Key(2)) {
-            width: Fill; height: Fill; align_cross: Align::Stretch; monochrome: theme.is_monochrome();
+            width: Fill; height: Fill; align_cross: Align::Stretch; monochrome: appearance.is_monochrome();
             if m.editing.is_none() || keyboard_header {
                 Row(Key(3)) {
-                    props: full(Length::Content); monochrome: theme.is_monochrome();
+                    props: full(Length::Content); monochrome: appearance.is_monochrome();
                     Column(Key(4)) {
-                        width: Fill; height: Content; align_cross: Align::Stretch; monochrome: theme.is_monochrome();
+                        width: Fill; height: Content; align_cross: Align::Stretch; monochrome: appearance.is_monochrome();
                         liuli_widgets::dsl::Tabs(Key(5)) {
                             items: &tabs;
                             selected: tabs[page as usize].0;
                             layout: if locale == Locale::English && !m.presentation.large_text { TabLayout::Columns(3) } else { TabLayout::Scroll };
-                            theme: theme;
+                            theme: appearance;
                         }
                     }
                     Button(Key(13)) {
-                        props: theme.button(ButtonVariant::Outline).into(); width: Content;
+                        props: appearance.button(ButtonVariant::Outline).into(); width: Content;
                         text: TextRef::Static(locale.text("Color"));
                     }
                 }
                 if m.palette_open {
                     Row(Key(80)) {
-                        props: full(Length::Content); monochrome: theme.is_monochrome();
+                        props: full(Length::Content); monochrome: appearance.is_monochrome();
                         for i in 0..3 {
                             Button(Key(81 + i as u32)) {
-                                props: theme.button(ButtonVariant::Secondary).into(); text: TextRef::from(locale.text(["Ocean", "Leaf", "Plum"][i])); icon: IconKind::None;
-                                apply: theme.apply_button_hover();
+                                props: appearance.button(ButtonVariant::Secondary).into(); text: TextRef::from(locale.text(["Ocean", "Leaf", "Plum"][i])); icon: IconKind::None;
+                                apply: appearance.apply_button_hover();
                             }
                         }
                     }
                 }
             }
-            PageViewport { m: m; values: values; page: page; theme: theme; }
+            PageViewport { m: m; values: values; page: page; theme: appearance; }
             if m.editing.is_some() && page == Page::Profile {
                 Keyboard {
                     m: m;
                     values: values;
                     keyboard_header: keyboard_header;
                     control: control;
-                    theme: theme;
+                    theme: appearance;
                 }
             }
         }
         liuli_widgets::dsl::DateFieldOverlay {
-            controller: &m.birthday; theme: theme; labels: &date_labels;
+            controller: &m.birthday; theme: appearance; labels: &date_labels;
             day_fields: slot! { |_, key|
                 bind key => if key == m.birthday.calendar_key() { &BIRTH_GRID } else { &BIRTH_MONTH };
             };
         }
     }}
-    .build(out)
 }
 
 #[liuli::page_widget(name = Keyboard)]

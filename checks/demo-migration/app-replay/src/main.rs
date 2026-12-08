@@ -7,7 +7,58 @@ use liuli_sim::session::AppSession;
 use liuli_themes::DesignSystem;
 use liuli_widget_demo::theme_showcase::*;
 
-struct Replay<'s, A: App> {
+trait Observe: App {
+    fn message(msg: &Self::Msg) -> String;
+    fn state(model: &Self::Model) -> String;
+}
+
+impl Observe for WidgetsApp {
+    fn message(msg: &Self::Msg) -> String {
+        use liuli_lvgl_widgets::Message;
+        match msg {
+            Message::Action(ev) => format!("Action({ev:?})"),
+            Message::Pointer(key, ev) => format!("Pointer({key:?}, {ev:?})"),
+        }
+    }
+    fn state(m: &Model) -> String {
+        format!("page={} experience={} name={:?} caret={} birthday={:?} calendar={:?} open={} chart={:?} pan={}",
+            m.page_index(), m.experience, m.name.editor.text(), m.name.editor.cursor(),
+            m.birthday.value(), m.birthday.calendar().selected, m.birthday.is_open(),
+            m.revenue.cursor.sample_index, m.revenue.scroll_x)
+    }
+}
+
+impl Observe for MonoDemoApp {
+    fn message(msg: &Self::Msg) -> String { format!("{msg:?}") }
+    fn state(m: &MonoDemoModel) -> String {
+        match m.page {
+            MonoPage::Ctl => format!("taps={} badge={} toggle={} slider={} ticked={} knob={} progress={} cursor={}",
+                m.taps, m.badge_hits, m.toggle_on, m.slider_val, m.ticked_val, m.knob_val, m.progress_val, m.cursor_idx),
+            MonoPage::Sel => format!("checked={} radio={} roller={} dropdown={}:{} refreshes={}",
+                m.checked, m.radio_idx, m.roller.selected, m.dropdown.open, m.dropdown.selected, m.refreshes),
+            MonoPage::Num => format!("sub={} spin={} range={}:{} kelvin={} pin_len={} ip={:?} hex={}",
+                m.num_sub, m.spin.value, m.range.low, m.range.high, m.kelvin, m.pin.len(), m.ipv4.octets, m.hex.value),
+            MonoPage::Clk => format!("sub={} date={:?} time={:?} duration={} repeat={} selected={:?}",
+                m.clk_sub, m.date.date, m.time.time, m.dur.total_seconds, m.repeat.mask.0, m.cal.selected),
+            MonoPage::Txt => format!("text={:?} caret={} keyboard={} multi={:?}",
+                m.ime_ctrl.editor.text(), m.ime_ctrl.editor.cursor(), m.kbd_open, m.multi.text()),
+            MonoPage::Vis => format!("mode={} tick={} table={:?}", m.vis_mode, m.vis_tick, m.table_sel),
+            MonoPage::Nav => format!("sub={} row={:?} wizard={} tree={} accordion={} softkey={}",
+                m.nav_sub, m.menu.state.selected(), m.wizard_step, m.tree_expanded, m.accordion_open, m.softkey_sel),
+        }
+    }
+}
+
+impl Observe for ThemeShowcaseApp {
+    fn message(msg: &Self::Msg) -> String { format!("{msg:?}") }
+    fn state(m: &ShowcaseModel) -> String {
+        format!("page={:?} slider={} text={:?} caret={} toggle={} chip={} primary={} secondary={}",
+            m.page, m.slider_value, m.editor.text(), m.editor.cursor(), m.toggle_on,
+            m.chip_checked, m.primary_clicks, m.secondary_clicks)
+    }
+}
+
+struct Replay<'s, A: Observe> {
     app: AppSession<'s, 'static, Counted<A>>,
     full: AppSession<'s, 'static, Counted<A>>,
     name: &'static str,
@@ -21,7 +72,7 @@ enum Input<'a> {
     Text(TextInput<'a>),
 }
 impl Input<'_> {
-    fn apply<A: App>(self, session: &mut AppSession<'_, 'static, Counted<A>>, now: InstantMs) {
+    fn apply<A: Observe>(self, session: &mut AppSession<'_, 'static, Counted<A>>, now: InstantMs) {
         match self {
             Self::Raw(event) => {
                 session.step(now, event, true).unwrap();
@@ -42,7 +93,7 @@ fn hash(words: &[u16]) -> u64 {
         })
 }
 
-impl<'s, A: App> Replay<'s, A> {
+impl<'s, A: Observe> Replay<'s, A> {
     fn new(
         stores: [&'s mut Storage; 2],
         name: &'static str,
@@ -99,6 +150,17 @@ impl<'s, A: App> Replay<'s, A> {
         }
         let equal = fb == full.screen().words();
         let same_cmds = cmd.as_slice() == full.engine().active_commands().as_slice();
+        let observe = |session: &AppSession<'_, 'static, Counted<A>>| {
+            let e = session.engine();
+            let mut scroll: Vec<_> = e.active_tree().scroll_slots()
+                .map(|(_, n)| (n.key.0, n.scroll_y)).collect();
+            scroll.sort_unstable();
+            (A::page_id(e.model()), e.focus().focused_key(), scroll, A::state(e.model()))
+        };
+        let state = observe(local);
+        assert_eq!(state, observe(full), "{} at {} {}", self.name, self.t, input);
+        assert_eq!(calls.messages, full_calls.messages, "{} at {} {}", self.name, self.t, input);
+        let csv = |s: String| format!("\"{}\"", s.replace('"', "\"\""));
         let keys = calls
             .model_paints
             .iter()
@@ -106,7 +168,7 @@ impl<'s, A: App> Replay<'s, A> {
             .collect::<Vec<_>>()
             .join("|");
         println!(
-            "{},{},{},{},{},{},{},{:016x},{:016x},{},{},{},{},{},{}",
+            "{},{},{},{},{},{},{},{:016x},{:016x},{},{},{},{},{},{},{},{},{},{},{}",
             self.name,
             liuli::core::capacity::MAX_ANIMATIONS,
             self.t,
@@ -121,7 +183,9 @@ impl<'s, A: App> Replay<'s, A> {
             calls.layout_passes,
             full_calls.layout_passes,
             keys,
-            full_calls.model_paints.len()
+            full_calls.model_paints.len(),
+            csv(format!("{:?}", calls.messages)), state.0,
+            csv(format!("{:?}", state.1)), csv(format!("{:?}", state.2)), csv(state.3)
         );
         assert!(
             equal && same_cmds,
@@ -183,7 +247,7 @@ impl<'s, A: App> Replay<'s, A> {
         self.step(Some(input), 16);
     }
 }
-fn run<A: App>(
+fn run<A: Observe>(
     name: &'static str,
     size: Size,
     model: impl Fn() -> A::Model,
@@ -211,7 +275,7 @@ fn main() {
 }
 fn traces() {
     println!(
-        "case,animation_capacity,time_ms,raw_input,scene_commits,same_tree,commands,routed_hash,full_hash,commands_equal,framebuffer_equal,routed_layout_passes,full_layout_passes,routed_model_paint_keys,full_model_paints"
+        "case,animation_capacity,time_ms,raw_input,scene_commits,same_tree,commands,routed_hash,full_hash,commands_equal,framebuffer_equal,routed_layout_passes,full_layout_passes,routed_model_paint_keys,full_model_paints,messages,page,focus,scroll,model"
     );
     let size = Size::new(800, 900);
     run::<WidgetsApp>(

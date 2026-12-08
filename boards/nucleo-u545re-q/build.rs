@@ -32,6 +32,12 @@ fn main() {
     }
     println!("cargo:rerun-if-changed=st");
     println!("cargo:rerun-if-changed=oled-memory.x");
+    println!("cargo:rerun-if-env-changed=LIULI_OLED_REPLAY_MEMORY");
+    let replay = env::var_os("LIULI_OLED_REPLAY_MEMORY");
+    if let Some(map) = &replay {
+        println!("cargo:rerun-if-changed={}", std::path::Path::new(map).display());
+        println!("cargo:rerun-if-changed=tests/qemu/board.c");
+    }
     println!("cargo:rerun-if-changed=device.x");
     println!("cargo:rerun-if-env-changed=CLANG");
     println!("cargo:rerun-if-env-changed=PYTHON");
@@ -47,7 +53,9 @@ fn main() {
             .success()
     );
     let mem_dst = PathBuf::from(&out).join("memory.x");
-    if env::var_os("CARGO_FEATURE_SHOWCASE").is_some() {
+    if let Some(map) = replay {
+        fs::copy(map, &mem_dst).unwrap();
+    } else if env::var_os("CARGO_FEATURE_SHOWCASE").is_some() {
         fs::write(
             &mem_dst,
             "MEMORY\n{\n  FLASH : ORIGIN = 0x08000000, LENGTH = 512K\n  RAM   : ORIGIN = 0x20000000, LENGTH = 128K /* includes main and interrupt stack */\n}\n",

@@ -39,7 +39,7 @@
 <h2 id="交互方式"><a class="anchor-link" href="#交互方式" title="复制小节链接">#</a>交互方式</h2>
 <div class="cards-grid cols-2"><div class="info-card" data-filterable><div class="info-card-hdr"><strong>分支钻取、按压反馈与路径记忆</strong><span class="card-badge">导航锚点</span></div><div class="info-card-body"><p>应用将按压状态传给单色页后，选中框会在动效启用时收缩。激活分支会进入下级并聚焦首项，返回时恢复上级的选中项和滚动偏移。</p></div></div><div class="info-card" data-filterable><div class="info-card-hdr"><strong>统一事件分发与按需停帧</strong><span class="card-badge">强类型输出</span></div><div class="info-card-body"><p>触摸与旋钮输入由菜单处理器统一仲裁，区分翻层、叶子动作与深度边界；弹簧全数落定瞬间自动清零时钟调度，静止画面保持零轮询。</p></div></div></div>
 <h2 id="接入示例"><a class="anchor-link" href="#接入示例" title="复制小节链接">#</a>接入示例</h2>
-<div class="tabs-box"><div class="tabs-bar"><button type="button" class="tab-btn active" data-tidx="0" data-tlabel="页面 DSL">页面 DSL</button><button type="button" class="tab-btn" data-tidx="1" data-tlabel="单色流式页 DSL">单色流式页 DSL</button><button type="button" class="tab-btn" data-tidx="2" data-tlabel="Rust 构建与事件">Rust 构建与事件</button></div><div class="tab-panel active" data-pidx="0"><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">const</span> ITEMS: &amp;[<span class="tok-ty">MenuItem</span>&lt;&#x27;<span class="tok-kw">static</span>, <span class="tok-ty">AppAct</span>&gt;] = &amp;[
+<div class="tabs-box"><div class="tabs-bar"><button type="button" class="tab-btn active" data-tidx="0" data-tlabel="页面 DSL">页面 DSL</button><button type="button" class="tab-btn" data-tidx="1" data-tlabel="OLED 与彩屏共用页面">OLED 与彩屏共用页面</button><button type="button" class="tab-btn" data-tidx="2" data-tlabel="Rust 构建与事件">Rust 构建与事件</button></div><div class="tab-panel active" data-pidx="0"><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">const</span> ITEMS: &amp;[<span class="tok-ty">MenuItem</span>&lt;&#x27;<span class="tok-kw">static</span>, <span class="tok-ty">AppAct</span>&gt;] = &amp;[
     <span class="tok-ty">MenuItem</span>::branch(<span class="tok-num">1</span>, <span class="tok-str">&quot;显示与亮度&quot;</span>, SUB_DISP),
     <span class="tok-ty">MenuItem</span>::action(<span class="tok-num">2</span>, <span class="tok-str">&quot;恢复出厂&quot;</span>, <span class="tok-ty">AppAct</span>::<span class="tok-ty">Reset</span>),
 ];
@@ -62,27 +62,31 @@ page! { interactions(m) {
     scroll(k, y) <span class="tok-kw">if</span> MENU.owns_scroll_key(&amp;m.menu_state, k) =&gt; <span class="tok-ty">Some</span>(<span class="tok-ty">Msg</span>::<span class="tok-ty">MenuScroll</span>(k, y));
     back(focus) <span class="tok-kw">if</span> MENU.can_back(&amp;m.menu_state, focus) =&gt; <span class="tok-ty">Some</span>(<span class="tok-ty">Msg</span>::<span class="tok-ty">MenuBack</span>);
     animate(MENU.key) =&gt; m.menu_state.animation_slot();
-}}</code></pre></div></div><div class="tab-panel" data-pidx="1" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">use</span> liuli_widgets::flow::{<span class="tok-ty">FlowLayout</span>, page};
+}}</code></pre></div></div><div class="tab-panel" data-pidx="1" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">use</span> liuli::prelude::*;
+<span class="tok-kw">use</span> liuli_widgets::page::{<span class="tok-ty">PageBody</span>, <span class="tok-ty">PageState</span>};
 
-<span class="tok-com">// 同一份结构声明兼顾彩屏保留树与 128×64 1bpp 单色直出缓冲：</span>
-<span class="tok-kw">pub</span> <span class="tok-kw">const</span> PAGE: <span class="tok-ty">FlowLayout</span>&lt;<span class="tok-num">6</span>&gt; = page! {
-    <span class="tok-ty">Column</span>(<span class="tok-ty">Key</span>(<span class="tok-num">801</span>)) {
-        <span class="tok-ty">Row</span>(HEADER) {
-            <span class="tok-ty">Title</span>(TITLE) {}
-            <span class="tok-ty">ProgressBar</span>(GAUGE) {}
+page! {
+    page MENU_BODY {
+        inputs: <span class="tok-ty">ReadoutFields</span>;
+        <span class="tok-ty">Column</span>(<span class="tok-ty">Key</span>(<span class="tok-num">801</span>)) {
+            <span class="tok-ty">Row</span>(HEADER) {
+                <span class="tok-ty">Label</span>(TITLE) { variant: <span class="tok-ty">Title</span>; text: <span class="tok-str">&quot;{prefix}{level}%&quot;</span>; }
+                <span class="tok-ty">ProgressBar</span>(GAUGE) { value: level; }
+            }
+            <span class="tok-ty">Custom</span>(MENU) {}
+            <span class="tok-ty">Label</span>(HELP) { variant: <span class="tok-ty">Caption</span>; }
         }
-        <span class="tok-ty">Menu</span>(MENU) {}
-        <span class="tok-ty">Label</span>(HELP) {}
     }
-};
+}
+<span class="tok-kw">const</span> PAGE: <span class="tok-ty">PageBody</span> = MENU_BODY.body();
 
 <span class="tok-com">// 启用 flow-motion 后可使用异速弹簧反白焦点、按压内缩、进度条弹簧与双页水平滑动：</span>
-<span class="tok-kw">let</span> <span class="tok-kw">mut</span> mono_page: <span class="tok-ty">MonoPage</span>&lt;&#x27;<span class="tok-kw">static</span>, <span class="tok-num">6</span>, <span class="tok-num">3</span>, <span class="tok-num">1</span>&gt; = <span class="tok-ty">MonoPage</span>::new(&amp;PAGE, style, SCREEN)
+<span class="tok-kw">let</span> <span class="tok-kw">mut</span> mono_page: <span class="tok-ty">PageState</span>&lt;&#x27;<span class="tok-kw">static</span>, { PAGE.node_count() }, <span class="tok-num">3</span>, <span class="tok-num">1</span>&gt; = <span class="tok-ty">PageState</span>::new(&amp;PAGE, style, SCREEN)
     .with_rtl(is_rtl);
 mono_page.pressed(down, now);
-mono_page.draw(&amp;<span class="tok-kw">mut</span> frame, &amp;values, MENU, now);
+mono_page.draw(&amp;<span class="tok-kw">mut</span> frame, &amp;values, menu, now);
 <span class="tok-com">// 触摸页边软键与菜单条目的统一布局命中：</span>
-<span class="tok-kw">let</span> hit = mono_page.on_pointer_with_softkeys(&amp;<span class="tok-kw">mut</span> mono_menu, ev, now);</code></pre></div></div><div class="tab-panel" data-pidx="2" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-com">// presentation 支持 MenuPresentation::{Auto, SinglePane, SplitPane}</span>
+<span class="tok-kw">let</span> hit = mono_page.on_pointer_with_softkeys(menu, HELP, <span class="tok-num">3</span>, pos, phase, now);</code></pre></div></div><div class="tab-panel" data-pidx="2" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-com">// presentation 支持 MenuPresentation::{Auto, SinglePane, SplitPane}</span>
 ui.raw().show(MENU.component(&amp;model.menu_state, theme))?;
 
 <span class="tok-kw">match</span> MENU.handle(&amp;<span class="tok-kw">mut</span> model.menu_state, ev, theme, now) {
@@ -92,23 +96,17 @@ ui.raw().show(MENU.component(&amp;model.menu_state, theme))?;
 }
 <span class="tok-com">// 彩屏保留树开启 menu-motion 翻页转场：</span>
 model.menu_state.bind_animation(MENU.key, bind);</code></pre></div></div></div>
-<p>真实工程实例：<a href="../../../apps/menu-demo/src/lib.rs">共享流式菜单页 <code>flow::page!</code></a> · <a href="../../../apps/mono-demo/src/pages.rs">单色菜单与流式页</a> · <a href="../../../boards/nucleo-u545re-q/src/animated.rs">U545 OLED 板级单键驱动</a></p>
+<p>真实工程实例：<a href="../../../apps/menu-demo/src/lib.rs">共享菜单页 <code>page!</code></a> · <a href="../../../apps/mono-demo/src/pages.rs">单色菜单与流式页</a> · <a href="../../../boards/nucleo-u545re-q/src/animated.rs">U545 OLED 板级单键驱动</a></p>
 <h2 id="接口速查"><a class="anchor-link" href="#接口速查" title="复制小节链接">#</a>接口速查</h2>
 <h3 id="特殊属性与语义约束"><a class="anchor-link" href="#特殊属性与语义约束" title="复制小节链接">#</a>特殊属性与语义约束</h3>
-<ul><li><strong>键空间步距与常量容量泛型</strong>：<code>Menu&lt;&#x27;a, A, ITEMS, HEIGHT, MIN_ROW&gt;</code> 的泛型参数分别约束单层最大条目数 <code>ITEMS</code>、规划参考高度 <code>HEIGHT</code>（默认覆盖 <code>u16::MAX</code>）和最小行高 <code>MIN_ROW</code>（默认 <code>16 px</code>）。每个条目 <code>id: u16</code> 在整棵树内须全局唯一且按 <code>key + (id + 1) * 8</code> 预留 <code>8</code> 个连续 <code>Key</code>，勿与场景中其他控件重叠。运行期动态加载菜单时，需用 <code>with_text_budget::&lt;BYTES, _&gt;(...)</code> 显式声明窗口文本字节预算。</li><li><strong>自适应单双栏切换</strong>：当宽度高于 <code>pane_width</code> 且 <code>MenuPresentation</code> 为 <code>Auto</code> 或 <code>SplitPane</code> 时自动展开左右双栏；须在 <code>interactions</code> 中配置 <code>layout(cx)</code>、<code>layout_committed()</code> 与 <code>scroll(k, y)</code> 以同步宽度变更与可见锚点滚动偏移。</li><li><strong>流式同构 DSL (<code>flow::page!</code>)</strong>：支持 <code>Column</code>、<code>Row</code>、<code>Title</code>、<code>ProgressBar</code>、<code>Menu</code>、<code>Label</code> 六类节点，编译期校验父子拓扑与键唯一性；彩屏端调用 <code>PAGE.mount</code> 接入保留树，<code>1bpp</code> 端由 <code>MonoPage</code> 与 <code>MenuPainter</code>（支持 <code>with_rtl</code> / <code>with_inset</code>）按实际排版矩形直出像素并支持 <code>on_pointer_with_softkeys</code>。</li></ul>
+<ul><li><strong>键空间步距与常量容量泛型</strong>：<code>Menu&lt;&#x27;a, A, ITEMS, HEIGHT, MIN_ROW&gt;</code> 的泛型参数分别约束单层最大条目数 <code>ITEMS</code>、规划参考高度 <code>HEIGHT</code>（默认覆盖 <code>u16::MAX</code>）和最小行高 <code>MIN_ROW</code>（默认 <code>16 px</code>）。每个条目 <code>id: u16</code> 在整棵树内须全局唯一且按 <code>key + (id + 1) * 8</code> 预留 <code>8</code> 个连续 <code>Key</code>，勿与场景中其他控件重叠。运行期动态加载菜单时，需用 <code>with_text_budget::&lt;BYTES, _&gt;(...)</code> 显式声明窗口文本字节预算。</li><li><strong>自适应单双栏切换</strong>：当宽度高于 <code>pane_width</code> 且 <code>MenuPresentation</code> 为 <code>Auto</code> 或 <code>SplitPane</code> 时自动展开左右双栏；须在 <code>interactions</code> 中配置 <code>layout(cx)</code>、<code>layout_committed()</code> 与 <code>scroll(k, y)</code> 以同步宽度变更与可见锚点滚动偏移。</li><li><strong>共享菜单</strong>使用普通 <code>page!</code> 的固定结构。标题和进度条持有输出订阅，<code>Custom(MENU)</code> 是宿主安装菜单组件的位置。紧凑适配器按标题键和菜单键选择相应的字体及交互。</li><li><strong>两色主题的 RGB565 输出</strong>使用 <code>page.prepare(previous, &amp;values, changed_fields, &amp;menus, now)</code> 推进时钟，并将返回的矩形加入 <code>DamageSet</code>。调用 <code>page.band_painter(&amp;values, &amp;menus, &amp;mut checks, background, foreground)</code>，把返回的绘制闭包传给 <code>present_regions</code>。从第一条带到传输重试都复用此闭包，每个可见行的选中回调最多运行一次。每个可见的动态选中标记需要一个 <code>RowCheck</code>，只有静态标记的页面可传 <code>&amp;mut []</code>。保留主题颜色和图层效果的完整彩屏菜单仍通过 <code>FixedPage::mount_children</code> 挂载。</li></ul>
 <h3 id="页面-dsl-语法"><a class="anchor-link" href="#页面-dsl-语法" title="复制小节链接">#</a>页面 DSL 语法</h3>
 <div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-com">// 保留树页面引用菜单组件：</span>
 liuli_widgets::dsl::<span class="tok-ty">Menu</span> { menu: MENU; state: &amp;m.menu_state; } =&gt; decoder;
-
-<span class="tok-com">// 同构流式页定义（liuli_widgets::flow::page!）：</span>
-<span class="tok-kw">pub</span> <span class="tok-kw">const</span> PAGE: <span class="tok-ty">FlowLayout</span>&lt;<span class="tok-num">5</span>&gt; = liuli_widgets::flow::page! {
-    <span class="tok-ty">Column</span>(<span class="tok-ty">Key</span>(<span class="tok-num">801</span>)) {
-        <span class="tok-ty">Row</span>(HEADER) { <span class="tok-ty">Title</span>(TITLE) {} <span class="tok-ty">ProgressBar</span>(GAUGE) {} }
-        <span class="tok-ty">Menu</span>(MENU) {}
-    }
-};</code></pre></div>
+</code></pre></div>
 <h3 id="接口与状态速查"><a class="anchor-link" href="#接口与状态速查" title="复制小节链接">#</a>接口与状态速查</h3>
-<div class="table-wrap"><table><thead><tr><th>接口或类型</th><th>职责</th><th>参数与约束</th></tr></thead><tbody><tr data-filterable><td><code>MenuItem::branch</code> / <code>MenuItem::action</code></td><td>声明只读菜单节点</td><td>每条 <code>u16</code> 标识必须在整棵菜单内唯一</td></tr><tr data-filterable><td><code>Menu</code> / <code>MenuState::&lt;DEPTH&gt;</code> / <code>MenuController::&lt;DEPTH&gt;</code> / <code>MenuPresentation</code></td><td>虚拟化分层菜单控制与状态打包控制器</td><td>每个节点预留 <code>8</code> 个连续 <code>Key</code> (<code>key + (id + 1) * 8</code>)；自动同步引擎焦点与选中项并支持 <code>handle</code>/<code>input</code>/<code>scroll</code>/<code>local_back</code>/<code>bind_animation</code></td></tr><tr data-filterable><td><code>MenuOutcome&lt;A&gt;</code></td><td><code>Navigated</code> / <code>Action(A)</code> / <code>DepthLimit</code> / <code>Ignored</code></td><td>分离导航切换与业务叶子回调</td></tr><tr data-filterable><td><code>MenuPainter</code> / <code>MonoPage</code> / <code>MonoPagePointer</code></td><td>单色直出菜单绘制器与流式单色页（支持 LTR/RTL 镜像与布局驱动指针命中）</td><td><code>select_item_by_id</code> 与 <code>on_pointer</code> / <code>on_pointer_with_softkeys</code> 基于实际布局矩形命中</td></tr><tr data-filterable><td><code>FlowLayout</code> / <code>FlowItem</code> / <code>Control</code> / <code>FlowValues</code> / <code>PageTransition</code> / <code>MonoFrame</code></td><td>流式页定义与单色同源输出</td><td>兼顾彩屏保留树与极简硬件直出</td></tr></tbody></table></div>
+<div class="table-wrap"><table><thead><tr><th>接口或类型</th><th>职责</th><th>参数与约束</th></tr></thead><tbody><tr data-filterable><td><code>MenuItem::branch</code> / <code>MenuItem::action</code></td><td>声明只读菜单节点</td><td>每条 <code>u16</code> 标识必须在整棵菜单内唯一</td></tr><tr data-filterable><td><code>Menu</code> / <code>MenuState::&lt;DEPTH&gt;</code> / <code>MenuController::&lt;DEPTH&gt;</code> / <code>MenuPresentation</code></td><td>虚拟化分层菜单控制与状态打包控制器</td><td>每个节点预留 <code>8</code> 个连续 <code>Key</code> (<code>key + (id + 1) * 8</code>)；自动同步引擎焦点与选中项并支持 <code>handle</code>/<code>input</code>/<code>scroll</code>/<code>local_back</code>/<code>bind_animation</code></td></tr><tr data-filterable><td><code>MenuOutcome&lt;A&gt;</code></td><td><code>Navigated</code> / <code>Action(A)</code> / <code>DepthLimit</code> / <code>Ignored</code></td><td>分离导航切换与业务叶子回调</td></tr><tr data-filterable><td><code>PageState</code> / <code>PagePointer</code></td><td>单色直出菜单绘制器与流式单色页（支持 LTR/RTL 镜像与布局驱动指针命中）</td><td><code>select_item_by_id</code> 与 <code>on_pointer</code> / <code>on_pointer_with_softkeys</code> 基于实际布局矩形命中</td></tr><tr data-filterable><td><code>page!</code> / <code>FixedPage::body</code></td><td>从页面声明提取行、列与叶子的父子关系</td><td>标题和说明使用页面声明的文字样式，菜单出口按键挂载</td></tr></tbody></table></div>
+<p><code>PageValues</code> 提供 Rust 宿主传入的文字、进度与浮起样式。普通字段绑定由页面的输出表处理。</p>
       <div class="pager"><a data-dir="prev" href="../widgets/tabs-navigator.html"><small>← 上一篇</small><div>Tabs &amp; Navigator</div></a><a data-dir="next" style="text-align:right" href="../widgets/hmi.html"><small>下一篇 →</small><div>HMI 表单与树</div></a></div>
     </main>
     <aside class="toc"><div class="toc-title">本页速查</div><a class="toc-l2" href="#视觉表现">视觉表现</a><a class="toc-l2" href="#交互方式">交互方式</a><a class="toc-l2" href="#接入示例">接入示例</a><a class="toc-l2" href="#接口速查">接口速查</a><a class="toc-l3" href="#特殊属性与语义约束">特殊属性与语义约束</a><a class="toc-l3" href="#页面-dsl-语法">页面 DSL 语法</a><a class="toc-l3" href="#接口与状态速查">接口与状态速查</a><span class="toc-top" onclick="window.scrollTo({top:0,behavior:'smooth'})">↑ 回到顶部</span></aside>

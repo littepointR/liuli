@@ -58,29 +58,33 @@ page! { interactions(m) {
     animate(MENU.key) => m.menu_state.animation_slot();
 }}
 ```
-@tab 单色流式页 DSL
+@tab OLED 与彩屏共用页面
 ```rust
-use liuli_widgets::flow::{FlowLayout, page};
+use liuli::prelude::*;
+use liuli_widgets::page::{PageBody, PageState};
 
-// 同一份结构声明兼顾彩屏保留树与 128×64 1bpp 单色直出缓冲：
-pub const PAGE: FlowLayout<6> = page! {
-    Column(Key(801)) {
-        Row(HEADER) {
-            Title(TITLE) {}
-            ProgressBar(GAUGE) {}
+page! {
+    page MENU_BODY {
+        inputs: ReadoutFields;
+        Column(Key(801)) {
+            Row(HEADER) {
+                Label(TITLE) { variant: Title; text: "{prefix}{level}%"; }
+                ProgressBar(GAUGE) { value: level; }
+            }
+            Custom(MENU) {}
+            Label(HELP) { variant: Caption; }
         }
-        Menu(MENU) {}
-        Label(HELP) {}
     }
-};
+}
+const PAGE: PageBody = MENU_BODY.body();
 
 // 启用 flow-motion 后可使用异速弹簧反白焦点、按压内缩、进度条弹簧与双页水平滑动：
-let mut mono_page: MonoPage<'static, 6, 3, 1> = MonoPage::new(&PAGE, style, SCREEN)
+let mut mono_page: PageState<'static, { PAGE.node_count() }, 3, 1> = PageState::new(&PAGE, style, SCREEN)
     .with_rtl(is_rtl);
 mono_page.pressed(down, now);
-mono_page.draw(&mut frame, &values, MENU, now);
+mono_page.draw(&mut frame, &values, menu, now);
 // 触摸页边软键与菜单条目的统一布局命中：
-let hit = mono_page.on_pointer_with_softkeys(&mut mono_menu, ev, now);
+let hit = mono_page.on_pointer_with_softkeys(menu, HELP, 3, pos, phase, now);
 ```
 @tab Rust 构建与事件
 ```rust
@@ -97,7 +101,7 @@ model.menu_state.bind_animation(MENU.key, bind);
 ```
 :::
 
-真实工程实例：[共享流式菜单页 `flow::page!`](../../../apps/menu-demo/src/lib.rs) · [单色菜单与流式页](../../../apps/mono-demo/src/pages.rs) · [U545 OLED 板级单键驱动](../../../boards/nucleo-u545re-q/src/animated.rs)
+真实工程实例：[共享菜单页 `page!`](../../../apps/menu-demo/src/lib.rs) · [单色菜单与流式页](../../../apps/mono-demo/src/pages.rs) · [U545 OLED 板级单键驱动](../../../boards/nucleo-u545re-q/src/animated.rs)
 
 ## 接口速查
 
@@ -105,7 +109,8 @@ model.menu_state.bind_animation(MENU.key, bind);
 
 - **键空间步距与常量容量泛型**：`Menu<'a, A, ITEMS, HEIGHT, MIN_ROW>` 的泛型参数分别约束单层最大条目数 `ITEMS`、规划参考高度 `HEIGHT`（默认覆盖 `u16::MAX`）和最小行高 `MIN_ROW`（默认 `16 px`）。每个条目 `id: u16` 在整棵树内须全局唯一且按 `key + (id + 1) * 8` 预留 `8` 个连续 `Key`，勿与场景中其他控件重叠。运行期动态加载菜单时，需用 `with_text_budget::<BYTES, _>(...)` 显式声明窗口文本字节预算。
 - **自适应单双栏切换**：当宽度高于 `pane_width` 且 `MenuPresentation` 为 `Auto` 或 `SplitPane` 时自动展开左右双栏；须在 `interactions` 中配置 `layout(cx)`、`layout_committed()` 与 `scroll(k, y)` 以同步宽度变更与可见锚点滚动偏移。
-- **流式同构 DSL (`flow::page!`)**：支持 `Column`、`Row`、`Title`、`ProgressBar`、`Menu`、`Label` 六类节点，编译期校验父子拓扑与键唯一性；彩屏端调用 `PAGE.mount` 接入保留树，`1bpp` 端由 `MonoPage` 与 `MenuPainter`（支持 `with_rtl` / `with_inset`）按实际排版矩形直出像素并支持 `on_pointer_with_softkeys`。
+- **共享菜单**使用普通 `page!` 的固定结构。标题和进度条持有输出订阅，`Custom(MENU)` 是宿主安装菜单组件的位置。紧凑适配器按标题键和菜单键选择相应的字体及交互。
+- **两色主题的 RGB565 输出**使用 `page.prepare(previous, &values, changed_fields, &menus, now)` 推进时钟，并将返回的矩形加入 `DamageSet`。调用 `page.band_painter(&values, &menus, &mut checks, background, foreground)`，把返回的绘制闭包传给 `present_regions`。从第一条带到传输重试都复用此闭包，每个可见行的选中回调最多运行一次。每个可见的动态选中标记需要一个 `RowCheck`，只有静态标记的页面可传 `&mut []`。保留主题颜色和图层效果的完整彩屏菜单仍通过 `FixedPage::mount_children` 挂载。
 
 ### 页面 DSL 语法
 
@@ -113,13 +118,6 @@ model.menu_state.bind_animation(MENU.key, bind);
 // 保留树页面引用菜单组件：
 liuli_widgets::dsl::Menu { menu: MENU; state: &m.menu_state; } => decoder;
 
-// 同构流式页定义（liuli_widgets::flow::page!）：
-pub const PAGE: FlowLayout<5> = liuli_widgets::flow::page! {
-    Column(Key(801)) {
-        Row(HEADER) { Title(TITLE) {} ProgressBar(GAUGE) {} }
-        Menu(MENU) {}
-    }
-};
 ```
 
 ### 接口与状态速查
@@ -129,5 +127,7 @@ pub const PAGE: FlowLayout<5> = liuli_widgets::flow::page! {
 | `MenuItem::branch` / `MenuItem::action` | 声明只读菜单节点 | 每条 `u16` 标识必须在整棵菜单内唯一 |
 | `Menu` / `MenuState::<DEPTH>` / `MenuController::<DEPTH>` / `MenuPresentation` | 虚拟化分层菜单控制与状态打包控制器 | 每个节点预留 `8` 个连续 `Key` (`key + (id + 1) * 8`)；自动同步引擎焦点与选中项并支持 `handle`/`input`/`scroll`/`local_back`/`bind_animation` |
 | `MenuOutcome<A>` | `Navigated` / `Action(A)` / `DepthLimit` / `Ignored` | 分离导航切换与业务叶子回调 |
-| `MenuPainter` / `MonoPage` / `MonoPagePointer` | 单色直出菜单绘制器与流式单色页（支持 LTR/RTL 镜像与布局驱动指针命中） | `select_item_by_id` 与 `on_pointer` / `on_pointer_with_softkeys` 基于实际布局矩形命中 |
-| `FlowLayout` / `FlowItem` / `Control` / `FlowValues` / `PageTransition` / `MonoFrame` | 流式页定义与单色同源输出 | 兼顾彩屏保留树与极简硬件直出 |
+| `PageState` / `PagePointer` | 单色直出菜单绘制器与流式单色页（支持 LTR/RTL 镜像与布局驱动指针命中） | `select_item_by_id` 与 `on_pointer` / `on_pointer_with_softkeys` 基于实际布局矩形命中 |
+| `page!` / `FixedPage::body` | 从页面声明提取行、列与叶子的父子关系 | 标题和说明使用页面声明的文字样式，菜单出口按键挂载 |
+
+`PageValues` 提供 Rust 宿主传入的文字、进度与浮起样式。普通字段绑定由页面的输出表处理。

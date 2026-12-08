@@ -452,6 +452,56 @@ mod planning {
         plan::<A>(model, Some(viewport), Some(&|font| fonts.line_height(font)))
     }
 
+    fn check_page_limits<A: App>(model: &A::Model, demand: &FullDemand) -> Result<(), BuildError> {
+        let Some(limits) = std::env::var_os("LIULI_PAGE_LIMITS") else { return Ok(()) };
+        let tree = &demand.tree;
+        let aux = &demand.aux;
+        for entry in limits.to_string_lossy().split_ascii_whitespace() {
+            let Some((name, value)) = entry.split_once('=') else { continue };
+            let (resource, required) = match name {
+                "MAX_NODES" => ("nodes", tree.nodes),
+                "MAX_DEPTH" => ("depth", tree.depth),
+                "TEXT_SLOTS_LIMIT" => ("text slots", tree.text_slots),
+                "MAX_TEXT_BYTES" => ("text bytes", aux.text_bytes),
+                "MAX_LAYOUT_EXTRAS" => ("layout extras", aux.layout_extras),
+                "MAX_EFFECTS" => ("effects", aux.effects),
+                "MAX_MODALS" => ("overlays", aux.overlays),
+                "MAX_SPARKLINES" => ("sparklines", aux.sparklines),
+                "MAX_PART_STYLES" => ("part styles", aux.part_styles),
+                "MAX_PART_STATES" => ("part states", aux.part_states),
+                "MAX_THEME_OVERRIDES" => ("theme overrides", aux.theme_overrides.unwrap_or(0)),
+                // Smaller output journals can reconcile the scene instead.
+                _ => continue,
+            };
+            let available = value.parse().expect("integer board capacity");
+            check_limit::<A>(model, resource, required, available)?;
+        }
+        Ok(())
+    }
+
+    fn check_limit<A: App>(model: &A::Model, resource: &'static str, required: usize, available: usize)
+        -> Result<(), BuildError>
+    {
+        if required <= available { return Ok(()); }
+        Err(BuildError::PageCapacity {
+            app: core::any::type_name::<A>(), page: A::page_id(model), resource, required, available,
+        })
+    }
+
+    /// Apply the command ceiling to a host render made by the board's planner.
+    #[doc(hidden)]
+    pub fn command_limit() -> Option<usize> {
+        std::env::var("LIULI_PAGE_LIMITS").ok()?.split_ascii_whitespace()
+            .find_map(|entry| entry.strip_prefix("MAX_COMMANDS=")?.parse().ok())
+    }
+
+    #[doc(hidden)]
+    pub fn check_commands<A: App>(model: &A::Model, required: usize, available: usize)
+        -> Result<(), BuildError>
+    {
+        check_limit::<A>(model, "paint commands", required, available)
+    }
+
     fn plan<A: App>(
         model: &A::Model,
         viewport: Option<Size>,
@@ -606,10 +656,12 @@ mod planning {
             if !choices.advance() {
                 aux_peak.ranges = ranges;
                 aux_peak.fixed_node_kinds = fixed_layout;
-                return Ok(FullDemand {
+                let demand = FullDemand {
                     tree: peak,
                     aux: aux_peak,
-                });
+                };
+                check_page_limits::<A>(model, &demand)?;
+                return Ok(demand);
             }
         }
     }
@@ -619,3 +671,6 @@ mod planning {
 pub(crate) use planning::Choices;
 #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
 pub use planning::{capacity, capacity_full, capacity_full_for, capacity_full_with_fonts};
+#[cfg(all(feature = "scene-planner", not(target_os = "none")))]
+#[doc(hidden)]
+pub use planning::{check_commands, command_limit};

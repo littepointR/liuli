@@ -67,12 +67,19 @@ def main():
         with firmware.open("rb") as manifest:
             fw_metadata = tomllib.load(manifest).get("package", {}).get("metadata", {}).get("liuli", {})
     example = args.plan_example or metadata.get("capacity-example", "capacity")
+    merged_limits = {**metadata.get("limits", {}), **fw_metadata.get("limits", {})}
     cache = Path(os.environ.get("CARGO_TARGET_DIR", app.parent / "target"))
     identity = hashlib.sha256(str((str(app), example, host_features)).encode()).hexdigest()[:12]
     plan_dir = cache.resolve() / "scene-plans" / identity
     probe = ["cargo", "run", "--quiet", "--target-dir", str(plan_dir), "--target", host, "--manifest-path", str(app),
              "--example", example, "--features", ("scene-planner" if args.plan_example else "liuli/scene-planner"), *host_features, *common, "--", *args.plan_arg]
     host_env = os.environ.copy()
+    # Keep the board ceilings separate from the larger host scratch arena. The
+    # planner checks each page before taking the maximum across the product.
+    limits = {f"LIULI_{name.upper()}": str(value) for name, value in merged_limits.items()}
+    limits.update({key: value for key, value in os.environ.items()
+                   if key.startswith("LIULI_MAX_") or key == "LIULI_TEXT_SLOTS_LIMIT"})
+    host_env["LIULI_PAGE_LIMITS"] = " ".join(f"{key[6:]}={int(value)}" for key, value in limits.items())
     host_env["LIULI_PRINT_CAPACITY"] = "1"
     host_env["LIULI_PRINT_AUX_CAPACITY"] = "1"
     for key in [k for k in host_env if k.startswith("LIULI_MAX_")]:
@@ -140,7 +147,6 @@ def main():
             meta_env[f"LIULI_{cap_name.upper()}"] = "1" if enabled else "0"
         else:
             meta_env[f"LIULI_{cap_name.upper()}"] = str(enabled)
-    merged_limits = {**metadata.get("limits", {}), **fw_metadata.get("limits", {})}
     for lim_name, val in merged_limits.items():
         meta_env[f"LIULI_{lim_name.upper()}"] = str(val)
     env = dict(os.environ)

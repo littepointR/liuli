@@ -286,6 +286,7 @@ pub fn finish(c: &Compiler<'_>, n: &Node, node: Tokens, typed: bool) -> Result<T
             continue;
         }
         let add_flags = match key.as_str() {
+            "align_cross" if n.kind == "Label" => "LABEL_ALIGN",
             "width" => "WIDTH",
             "height" => "HEIGHT",
             "size" => "WIDTH HEIGHT",

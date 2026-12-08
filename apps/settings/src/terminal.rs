@@ -605,25 +605,18 @@ impl App for TerminalApp {
     );
 }
 
-fn terminal_layout(
-    model: &TerminalLayout,
-    values: OutputValues<'_>,
-    out: &mut ViewBuilder<'_>,
-) -> Result<(), BuildError> {
-    use terminal_keys as tk;
+fn layout_theme(model: &TerminalLayout) -> &'static Theme {
+    if model.settings.dark_theme { &DARK_THEME } else { &LIGHT_THEME }
+}
 
-    let t = if model.settings.dark_theme {
-        &DARK_THEME
-    } else {
-        &LIGHT_THEME
-    };
-
-    page! { scene(tk::ROOT) {
-        values: values;
-        bg: t.bg; theme_id: t.id;
-        Stack(tk::STACK) {
+page! {
+    page TERMINAL(terminal_keys::ROOT) {
+        bg: layout_theme(model).bg;
+        theme_id: layout_theme(model).id;
+        let t = layout_theme(model);
+        Stack(terminal_keys::STACK) {
             width: Fill; height: Fill;
-            Column(tk::MAIN_COL) {
+            Column(terminal_keys::MAIN_COL) {
                 width: Fill; height: Fill; align_cross: Align::Stretch;
                 PageTabBar { active_page: model.active_page; theme: t; }
                 match model.active_page {
@@ -636,8 +629,11 @@ fn terminal_layout(
             if model.toast.is_some() { ToastOverlay { text: model.toast.unwrap_or(""); theme: t; } }
             if model.settings.reset_modal_open { ResetModal { dialog_keys: MODAL_DIALOG_KEYS; theme: t; } }
         }
-    }}
-    .build(out)
+    }
+}
+
+fn terminal_layout(model: &TerminalLayout, values: OutputValues<'_>, out: &mut ViewBuilder<'_>) -> Result<(), BuildError> {
+    TERMINAL!(scene(model, values)).build(out)
 }
 
 #[inline(never)]

@@ -16,7 +16,7 @@ impl Default for AnimatedDemo {
     #[inline(never)]
     fn default() -> Self {
         Self {
-            demo: MonoMenuDemo::new(SCREEN, "U545 ", Button::CONFIG),
+            demo: MonoMenuDemo::with_help(SCREEN, "U545 ", const { liuli_menu_demo::ButtonHelp::new(Button::CONFIG) }),
             button: Button::default(),
         }
     }

@@ -1394,6 +1394,7 @@ output_pages! {
 pub struct ShowcaseView<'m, 'a> {
     pub model: &'m ShowcaseModel,
     pub outputs: OutputValues<'a>,
+    tab: ShowcaseTab,
 }
 impl core::ops::Deref for ShowcaseView<'_, '_> {
     type Target = ShowcaseModel;
@@ -2085,17 +2086,112 @@ fn build_nav_drawer_modal(
         })
 }
 
+fn showcase_action(model: &ShowcaseModel, ev: UiAction) -> Option<ShowcaseMsg> {
+    let k = ev.key.0;
+    let rendered = model.rendered_modal();
+    if rendered == ModalKind::BottomSheet && (940..=949).contains(&k) {
+        return Some(ShowcaseMsg::Action(ev));
+    }
+    if rendered == ModalKind::NavDrawer && (950..=959).contains(&k) {
+        return Some(ShowcaseMsg::Action(ev));
+    }
+    let modal = model.active_modal();
+    if modal != ModalKind::None {
+        if modal == ModalKind::ThemePicker && (900..=926).contains(&k)
+            || ev.kind == ActionKind::Dismiss
+        {
+            return Some(ShowcaseMsg::Action(ev));
+        }
+        if modal == ModalKind::Confirm
+            && ((930..=933).contains(&k) || ev.kind == ActionKind::Dismiss)
+        {
+            return Some(ShowcaseMsg::Action(ev));
+        }
+        if modal == ModalKind::BottomSheet
+            && ((940..=949).contains(&k) || ev.kind == ActionKind::Dismiss)
+        {
+            return Some(ShowcaseMsg::Action(ev));
+        }
+        if modal == ModalKind::NavDrawer
+            && ((950..=959).contains(&k) || ev.kind == ActionKind::Dismiss)
+        {
+            return Some(ShowcaseMsg::Action(ev));
+        }
+        return None;
+    }
+    if model.tab == ShowcaseTab::Inputs
+        && model.input_sub == InputSub::Pickers
+        && model.dropdown.open
+        && (ev.key == Key(751)
+            || k == 750
+            || (755..759).contains(&k)
+            || ev.kind == ActionKind::Dismiss)
+    {
+        return Some(ShowcaseMsg::Action(ev));
+    }
+    Some(ShowcaseMsg::Action(ev))
+}
+
+page! {
+    page WIDGET_SHOWCASE(Key(1)) {
+        apply: modal_edge_pan(model);
+        bg: model.theme().background;
+        monochrome: model.theme().is_monochrome();
+        padding: EdgeInsets::all(model.pad());
+        on_action: showcase_action;
+        let tab = model.tab;
+        let current: &ShowcaseModel = model;
+        let view = &ShowcaseView { model: current, outputs: values, tab: current.tab };
+        let appearance = view.theme();
+        let c = i18n::copy(view.locale);
+        Column(Key(2)) {
+            width: Fill; height: Fill; gap: 6;
+            let pages = page_declarations(view);
+            let tabs = TabController::new(&pages, tab)?;
+            Topbar { tabs: &tabs; model: view; theme: appearance; }
+            Stack(Key(49)) {
+                width: Fill; height: Fill;
+                liuli_widgets::dsl::TabsPanel(Key(50)) {
+                    tabs: &tabs; model: view; theme: appearance; props: NodeProps::new().size(Length::Fill(1), Length::Fill(1)).gap(6);
+                    apply: view.transition.frame().apply();
+                }
+            }
+            if view.show_status_bar() { StatusBar { model: view; theme: appearance; } }
+        }
+        if view.toast_until.is_some() || view.toast_presence.is_mounted() {
+            Modal(Key(52)) {
+                overlay_policy: OverlayPolicy::Modeless;
+                width: Fill; height: Fill;
+                stack_align: StackAlign::BottomCenter;
+                padding: EdgeInsets::all(10);
+                liuli_widgets::dsl::Toast(Key(51)) { text: TextRef::Static(c.toast_reset); theme: appearance; apply: view.toast_presence.apply_toast(); }
+            }
+        }
+        match view.rendered_modal() {
+            ModalKind::None => {}
+            ModalKind::ThemePicker => { ThemePickerModal { model: view; theme: appearance; } }
+            ModalKind::Confirm => {
+                liuli_widgets::dsl::Dialog {
+                    keys: DialogKeys::new([Key(930), Key(931), Key(932), Key(933)]);
+                    confirm: c.confirm_yes;
+                    cancel: c.confirm_no;
+                    presence: &view.modal_presence;
+                    theme: appearance;
+                }
+            }
+            ModalKind::BottomSheet => { BottomSheetModal { model: view; theme: appearance; } }
+            ModalKind::NavDrawer => { NavDrawerModal { model: view; theme: appearance; } }
+        }
+    }
+}
+
 impl App for ShowcaseApp {
     type Model = ShowcaseModel;
-    type ViewState = (u8, ());
     type Msg = ShowcaseMsg;
 
     const ADAPTIVE_LAYOUT: bool = true;
     const NESTED_SCROLL: bool = true;
-    const OUTPUT_VIEW: Option<OutputView<ShowcaseModel, Self::ViewState>> =
-        Some(OutputView::pages(TabFields::read, |model, outputs, out| {
-            showcase_view(&ShowcaseView { model, outputs }).build(out)
-        }));
+    WIDGET_SHOWCASE!(pages(TabFields::read));
 
     fn custom_view_sources(_model: &Self::Model, key: Key) -> u32 {
         // Knob and ticked slider use level. Checkbox and radio also use localized labels.
@@ -2201,7 +2297,8 @@ impl App for ShowcaseApp {
         let tab = ShowcaseTab::from_index(page.as_page_id());
         let read = |s| TabFields::read(model, s);
         let outputs = OutputValues::in_page(&read, u8::MAX);
-        Some(showcase_view_for_tab(&ShowcaseView { model, outputs }, tab).build(out))
+        let page = ShowcaseView { model, outputs, tab };
+        Some(WIDGET_SHOWCASE!(scene(&page, outputs)).build(out))
     }
 
     fn page_restore(model: &Self::Model, page: u8) -> PageRestore {
@@ -2384,52 +2481,6 @@ impl App for ShowcaseApp {
             return Some(Self::update(model, ShowcaseMsg::EditorText(changed), now));
         }
         None
-    }
-
-    fn on_action(model: &Self::Model, ev: UiAction) -> Option<Self::Msg> {
-        let k = ev.key.0;
-        let rendered = model.rendered_modal();
-        if rendered == ModalKind::BottomSheet && (940..=949).contains(&k) {
-            return Some(ShowcaseMsg::Action(ev));
-        }
-        if rendered == ModalKind::NavDrawer && (950..=959).contains(&k) {
-            return Some(ShowcaseMsg::Action(ev));
-        }
-        let modal = model.active_modal();
-        if modal != ModalKind::None {
-            if modal == ModalKind::ThemePicker && (900..=926).contains(&k)
-                || ev.kind == ActionKind::Dismiss
-            {
-                return Some(ShowcaseMsg::Action(ev));
-            }
-            if modal == ModalKind::Confirm
-                && ((930..=933).contains(&k) || ev.kind == ActionKind::Dismiss)
-            {
-                return Some(ShowcaseMsg::Action(ev));
-            }
-            if modal == ModalKind::BottomSheet
-                && ((940..=949).contains(&k) || ev.kind == ActionKind::Dismiss)
-            {
-                return Some(ShowcaseMsg::Action(ev));
-            }
-            if modal == ModalKind::NavDrawer
-                && ((950..=959).contains(&k) || ev.kind == ActionKind::Dismiss)
-            {
-                return Some(ShowcaseMsg::Action(ev));
-            }
-            return None;
-        }
-        if model.tab == ShowcaseTab::Inputs
-            && model.input_sub == InputSub::Pickers
-            && model.dropdown.open
-            && (ev.key == Key(751)
-                || k == 750
-                || (755..759).contains(&k)
-                || ev.kind == ActionKind::Dismiss)
-        {
-            return Some(ShowcaseMsg::Action(ev));
-        }
-        Some(ShowcaseMsg::Action(ev))
     }
 
     fn on_scroll(model: &Self::Model, key: Key, offset: i32) -> Option<Self::Msg> {
@@ -3056,16 +3107,7 @@ impl App for ShowcaseApp {
                                     );
                                     match res {
                                         MenuOutcome::Action(liuli_menu_demo::Setting::Level(v)) => {
-                                            let changed = model.set_level(i16::from(v));
-                                            if changed == Change::Unchanged
-                                                || liuli_menu_demo::level_changes_only_header(
-                                                    &model.menu.state,
-                                                )
-                                            {
-                                                changed
-                                            } else {
-                                                Change::View
-                                            }
+                                            model.set_level(i16::from(v))
                                         }
                                         MenuOutcome::Action(liuli_menu_demo::Setting::Invert(
                                             inv,
@@ -3502,66 +3544,15 @@ impl App for ShowcaseApp {
     }
 }
 
-fn showcase_view(model: &ShowcaseView<'_, '_>) -> impl Scene {
-    showcase_view_for_tab(model, model.tab)
-}
 
-fn showcase_view_for_tab(model: &ShowcaseView<'_, '_>, tab: ShowcaseTab) -> impl Scene {
-    #[cfg(all(test, feature = "desktop"))]
-    crate::output_tests::count_build();
-    let theme = model.theme();
-    let c = i18n::copy(model.locale);
-    page! { scene(Key(1)) {
-        apply: modal_edge_pan(model);
-        bg: theme.background;
-        monochrome: theme.is_monochrome();
-        padding: EdgeInsets::all(model.pad());
-        Column(Key(2)) {
-            width: Fill; height: Fill; gap: 6;
-            let pages = page_declarations(model);
-            let tabs = TabController::new(&pages, tab)?;
-            Topbar { tabs: &tabs; model: model; theme: theme; }
-            Stack(Key(49)) {
-                width: Fill; height: Fill;
-                liuli_widgets::dsl::TabsPanel(Key(50)) {
-                    tabs: &tabs; model: model; theme: theme; props: NodeProps::new().size(Length::Fill(1), Length::Fill(1)).gap(6);
-                    apply: model.transition.frame().apply();
-                }
-            }
-            if model.show_status_bar() { StatusBar { model: model; theme: theme; } }
-        }
-        if model.toast_until.is_some() || model.toast_presence.is_mounted() {
-            Modal(Key(52)) {
-                overlay_policy: OverlayPolicy::Modeless;
-                width: Fill; height: Fill;
-                stack_align: StackAlign::BottomCenter;
-                padding: EdgeInsets::all(10);
-                liuli_widgets::dsl::Toast(Key(51)) { text: TextRef::Static(c.toast_reset); theme: theme; apply: model.toast_presence.apply_toast(); }
-            }
-        }
-        match model.rendered_modal() {
-            ModalKind::None => {}
-            ModalKind::ThemePicker => { ThemePickerModal { model: model; theme: theme; } }
-            ModalKind::Confirm => {
-                liuli_widgets::dsl::Dialog {
-                    keys: DialogKeys::new([Key(930), Key(931), Key(932), Key(933)]);
-                    confirm: c.confirm_yes;
-                    cancel: c.confirm_no;
-                    presence: &model.modal_presence;
-                    theme: theme;
-                }
-            }
-            ModalKind::BottomSheet => { BottomSheetModal { model: model; theme: theme; } }
-            ModalKind::NavDrawer => { NavDrawerModal { model: model; theme: theme; } }
-        }
-    }}
-}
 
 fn modal_edge_pan(
     ui: &mut Children<'_, '_>,
     key: Key,
-    model: &ShowcaseView<'_, '_>,
+    model: &ShowcaseModel,
 ) -> Result<(), BuildError> {
+    #[cfg(all(test, feature = "desktop"))]
+    crate::output_tests::count_build();
     if model.rendered_modal() == ModalKind::None {
         ui.set_edge_pan(key, EdgeMask::LEFT, 7)?;
     }

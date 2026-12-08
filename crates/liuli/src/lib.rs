@@ -118,7 +118,7 @@ pub mod prelude {
     #[cfg(feature = "output-routing")]
     pub use liuli_core::props::FixedLeaf;
     pub use liuli_core::props::{
-        Button, Column, Label, PageControl, PageTheme, Props, Root, Slider,
+        Button, Column, Label, LabelVariant, PageControl, PageTheme, Props, Root, Slider,
     };
     pub use liuli_core::time::{
         AnimProp, ClockTracker, Easing, InstantMs, MAX_REPEAT_STEPS_PER_ADVANCE, MonotonicClock32,

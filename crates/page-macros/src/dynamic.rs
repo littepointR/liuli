@@ -161,16 +161,7 @@ pub fn page(p: &mut Page) -> Result<Tokens> {
     if compiler.fixed {
         return crate::emit::page(p);
     }
-    let mask = if compiler.reads_model {
-        quote!(u32::MAX)
-    } else {
-        let sources = compiler
-            .structural
-            .iter()
-            .map(|id| bindings::field(p, id))
-            .collect::<Result<Vec<_>>>()?;
-        quote!(0u32 #(| #sources.mask())*)
-    };
+    let mask = compiler.structure_mask()?;
     let name = &p.name;
     let attrs = &p.attrs;
     let read = p
@@ -202,7 +193,8 @@ pub fn page(p: &mut Page) -> Result<Tokens> {
     } else {
         None
     };
-    let builder = quote!(|model, values, __liuli_out| {
+    let body = |infer: bool| quote!({
+        const __LIULI_INFER_BRANCHES: bool = #infer;
         let _ = (&model, &values);
         const __LIULI_PAGE_SITES: u32 = #sites;
         #[allow(unused_variables)]
@@ -214,10 +206,10 @@ pub fn page(p: &mut Page) -> Result<Tokens> {
         #build
         Ok(())
     });
-    let app = |view: Tokens| {
+    let app = |state: Tokens, view: Tokens| {
         quote! {
-            type ViewState = ();
-            const OUTPUT_VIEW: Option<#core::output::OutputView<Self::Model, ()>> = Some(#view);
+            type ViewState = #state;
+            const OUTPUT_VIEW: Option<#core::output::OutputView<Self::Model, Self::ViewState>> = Some(#view);
             fn on_action(model: &Self::Model, __liuli_event: #core::input::UiAction) -> Option<Self::Msg> {
                 let _ = &model;
                 #[allow(unused_variables)]
@@ -228,9 +220,15 @@ pub fn page(p: &mut Page) -> Result<Tokens> {
             }
         }
     };
+    let inferred_body = body(true);
+    let explicit_body = body(false);
+    let inferred = quote!(|model, values, __liuli_out| #inferred_body);
+    let explicit = quote!(|model, values, __liuli_out| #explicit_body);
     let automatic =
-        app(quote!(#core::output::OutputView::dynamic_page(#scope, #mask, #read, #builder)));
-    let borrowed = app(quote!(#core::output::OutputView::model($reader, #builder)));
+        app(quote!(()), quote!(#core::output::OutputView::dynamic_page(#scope, #mask, #read, #inferred)));
+    let scoped = app(quote!((u8, <Self::Model as #core::output::PageSources>::Structure)),
+        quote!(#core::output::OutputView::pages($reader, #explicit)));
+    let borrowed = app(quote!(()), quote!(#core::output::OutputView::model($reader, #explicit)));
     Ok(quote! {
         #(#attrs)*
         #export
@@ -238,6 +236,12 @@ pub fn page(p: &mut Page) -> Result<Tokens> {
         macro_rules! #name {
             () => { #automatic };
             (model($reader:expr)) => { #borrowed };
+            (pages($reader:expr)) => { #scoped };
+            (scene($model:expr, $values:expr)) => {{
+                let model = $model;
+                let values = $values;
+                #core::scene::from_builder(move |__liuli_out| #explicit_body)
+            }};
         }
         #local_export
     })
@@ -271,6 +275,31 @@ fn borrow_theme(expr: &Expr) -> Tokens {
 }
 
 impl DynamicPage<'_> {
+    fn structure_mask(&self) -> Result<Tokens> {
+        if self.reads_model { return Ok(quote!(u32::MAX)); }
+        let sources = self.structural.iter().map(|id| bindings::field(self.nodes.page, id))
+            .collect::<Result<Vec<_>>>()?;
+        Ok(quote!(0u32 #(| #sources.mask())*))
+    }
+
+    /// An unmounted branch has no structural readers. Record its mask at its
+    /// actual mount site, so predicates and arbitrary Rust callbacks run once.
+    fn branch_children(&mut self, children: &[Child]) -> Result<Code> {
+        if self.nodes.page.scene { return self.children(children); }
+        let outer_fields = core::mem::take(&mut self.structural);
+        let outer_model = core::mem::take(&mut self.reads_model);
+        let mut code = self.children(children)?;
+        if self.reads_model || !self.structural.is_empty() {
+            let ui = Ident::new("ui", self.nodes.page.name.span());
+            let mask = self.structure_mask()?;
+            let body = code.build;
+            code.build = quote!(if __LIULI_INFER_BRANCHES { #ui.track_structure(#mask); } #body);
+        }
+        self.structural = outer_fields;
+        self.reads_model = outer_model;
+        Ok(code)
+    }
+
     fn slot(&mut self, slot: Slot, ui: &Ident) -> Result<(Tokens, Tokens)> {
         let args = slot.args;
         let outer = self.nodes.indices.len();
@@ -280,7 +309,7 @@ impl DynamicPage<'_> {
             self.repeated += 1;
             self.row_site = None;
         }
-        let Code { build, actions } = self.children(&slot.children)?;
+        let Code { build, actions } = self.branch_children(&slot.children)?;
         if !args.is_empty() {
             self.repeated -= 1;
             self.row_site = outer_row;
@@ -539,8 +568,10 @@ impl DynamicPage<'_> {
             }
             if !routed || local || opaque || prop == "checked" && other_body {
                 *v = self.runtime(v);
+                let text_ref = matches!(v, Expr::Call(call) if matches!(&*call.func,
+                    Expr::Path(path) if path.path.segments.iter().rev().nth(1).is_some_and(|s| s.ident == "TextRef")));
                 if !self.nodes.page.scene
-                    && prop == "text"
+                    && prop == "text" && !text_ref
                     && local
                     && !reads.iter().any(|id| id == "ui")
                 {
@@ -834,8 +865,8 @@ impl DynamicPage<'_> {
             }
             Child::Dynamic(Dynamic::Branch { condition, yes, no }) => {
                 let condition = self.runtime(condition);
-                let a = self.children(yes)?;
-                let b = self.children(no)?;
+                let a = self.branch_children(yes)?;
+                let b = self.branch_children(no)?;
                 let (ab, bb) = (a.build, b.build);
                 let (aa, ba) = (a.actions, b.actions);
                 let select = if no.is_empty() {
@@ -870,7 +901,7 @@ impl DynamicPage<'_> {
                     }
                     let outer = self.nodes.indices.len();
                     self.nodes.indices.extend(locals);
-                    let code = self.children(children)?;
+                    let code = self.branch_children(children)?;
                     self.nodes.indices.truncate(outer);
                     builds.push(code.build);
                     has_handlers |= !code.actions.is_empty();
@@ -912,7 +943,7 @@ impl DynamicPage<'_> {
                 self.repeated += 1;
                 let outer_row = self.row_site.take();
                 self.nodes.indices.push(item.clone());
-                let Code { build, actions } = self.children(children)?;
+                let Code { build, actions } = self.branch_children(children)?;
                 self.nodes.indices.pop();
                 self.row_site = outer_row;
                 self.repeated -= 1;

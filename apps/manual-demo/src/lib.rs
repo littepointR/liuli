@@ -4,7 +4,6 @@ use std::sync::OnceLock;
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::prelude::RgbColor;
 
-use liuli::component::Component;
 use liuli::enhanced::ShapingFont;
 use liuli::enhanced::field::{FieldStyle, TextField};
 use liuli::prelude::*;
@@ -12,10 +11,10 @@ use liuli::render::mono::{MonoFrame, changed_columns};
 use liuli::text::misc_fixed::{bold_8x13, medium_6x10};
 use liuli_menu_demo::{
     HEADER as MENU_HEADER, HELP as MENU_HELP, MENU as MENU_KEY, MONO_STYLE, PAGE as MENU_PAGE,
-    Setting, Values as MenuValues, with_menu,
+    MenuPage, MenuReadout, Setting, with_menu,
 };
 use liuli_themes::{ThemeVariant, fluent, ios, md1, md2, md3, mono};
-use liuli_widgets::flow::mono::{MonoPage, MonoPagePointer};
+use liuli_widgets::page::{PageState, PagePointer};
 use liuli_widgets::tokens::{EffectsConfig, InteractionStyle, Motion, Typography, ViewportClass};
 use liuli_widgets::*;
 
@@ -321,11 +320,15 @@ pub struct DocModel {
     glass_on: bool,
     stamp_hits: u16,
     dma_highlight_band: i32,
-    mono_page: MonoPage<'static, { MENU_PAGE.node_count() }, 3, { MENU_PAGE.meters() }>,
-    mono_frame: MonoFrame<128, 8>,
-    mono_page_rev: [u32; 8],
-    mono_changed: u32,
-    mono_published_level: u8,
+    oled: Option<Box<OledPreview>>,
+}
+
+struct OledPreview {
+    page: MenuPage,
+    pixels: MonoFrame<128, 8>,
+    revision: [u32; 8],
+    changed: u32,
+    readout: MenuReadout,
 }
 
 // Profiles mount one scene at a time. Each scene numbers only its own dependencies.
@@ -393,8 +396,8 @@ output_sources! { struct MenuInputs for DocModel {
 } }
 
 fn read_scene(m: &DocModel, source: Source) -> Option<SourceValue<'_>> {
-    if m.uses_mono_page() {
-        return m.mono_page_rev.get(source.index()).map(SourceValue::scalar);
+    if let Some(oled) = &m.oled {
+        return oled.revision.get(source.index()).map(SourceValue::scalar);
     }
     match m.scene {
         SCENE_BUTTON => ButtonInputs::read(m, source),
@@ -559,35 +562,38 @@ impl DocModel {
             glass_on: true,
             stamp_hits: 0,
             dma_highlight_band: -1,
-            mono_page: MonoPage::new(&MENU_PAGE, MONO_STYLE, Rect::new(0, 0, w, h)),
-            mono_frame: MonoFrame::new(),
-            mono_page_rev: [1; 8],
-            mono_changed: 0,
-            mono_published_level: 0,
+            oled: (panel.is_micro() && panel.is_monochrome()
+                && matches!(scene, SCENE_HERO_U545 | SCENE_MENU | SCENE_MONO_XRAY)).then(|| Box::new(OledPreview {
+                page: PageState::new(&MENU_PAGE, MONO_STYLE, Rect::new(0, 0, w, h)),
+                pixels: MonoFrame::new(),
+                revision: [1; 8],
+                changed: 0,
+                readout: MenuReadout::new(if scene == SCENE_HERO_U545 { "U545 " } else { "LIULI " }, 25),
+            })),
         };
         if m.uses_mono_page() {
             // Prime baseline at 0% & Display row silently, then launch the U545 bouncy entrance glide to 25% & Level.
             m.menu_level = 0;
-            m.mono_page.set_reduced_motion(true);
+            m.oled.as_mut().unwrap().page.set_reduced_motion(true);
             m.step_mono_page(InstantMs(0));
             with_menu::<{ u16::MAX }, { MONO_STYLE.row_height }, _>(
                 m.use_zh(),
                 m.menu_level,
                 m.menu_inverse,
                 |menu| {
-                    m.mono_page
+                    m.oled.as_mut().unwrap().page
                         .input(menu, RawInput::Nav(NavDir::Next), InstantMs(0));
                 },
             );
             m.step_mono_page(InstantMs(0));
-            m.mono_page.set_reduced_motion(false);
+            m.oled.as_mut().unwrap().page.set_reduced_motion(false);
             m.menu_level = 25;
             with_menu::<{ u16::MAX }, { MONO_STYLE.row_height }, _>(
                 m.use_zh(),
                 m.menu_level,
                 m.menu_inverse,
                 |menu| {
-                    m.mono_page
+                    m.oled.as_mut().unwrap().page
                         .input(menu, RawInput::Nav(NavDir::Prev), InstantMs(0));
                 },
             );
@@ -596,14 +602,12 @@ impl DocModel {
         if scene == SCENE_FONTS_I18N {
             m.rebuild_field(0);
         }
-        m.mono_changed = 0;
+        if let Some(oled) = &mut m.oled { oled.changed = 0; }
         m
     }
 
     fn uses_mono_page(&self) -> bool {
-        self.panel.is_micro()
-            && self.panel.is_monochrome()
-            && matches!(self.scene, SCENE_HERO_U545 | SCENE_MENU | SCENE_MONO_XRAY)
+        self.oled.is_some()
     }
 
     fn set_qr(&mut self, payload: u8, ecc: QrEcc) -> Change {
@@ -620,7 +624,7 @@ impl DocModel {
     }
 
     fn take_mono_change(&mut self) -> Change {
-        let mask = core::mem::take(&mut self.mono_changed);
+        let mask = self.oled.as_mut().map_or(0, |oled| core::mem::take(&mut oled.changed));
         if mask == 0 {
             Change::Unchanged
         } else {
@@ -628,53 +632,27 @@ impl DocModel {
         }
     }
 
-    fn change_menu_level(&mut self, level: u8) -> Change {
-        let change = MenuInputs::Level.set(self, level);
-        if change != Change::Unchanged && !liuli_menu_demo::level_changes_only_header(&self.menu) {
-            Change::View
-        } else {
-            change
-        }
-    }
-
     fn step_mono_page(&mut self, now: InstantMs) -> bool {
-        self.mono_page.invert(self.menu_inverse);
-        let prev = self.mono_frame.0;
-        let prefix = if self.scene == SCENE_HERO_U545 {
-            "U545 "
-        } else {
-            "LIULI "
-        };
-        let vals = MenuValues::new(prefix, "Tap >  Hold OK  2s <", self.menu_level);
+        let zh = self.use_zh();
+        let Some(oled) = self.oled.as_mut() else { return false; };
+        oled.page.invert(self.menu_inverse);
+        let prev = oled.pixels.0;
         let drew = with_menu::<{ u16::MAX }, { MONO_STYLE.row_height }, _>(
-            self.use_zh(),
+            zh,
             self.menu_level,
             self.menu_inverse,
-            |menu| {
-                if self.mono_published_level == self.menu_level {
-                    self.mono_page.draw(&mut self.mono_frame, &vals, menu, now)
-                } else {
-                    let old =
-                        MenuValues::new(prefix, "Tap >  Hold OK  2s <", self.mono_published_level);
-                    self.mono_page.draw_updated(
-                        &mut self.mono_frame,
-                        &old,
-                        &vals,
-                        liuli_menu_demo::level_readers(self.mono_page.menu_state()),
-                        menu,
-                        now,
-                    )
-                }
-            },
+            |menu| oled.readout.draw(
+                &mut oled.page, &mut oled.pixels, menu,
+                "Tap >  Hold OK  2s <", self.menu_level, now,
+            ),
         );
-        self.mono_published_level = self.menu_level;
         let mut any_diff = false;
         for (p, old_page) in prev.iter().enumerate() {
-            if let Some(new_page) = self.mono_frame.page(p)
+            if let Some(new_page) = oled.pixels.page(p)
                 && changed_columns(old_page, new_page).is_some()
             {
-                self.mono_page_rev[p] = self.mono_page_rev[p].wrapping_add(1);
-                self.mono_changed |= 1 << p;
+                oled.revision[p] = oled.revision[p].wrapping_add(1);
+                oled.changed |= 1 << p;
                 any_diff = true;
             }
         }
@@ -682,11 +660,13 @@ impl DocModel {
     }
 
     fn feed_mono_input(&mut self, input: RawInput, now: InstantMs) -> bool {
+        let zh = self.use_zh();
+        let Some(oled) = self.oled.as_mut() else { return false; };
         let out = with_menu::<{ u16::MAX }, { MONO_STYLE.row_height }, _>(
-            self.use_zh(),
+            zh,
             self.menu_level,
             self.menu_inverse,
-            |menu| self.mono_page.input(menu, input, now),
+            |menu| oled.page.input(menu, input, now),
         );
         match out {
             MenuOutcome::Action(Setting::Level(v)) => {
@@ -694,7 +674,7 @@ impl DocModel {
             }
             MenuOutcome::Action(Setting::Invert(inv)) => {
                 self.menu_inverse = inv;
-                self.mono_page.invert(inv);
+                oled.page.invert(inv);
             }
             _ => {}
         }
@@ -932,18 +912,75 @@ impl DocModel {
 
 pub struct DocApp;
 
+fn page_padding(m: &DocModel) -> u16 {
+    #[cfg(feature = "replay-probe")]
+    VIEWS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    if m.is_round() {
+        36
+    } else if m.uses_mono_page() {
+        0
+    } else if m.is_micro() {
+        3
+    } else if m.is_compact_h() {
+        6
+    } else {
+        8
+    }
+}
+
+page! {
+    page MANUAL_SCENES(Key(1)) {
+        padding: EdgeInsets::all(page_padding(model));
+        bg: model.active_theme().background;
+        on_action: |_, event| Some(DocMsg::Action(event));
+        let m = model;
+        let appearance = m.active_theme();
+        match m.scene {
+            SCENE_BUTTON => { Buttons { m: m; theme: appearance; } }
+            SCENE_SWITCH_CHECK => { SwitchCheck { m: m; theme: appearance; } }
+            SCENE_SLIDER => { SliderDemo { m: m; theme: appearance; } }
+            SCENE_ARC_SLIDER => { ArcSliderDemo { m: m; theme: appearance; } }
+            SCENE_DROPDOWN_ROLLER => { DropdownRoller { m: m; theme: appearance; } }
+            SCENE_SPINBOX => { SpinBoxDemo { m: m; theme: appearance; } }
+            SCENE_SEGMENTED => { Segmented { m: m; theme: appearance; } }
+            SCENE_DATETIME => { Datetime { m: m; theme: appearance; } }
+            SCENE_CALENDAR => { CalendarDemo { m: m; theme: appearance; } }
+            SCENE_TEXTBOX_IME => { TextboxIme { m: m; theme: appearance; } }
+            SCENE_RICHTEXT => { RichTextDemo { m: m; theme: appearance; } }
+            SCENE_GAUGE => { Gauge { m: m; theme: appearance; } }
+            SCENE_CHART => { ChartDemo { m: m; theme: appearance; } }
+            SCENE_WAVEFORM => { Waveform { m: m; theme: appearance; } }
+            SCENE_TABLE_LIST => { TableList { m: m; theme: appearance; } }
+            SCENE_TABS_NAV => { TabsNavigation { m: m; theme: appearance; } }
+            SCENE_MENU | SCENE_HERO_U545 | SCENE_MONO_XRAY => { MenuDemo { m: m; theme: appearance; } }
+            SCENE_HMI => { Hmi { m: m; theme: appearance; } }
+            SCENE_OVERLAYS => { Overlays { m: m; theme: appearance; } }
+            SCENE_QRCODE => { Qrcode { m: m; theme: appearance; } }
+            SCENE_TRANSACTIONS => { Transactions { m: m; theme: appearance; } }
+            SCENE_LAYOUT => { LayoutDemo { m: m; theme: appearance; } }
+            SCENE_SCROLLING => { Scrolling { m: m; theme: appearance; } }
+            SCENE_INDEV_FOCUS => { Indev { m: m; theme: appearance; } }
+            SCENE_THEMES => { Themes { m: m; theme: appearance; } }
+            SCENE_ANIMATIONS => { Animations { m: m; theme: appearance; } }
+            SCENE_FONTS_I18N => { Fonts { m: m; theme: appearance; } }
+            SCENE_IMAGES_LAYERS => { Layers { m: m; theme: appearance; } }
+            _ => { DmaSample { m: m; theme: appearance; } }
+        }
+    }
+}
+
 impl App for DocApp {
     type Model = DocModel;
-    type ViewState = ();
     #[cfg(not(feature = "full-rebuild"))]
-    const OUTPUT_VIEW: Option<OutputView<DocModel, ()>> =
-        Some(OutputView::model(read_scene, |m, _, out| {
-            doc_view(m).build(out)
-        }));
+    MANUAL_SCENES!(model(read_scene));
 
     #[cfg(feature = "full-rebuild")]
+    type ViewState = ();
+    #[cfg(feature = "full-rebuild")]
     fn view(m: &DocModel) -> impl Scene {
-        doc_view(m)
+        liuli::core::scene::from_builder(move |out| {
+            with_values(m, |values| MANUAL_SCENES!(scene(m, values)).build(out))
+        })
     }
 
     fn custom_view_sources(m: &DocModel, key: Key) -> u32 {
@@ -1012,7 +1049,7 @@ impl App for DocApp {
     }
 
     fn local_back(m: &Self::Model, focus: Option<Key>) -> Option<Self::Msg> {
-        if m.uses_mono_page() && focus == Some(Key(998)) && m.mono_page.menu_state().depth() > 0 {
+        if m.uses_mono_page() && focus == Some(Key(998)) && m.oled.as_ref().unwrap().page.menu_state().depth() > 0 {
             return Some(DocMsg::MonoBack);
         }
         None
@@ -1053,7 +1090,7 @@ impl App for DocApp {
             let tick = m.now.saturating_add(48);
             next = Some(next.map_or(tick, |n| n.min(tick)));
         }
-        if m.uses_mono_page() && m.mono_page.needs_frame() {
+        if m.oled.as_ref().is_some_and(|oled| oled.page.needs_frame()) {
             let tick = m.now.saturating_add(16);
             next = Some(next.map_or(tick, |n| n.min(tick)));
         }
@@ -1085,7 +1122,7 @@ impl App for DocApp {
             let cmd = unsafe { doc_cmd_id() };
             let arg = unsafe { doc_cmd_arg() };
             if cmd == 91 && m.uses_mono_page() {
-                m.mono_page.pressed(arg != 0, now);
+                m.oled.as_mut().unwrap().page.pressed(arg != 0, now);
                 m.step_mono_page(now);
                 continue;
             }
@@ -1099,11 +1136,11 @@ impl App for DocApp {
                 };
                 if let Some(ev) = raw {
                     if arg == 2 {
-                        m.mono_page.pressed(true, now);
+                        m.oled.as_mut().unwrap().page.pressed(true, now);
                     }
                     m.feed_mono_input(ev, now);
                     if arg == 2 {
-                        m.mono_page.pressed(false, now);
+                        m.oled.as_mut().unwrap().page.pressed(false, now);
                         let _ = m.step_mono_page(now);
                     }
                 }
@@ -1190,7 +1227,7 @@ impl App for DocApp {
                         m.step_mono_page(now);
                         m.take_mono_change()
                     } else {
-                        m.change_menu_level(level)
+                        MenuInputs::Level.set(m, level)
                     }
                 }
                 _ => Change::Unchanged,
@@ -1198,7 +1235,7 @@ impl App for DocApp {
             outputs = outputs.merge(change);
         }
         if m.uses_mono_page() {
-            if m.mono_page.needs_frame() {
+            if m.oled.as_ref().is_some_and(|oled| oled.page.needs_frame()) {
                 m.step_mono_page(now);
             }
             return outputs.merge(m.take_mono_change());
@@ -1283,6 +1320,7 @@ impl App for DocApp {
         wants.then_some(DocMsg::Pointer(key, ev))
     }
 
+    #[cfg(feature = "full-rebuild")]
     fn on_action(_: &Self::Model, ev: UiAction) -> Option<Self::Msg> {
         Some(DocMsg::Action(ev))
     }
@@ -1326,34 +1364,34 @@ impl App for DocApp {
                         m.menu_level,
                         m.menu_inverse,
                         |menu| {
-                            m.mono_page.on_pointer_with_softkeys(
+                            m.oled.as_mut().unwrap().page.on_pointer_with_softkeys(
                                 menu, MENU_HELP, 3, ev.local, ev.phase, now,
                             )
                         },
                     );
                     let ch = match outcome {
-                        MonoPagePointer::Softkey(0) => {
+                        PagePointer::Softkey(0) => {
                             m.feed_mono_input(RawInput::Nav(NavDir::Next), now)
                         }
-                        MonoPagePointer::Softkey(1) => m.feed_mono_input(RawInput::Activate, now),
-                        MonoPagePointer::Softkey(2) => m.feed_mono_input(RawInput::Back, now),
-                        MonoPagePointer::Menu(MenuOutcome::Action(Setting::Level(v))) => {
+                        PagePointer::Softkey(1) => m.feed_mono_input(RawInput::Activate, now),
+                        PagePointer::Softkey(2) => m.feed_mono_input(RawInput::Back, now),
+                        PagePointer::Menu(MenuOutcome::Action(Setting::Level(v))) => {
                             m.menu_level = v;
                             true
                         }
-                        MonoPagePointer::Menu(MenuOutcome::Action(Setting::Invert(inv))) => {
+                        PagePointer::Menu(MenuOutcome::Action(Setting::Invert(inv))) => {
                             m.menu_inverse = inv;
-                            m.mono_page.invert(inv);
+                            m.oled.as_mut().unwrap().page.invert(inv);
                             true
                         }
-                        MonoPagePointer::Menu(MenuOutcome::Navigated) => true,
-                        MonoPagePointer::Menu(MenuOutcome::Ignored) => {
+                        PagePointer::Menu(MenuOutcome::Navigated) => true,
+                        PagePointer::Menu(MenuOutcome::Ignored) => {
                             if ev.phase == PointerPhase::Up
-                                && m.mono_page
+                                && m.oled.as_mut().unwrap().page
                                     .item_rect(MENU_HEADER)
                                     .is_some_and(|r| r.contains_point(ev.local))
                             {
-                                if m.mono_page.menu_state().depth() > 0 {
+                                if m.oled.as_ref().unwrap().page.menu_state().depth() > 0 {
                                     m.feed_mono_input(RawInput::Back, now)
                                 } else {
                                     m.menu_level = match m.menu_level {
@@ -1369,8 +1407,8 @@ impl App for DocApp {
                                 false
                             }
                         }
-                        MonoPagePointer::Menu(MenuOutcome::DepthLimit)
-                        | MonoPagePointer::Softkey(_) => false,
+                        PagePointer::Menu(MenuOutcome::DepthLimit)
+                        | PagePointer::Softkey(_) => false,
                     };
                     if ch || m.step_mono_page(now) {
                         m.take_mono_change()
@@ -1734,7 +1772,7 @@ impl App for DocApp {
                             menu.handle(&mut m.menu, ev, t, now)
                         },
                     ) {
-                        MenuOutcome::Action(Setting::Level(v)) => m.change_menu_level(v),
+                        MenuOutcome::Action(Setting::Level(v)) => MenuInputs::Level.set(m, v),
                         MenuOutcome::Action(Setting::Invert(inv)) => {
                             m.menu_inverse = inv;
                             Change::View
@@ -1960,7 +1998,7 @@ impl App for DocApp {
         props: &StoredProps,
         canvas: &mut WidgetCanvas<'_>,
     ) -> Result<(), BuildError> {
-        if m.uses_mono_page() {
+        if let Some(oled) = &m.oled {
             if key == Key(998) {
                 return Ok(());
             }
@@ -1971,8 +2009,8 @@ impl App for DocApp {
                 } else {
                     (Rgb565::WHITE, Rgb565::BLACK)
                 };
-                let w = m.mono_frame.width();
-                let h = m.mono_frame.height();
+                let w = oled.pixels.width();
+                let h = oled.pixels.height();
                 let page_y = page * 8;
                 let row_h = h.saturating_sub(page_y).min(8);
                 canvas.fill(Rect::new(0, 0, w as u32, row_h as u32), bg_col)?;
@@ -1980,9 +2018,9 @@ impl App for DocApp {
                     let y = page_y + bit;
                     let mut col = 0usize;
                     while col < w {
-                        if m.mono_frame.pixel(col, y) {
+                        if oled.pixels.pixel(col, y) {
                             let start = col;
-                            while col < w && m.mono_frame.pixel(col, y) {
+                            while col < w && oled.pixels.pixel(col, y) {
                                 col += 1;
                             }
                             canvas.fill(
@@ -2217,57 +2255,7 @@ impl App for DocApp {
 // ---------------------------------------------------------------------------
 // Scene Views (compact, responsive from 128x64 to 320x200 & 240x240 Round)
 // ---------------------------------------------------------------------------
-fn doc_view(m: &DocModel) -> impl Scene {
-    #[cfg(feature = "replay-probe")]
-    VIEWS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-    let theme = m.active_theme();
-    let pad: u16 = if m.is_round() {
-        36
-    } else if m.uses_mono_page() {
-        0
-    } else if m.is_micro() {
-        3
-    } else if m.is_compact_h() {
-        6
-    } else {
-        8
-    };
-    page! { scene(Key(1)) {
-        padding: EdgeInsets::all(pad);
-        bg: theme.background;
-        match m.scene {
-            SCENE_BUTTON => { Buttons { m: m; theme: theme; } }
-            SCENE_SWITCH_CHECK => { SwitchCheck { m: m; theme: theme; } }
-            SCENE_SLIDER => { SliderDemo { m: m; theme: theme; } }
-            SCENE_ARC_SLIDER => { ArcSliderDemo { m: m; theme: theme; } }
-            SCENE_DROPDOWN_ROLLER => { DropdownRoller { m: m; theme: theme; } }
-            SCENE_SPINBOX => { SpinBoxDemo { m: m; theme: theme; } }
-            SCENE_SEGMENTED => { Segmented { m: m; theme: theme; } }
-            SCENE_DATETIME => { Datetime { m: m; theme: theme; } }
-            SCENE_CALENDAR => { CalendarDemo { m: m; theme: theme; } }
-            SCENE_TEXTBOX_IME => { TextboxIme { m: m; theme: theme; } }
-            SCENE_RICHTEXT => { RichTextDemo { m: m; theme: theme; } }
-            SCENE_GAUGE => { Gauge { m: m; theme: theme; } }
-            SCENE_CHART => { ChartDemo { m: m; theme: theme; } }
-            SCENE_WAVEFORM => { Waveform { m: m; theme: theme; } }
-            SCENE_TABLE_LIST => { TableList { m: m; theme: theme; } }
-            SCENE_TABS_NAV => { TabsNavigation { m: m; theme: theme; } }
-            SCENE_MENU | SCENE_HERO_U545 | SCENE_MONO_XRAY => { MenuDemo { m: m; theme: theme; } }
-            SCENE_HMI => { Hmi { m: m; theme: theme; } }
-            SCENE_OVERLAYS => { Overlays { m: m; theme: theme; } }
-            SCENE_QRCODE => { Qrcode { m: m; theme: theme; } }
-            SCENE_TRANSACTIONS => { Transactions { m: m; theme: theme; } }
-            SCENE_LAYOUT => { LayoutDemo { m: m; theme: theme; } }
-            SCENE_SCROLLING => { Scrolling { m: m; theme: theme; } }
-            SCENE_INDEV_FOCUS => { Indev { m: m; theme: theme; } }
-            SCENE_THEMES => { Themes { m: m; theme: theme; } }
-            SCENE_ANIMATIONS => { Animations { m: m; theme: theme; } }
-            SCENE_FONTS_I18N => { Fonts { m: m; theme: theme; } }
-            SCENE_IMAGES_LAYERS => { Layers { m: m; theme: theme; } }
-            _ => { DmaSample { m: m; theme: theme; } }
-        }
-    }}
-}
+
 
 const BUTTON_VARIANTS: [(ButtonVariant, &str); 6] = [
     (ButtonVariant::Primary, "Primary"),
@@ -3360,7 +3348,7 @@ fn view_tabs_nav(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Buil
 
 #[liuli::page_widget(::liuli_widgets::ThemedUi, name = MenuDemo)]
 fn view_menu(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError> {
-    if m.uses_mono_page() {
+    if let Some(oled) = &m.oled {
         const fn page(p: u8) -> Output {
             Output::new(NodeKind::Custom, 1 << p, |mask, inputs, key, out| {
                 let rev = inputs.get(Source::<u32>::new(mask.trailing_zeros() as u8))?;
@@ -3378,8 +3366,8 @@ fn view_menu(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildErr
             page(6),
             page(7),
         ];
-        let page_w = m.mono_frame.width() as u32;
-        let height = m.mono_frame.height();
+        let page_w = oled.pixels.width() as u32;
+        let height = oled.pixels.height();
         return with_values(m, |values| {
             page! { children(ui.raw()) {
                 values: values;
@@ -3387,7 +3375,7 @@ fn view_menu(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildErr
                     width: Fill; height: Fill;
                     Column(Key(981)) {
                         width: Fill; height: Fill; gap: 0;
-                        for p in 0..m.mono_frame.pages() bounded(PAGES.len()) {
+                        for p in 0..oled.pixels.pages() bounded(PAGES.len()) {
                             Custom(Key(990 + p as u32)) {
                                 width: Px(page_w); height: Px(height.saturating_sub(p * 8).min(8) as u32);
                                 clickable: false; focusable: false; output: &PAGES[p];
@@ -3400,28 +3388,14 @@ fn view_menu(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildErr
         });
     }
     let t = m.effective_menu_theme();
-    let vals = MenuValues::new("LIULI ", "Tap >  Hold OK", m.menu_level);
     with_menu::<{ u16::MAX }, 16, _>(false, m.menu_level, m.menu_inverse, |menu| {
         let mut menu = menu;
         menu.motion = (!t.motion.reduced).then_some(t.motion.page);
-        if m.is_micro() {
-            menu.component(&m.menu, t).render(ui.raw())
-        } else {
-            MENU_PAGE.mount(ui.raw(), &vals, menu, &m.menu, t)?;
-            if liuli_menu_demo::level_changes_only_header(&m.menu) {
-                const TITLE: Output =
-                    text_output!([level = MenuInputs::Level.source()], "LIULI {}%", level);
-                const GAUGE: Output = output!(
-                    progress,
-                    [level = MenuInputs::Level.source()],
-                    i16::from(level)
-                );
-                with_values(m, |v| {
-                    liuli_menu_demo::bind_level_header(ui.raw(), v, &TITLE, &GAUGE)
-                })?;
-            }
-            Ok(())
-        }
+        let readout = liuli_menu_demo::menu_readout!(MenuInputs::Level.source(), [] => "LIULI ");
+        with_values(m, |values| {
+            liuli_menu_demo::mount_menu(ui.raw(), menu, &m.menu, &t, values, readout,
+                (!m.is_micro()).then_some("Tap >  Hold OK"))
+        })
     })
 }
 

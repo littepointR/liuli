@@ -324,7 +324,7 @@ where
     present_sink_frame(
         sink,
         scratch,
-        frame,
+        (!frame.is_dual()).then(|| (frame.primary_cmds(), frame.primary_resources())),
         screen,
         configured_band_h,
         damage,
@@ -342,12 +342,34 @@ where
     )
 }
 
+/// Present an immediate page through the same aligned, retryable band submission
+/// as a command-backed scene. The painter reconstructs every pixel of each strip.
+/// A failed flush or frame swap leaves a full-screen retry in `damage`.
+pub fn present_regions<S: DisplaySink + ?Sized>(
+    sink: &mut S,
+    scratch: &mut [u16],
+    screen: Rect,
+    band_height: u32,
+    damage: &mut DamageSet,
+    mut paint: impl FnMut(&mut BandTarget<'_>),
+) -> Result<(PresentStatus, FrameMetrics), PresentError<S::Error>> {
+    if damage.is_empty() {
+        return Ok((PresentStatus::Idle, FrameMetrics::default()));
+    }
+    present_sink_frame::<S, dyn SceneResources, core::convert::Infallible>(
+        sink, scratch, None, screen, band_height, damage, |band| {
+            paint(band);
+            Ok(0)
+        },
+    ).map_err(FrameError::into_display)
+}
+
 // Advance the retained baseline only after successful scanout. A font, transfer, copy or
 // swap failure may have changed the pending buffer; a retry must overwrite the full frame.
 fn present_sink_frame<S: DisplaySink + ?Sized, R: SceneResources + ?Sized, F>(
     sink: &mut S,
     scratch: &mut [u16],
-    _frame: &crate::composite::RenderFrame<'_, R>,
+    _history_source: Option<(&CommandList, &R)>,
     screen: Rect,
     band_h: u32,
     damage: &mut DamageSet,
@@ -384,12 +406,7 @@ fn present_sink_frame<S: DisplaySink + ?Sized, R: SceneResources + ?Sized, F>(
     #[cfg(not(feature = "scroll-copy"))]
     damage.plan_for_present(screen, present, band_h, scratch.len());
     #[cfg(feature = "scroll-copy")]
-    if _frame.is_dual() {
-        if let Some(h) = sink.scroll_history() {
-            h.clear();
-        }
-        damage.plan_for_present(screen, present, band_h, scratch.len());
-    } else {
+    if let Some((cmds, resources)) = _history_source {
         let submission = crate::scroll_copy::Submission {
             screen,
             present,
@@ -398,8 +415,8 @@ fn present_sink_frame<S: DisplaySink + ?Sized, R: SceneResources + ?Sized, F>(
         };
         if let Some((from, to, redraw)) = submission.choose(
             sink.scroll_history(),
-            _frame.primary_cmds(),
-            _frame.primary_resources(),
+            cmds,
+            resources,
             damage,
         ) {
             match sink.copy_from_committed(from, to) {
@@ -423,6 +440,11 @@ fn present_sink_frame<S: DisplaySink + ?Sized, R: SceneResources + ?Sized, F>(
                 }
             }
         }
+    } else {
+        if let Some(history) = sink.scroll_history() {
+            history.clear();
+        }
+        damage.plan_for_present(screen, present, band_h, scratch.len());
     }
     let result = (|| {
         let mut metrics = FrameCounters::default();
@@ -441,10 +463,10 @@ fn present_sink_frame<S: DisplaySink + ?Sized, R: SceneResources + ?Sized, F>(
             #[cfg(feature = "scroll-copy")]
             let metrics = {
                 if let Some(h) = sink.scroll_history() {
-                    if _frame.is_dual() {
-                        h.clear();
+                    if let Some((cmds, resources)) = _history_source {
+                        h.commit(cmds, resources);
                     } else {
-                        h.commit(_frame.primary_cmds(), _frame.primary_resources());
+                        h.clear();
                     }
                 }
                 FrameMetrics {

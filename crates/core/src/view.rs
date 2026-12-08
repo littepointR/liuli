@@ -55,6 +55,61 @@ impl Key {
     }
 }
 
+/// Literal leaf content carried entirely in the declared page.
+#[derive(Clone, Copy)]
+pub enum PageContent {
+    Text(&'static str),
+    Progress(i16),
+}
+
+/// One immutable location in a page, including every source driving its outputs.
+#[derive(Clone, Copy)]
+pub struct PageSite {
+    pub label_variant: crate::props::LabelVariant,
+    pub key: Key,
+    pub kind: NodeKind,
+    pub(super) parent: u16,
+    pub(super) previous: u16,
+    pub(crate) subtree_end: u16,
+    literal: u16,
+    pub sources: u32,
+    /// Index within this kind's optional state pool.
+    pub state_index: u16,
+}
+
+impl PageSite {
+    pub const fn is_content_root(self) -> bool { self.parent == 0 }
+
+    /// Parent in the content subtree, excluding the outer page root.
+    pub const fn content_parent(self) -> usize { self.parent.saturating_sub(1) as usize }
+}
+
+/// Borrowed preorder of an embedded page. Its nodes belong to the fixed page in Flash.
+#[derive(Clone, Copy)]
+pub struct PageBody {
+    sites: &'static [PageSite],
+    literals: &'static [PageContent],
+}
+
+impl PageBody {
+    pub fn order(&self) -> DeclaredOrder<'_> { DeclaredOrder { sites: self.sites, base: 1 } }
+
+    pub const fn sites(self) -> &'static [PageSite] { self.sites }
+    pub fn literal(self, site: &PageSite) -> Option<PageContent> { self.literals.get(usize::from(site.literal)).copied() }
+
+    pub const fn node_count(self) -> usize { self.sites.len() }
+
+    pub const fn count(self, kind: NodeKind) -> usize {
+        let mut i = 0;
+        let mut count = 0;
+        while i < self.sites.len() {
+            count += (self.sites[i].kind as u8 == kind as u8) as usize;
+            i += 1;
+        }
+        count
+    }
+}
+
 #[derive(Copy, Clone, Eq, PartialEq, Debug, Default)]
 pub struct PageRestore {
     pub scroll_key: Option<Key>,
@@ -2915,7 +2970,6 @@ impl<const N: usize> PackedProps<N> {
         };
     }
     #[doc(hidden)]
-    #[cfg(feature = "output-routing")]
     pub fn set_output_text(&mut self, range: TextRange) {
         self.text = TextRef::Dynamic(range);
         self.flags |= FLAG_TEXT_DYN;
@@ -3799,6 +3853,8 @@ impl PoolCheckpoint {
 }
 
 pub struct ViewBuilder<'a> {
+    #[cfg(liuli_output_routes)]
+    mounted_structure_sources: u32,
     #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
     pub(crate) choices: Option<&'a mut crate::scene::Choices>,
     #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
@@ -3879,6 +3935,14 @@ pub struct Children<'a, 'b> {
 }
 
 impl<'a, 'b> Children<'a, 'b> {
+    /// Register fields that affect this mounted branch's structure or layout.
+    /// A later mount replaces these subscriptions, including after a row leaves its window.
+    pub fn track_structure(&mut self, sources: u32) {
+        #[cfg(liuli_output_routes)]
+        { self.builder.mounted_structure_sources |= sources; }
+        #[cfg(not(liuli_output_routes))]
+        let _ = sources;
+    }
     #[doc(hidden)]
     pub fn container_key(&self) -> Key {
         self.builder
@@ -5250,6 +5314,8 @@ impl<'a> ViewBuilder<'a> {
         draft.reset();
         pools.reset();
         Self {
+            #[cfg(liuli_output_routes)]
+            mounted_structure_sources: 0,
             #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
             choices: None,
             #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
@@ -5283,6 +5349,10 @@ impl<'a> ViewBuilder<'a> {
             fonts_read: core::cell::Cell::new(false),
         }
     }
+
+    #[cfg(liuli_output_routes)]
+    #[doc(hidden)]
+    pub fn mounted_structure_sources(&self) -> u32 { self.mounted_structure_sources }
 
     /// Record the active screen viewport so responsive child builders can read [`Children::viewport_size`].
     #[inline]
@@ -5715,3 +5785,6 @@ impl<'a> ViewBuilder<'a> {
         Ok(link)
     }
 }
+
+mod order;
+pub use order::{DeclaredOrder, PageOrder, PageVisit, walk_page};

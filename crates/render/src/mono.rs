@@ -1,15 +1,23 @@
 //! Page-major one-bit framebuffer. A column byte holds eight vertical pixels, LSB at the top.
 use core::ops::Range;
 use liuli_core::geometry::Rect;
-use liuli_text::{GlyphEncoding, GlyphFormat, Lf4Font};
+use liuli_text::{FontFace, GlyphEncoding, GlyphFormat, Lf4Font};
+use liuli_text::layout::{GlyphRun, glyph_origin};
+use liuli_core::view::FontId;
 
 /// A single-phase, uncompressed LF4 bitmap font suitable for direct 1-bit rendering.
 #[derive(Clone, Copy)]
-pub struct MonoFont<'a>(Lf4Font<'a>);
+pub struct MonoFont<'a>(Lf4Font<'a>, Option<core::num::NonZeroU16>);
 impl<'a> MonoFont<'a> {
     pub const fn new(font: Lf4Font<'a>) -> Option<Self> {
         match (font.format(), font.encoding(), font.subpixel_phases()) {
-            (GlyphFormat::A1, GlyphEncoding::Raw, 1) => Some(Self(font)),
+            (GlyphFormat::A1, GlyphEncoding::Raw, 1) => {
+                let advance = match if font.has_kerning() { None } else { font.uniform_advance() } {
+                    Some(width) => core::num::NonZeroU16::new(width),
+                    None => None,
+                };
+                Some(Self(font, advance))
+            }
             _ => None,
         }
     }
@@ -17,9 +25,15 @@ impl<'a> MonoFont<'a> {
         self.0.line_height() as u16
     }
     pub fn width(self, text: &str) -> u32 {
-        let total = text.chars().fold(0u32, |sum, ch| {
-            sum.saturating_add(u32::from(self.0.lookup_or_fallback(ch).0.metrics.advance))
-        });
+        let total = if let Some(advance) = self.1 {
+            // Every UTF-8 scalar starts with exactly one non-continuation byte.
+            let count = text.bytes().filter(|byte| byte & 0xc0 != 0x80).count();
+            u32::try_from(count).unwrap_or(u32::MAX).saturating_mul(u32::from(advance.get()))
+        } else {
+            let mut run = GlyphRun::default();
+            let Ok(()) = run.visit(&self.0, FontId::Body16, text, 0, |_, _| {});
+            return run.advance_q2().div_ceil(4).min(u64::from(u32::MAX)) as u32;
+        };
         if self.0.advance_is_q2() {
             total.div_ceil(4)
         } else {
@@ -62,7 +76,7 @@ impl<const W: usize, const P: usize> MonoFrame<W, P> {
     }
     pub fn canvas(&mut self, clip: Rect) -> MonoCanvas<'_, W, P> {
         let clip = self.bounds().intersect(clip);
-        MonoCanvas { frame: self, clip }
+        DirectCanvas { surface: self, clip }
     }
 }
 impl<const W: usize, const P: usize> Default for MonoFrame<W, P> {
@@ -78,34 +92,37 @@ pub fn changed_columns<const W: usize>(old: &[u8; W], new: &[u8; W]) -> Option<R
     Some(first..last + 1)
 }
 
-pub struct MonoCanvas<'a, const W: usize, const P: usize> {
-    frame: &'a mut MonoFrame<W, P>,
+/// Surface operations used by the two-ink theme. Coordinates passed to the
+/// implementation have already been clipped to the target's logical bounds.
+pub trait InkSurface {
+    fn bounds(&self) -> Rect;
+    fn fill(&mut self, rect: Rect, ink: MonoInk);
+    fn glyph_row(&mut self, x: i32, y: i32, width: usize, bits: &[u8], skip: usize, ink: MonoInk);
+}
+
+pub struct DirectCanvas<'a, S> {
+    surface: &'a mut S,
     clip: Rect,
 }
+pub type MonoCanvas<'a, const W: usize, const P: usize> = DirectCanvas<'a, MonoFrame<W, P>>;
+
 #[derive(Clone, Copy)]
 pub enum MonoInk {
     Clear,
     Set,
     Invert,
 }
-impl<const W: usize, const P: usize> MonoCanvas<'_, W, P> {
-    pub fn clipped(&mut self, clip: Rect) -> MonoCanvas<'_, W, P> {
-        MonoCanvas {
-            clip: self.clip.intersect(clip),
-            frame: self.frame,
-        }
-    }
-    pub fn fill(&mut self, rect: Rect, ink: MonoInk) {
-        let r = self.clip.intersect(rect);
-        if r.is_empty() {
-            return;
-        }
+
+impl<const W: usize, const P: usize> InkSurface for MonoFrame<W, P> {
+    fn bounds(&self) -> Rect { self.bounds() }
+
+    fn fill(&mut self, r: Rect, ink: MonoInk) {
         let end = r.bottom64() as usize;
         for page in r.y as usize / 8..end.div_ceil(8) {
             let lo = (r.y as usize).saturating_sub(page * 8);
             let hi = (end - page * 8).min(8);
             let mask = ((0xffu16 << lo) & ((1u16 << hi) - 1)) as u8;
-            for byte in &mut self.frame.0[page][r.x as usize..r.right64() as usize] {
+            for byte in &mut self.0[page][r.x as usize..r.right64() as usize] {
                 match ink {
                     MonoInk::Clear => *byte &= !mask,
                     MonoInk::Set => *byte |= mask,
@@ -113,6 +130,77 @@ impl<const W: usize, const P: usize> MonoCanvas<'_, W, P> {
                 }
             }
         }
+    }
+
+    fn glyph_row(&mut self, x: i32, y: i32, width: usize, bits: &[u8], skip: usize, ink: MonoInk) {
+        let mask = 1 << (y as usize % 8);
+        let dst = &mut self.0[y as usize / 8][x as usize..x as usize + width];
+        liuli_text::coverage::a1_spans(bits, skip, width, |i, n| {
+            for column in &mut dst[i..i+n] {
+                match ink {
+                    MonoInk::Clear => *column &= !mask,
+                    MonoInk::Set => *column |= mask,
+                    MonoInk::Invert => *column ^= mask,
+                }
+            }
+        });
+    }
+}
+
+/// RGB565 strip with the background and foreground colors of a two-ink theme.
+pub struct InkBand<'a, 'b> {
+    band: &'a mut crate::band::BandTarget<'b>,
+    background: u16,
+    foreground: u16,
+}
+impl<'a, 'b> InkBand<'a, 'b> {
+    pub fn new(band: &'a mut crate::band::BandTarget<'b>, background: u16, foreground: u16) -> Self {
+        Self { band, background, foreground }
+    }
+    fn offset(&self, x: i32, y: i32) -> usize {
+        let rect = self.band.band_rect();
+        ((i64::from(y) - i64::from(rect.y)) as usize) * rect.w as usize
+            + (i64::from(x) - i64::from(rect.x)) as usize
+    }
+
+}
+impl InkSurface for InkBand<'_, '_> {
+    fn bounds(&self) -> Rect { self.band.band_rect() }
+
+    fn fill(&mut self, rect: Rect, ink: MonoInk) {
+        let mut start = self.offset(rect.x, rect.y);
+        for _ in 0..rect.h {
+            let words = &mut self.band.words_mut()[start..start + rect.w as usize];
+            match ink {
+                MonoInk::Clear => words.fill(self.background),
+                MonoInk::Set => words.fill(self.foreground),
+                MonoInk::Invert => words.iter_mut().for_each(|pixel| *pixel ^= self.foreground ^ self.background),
+            }
+            self.band.set_opaque_span(start, rect.w as usize);
+            start += self.band.width() as usize;
+        }
+    }
+
+    fn glyph_row(&mut self, x: i32, y: i32, width: usize, bits: &[u8], skip: usize, ink: MonoInk) {
+        liuli_text::coverage::a1_spans(bits, skip, width, |i, n| {
+            self.fill(Rect::new(x + i as i32, y, n as u32, 1), ink);
+        });
+    }
+}
+
+impl<'a, S: InkSurface> DirectCanvas<'a, S> {
+    pub fn new(surface: &'a mut S, clip: Rect) -> Self {
+        let clip = surface.bounds().intersect(clip);
+        Self { surface, clip }
+    }
+    pub fn bounds(&self) -> Rect { self.clip }
+
+    pub fn clipped(&mut self, clip: Rect) -> DirectCanvas<'_, S> {
+        DirectCanvas { clip: self.clip.intersect(clip), surface: self.surface }
+    }
+    pub fn fill(&mut self, rect: Rect, ink: MonoInk) {
+        let rect = self.clip.intersect(rect);
+        if !rect.is_empty() { self.surface.fill(rect, ink); }
     }
     /// Draw ink bits using the LF4 ascent, glyph bearings and advances. Returns the pen x.
     pub fn text(&mut self, x: i32, y: i32, text: &str, face: MonoFont<'_>) -> i32 {
@@ -128,39 +216,34 @@ impl<const W: usize, const P: usize> MonoCanvas<'_, W, P> {
         face: MonoFont<'_>,
         ink: MonoInk,
     ) -> i32 {
+        self.text_spans(x, y, [text, ""], face, ink)
+    }
+
+    fn text_spans(&mut self, x: i32, y: i32, spans: [&str; 2], face: MonoFont<'_>, ink: MonoInk) -> i32 {
         let font = face.0;
-        let mut pen = i64::from(x) * 4;
-        for ch in text.chars() {
-            let (glyph, _) = font.lookup_or_fallback(ch);
+        let mut run = GlyphRun::default();
+        let baseline = i64::from(y) + i64::from(font.ascent());
+        let mut draw = |pen: u64, glyph: &liuli_text::font::ResolvedGlyph| {
+            let (gx, gy, _) = glyph_origin(glyph, i64::from(x) * 4 + pen as i64, baseline);
             let m = glyph.metrics;
-            let gx = pen.div_euclid(4) + i64::from(m.bearing_x);
-            let gy = i64::from(y) + i64::from(font.ascent()) - i64::from(m.bearing_y);
+            let rect = Rect::new(gx, gy, m.width.into(), m.height.into());
+            let visible = self.clip.intersect(rect);
+            if visible.is_empty() { return; }
             let stride = usize::from(m.width).div_ceil(8);
-            let left = gx.max(self.clip.left64());
-            let right = (gx + i64::from(m.width)).min(self.clip.right64());
-            let top = gy.max(self.clip.top64());
-            let bottom = (gy + i64::from(m.height)).min(self.clip.bottom64());
-            if left < right && top < bottom {
-                let skip = (left - gx) as usize;
-                let mut row = (top - gy) as usize * stride;
-                for yy in top as usize..bottom as usize {
-                    let mask = 1 << (yy % 8);
-                    let dst = &mut self.frame.0[yy / 8][left as usize..right as usize];
-                    for (bit, column) in (skip..).zip(dst) {
-                        if glyph.data[row + bit / 8] & (0x80 >> (bit % 8)) != 0 {
-                            match ink {
-                                MonoInk::Clear => *column &= !mask,
-                                MonoInk::Set => *column |= mask,
-                                MonoInk::Invert => *column ^= mask,
-                            }
-                        }
-                    }
-                    row += stride;
+            let skip = (visible.left64() - rect.left64()) as usize;
+            let start = (visible.top64() - rect.top64()) as usize * stride;
+            let Ok(()) = font.with_glyph_bytes(m, |bits, _| {
+                let mut rows = bits[start..].chunks_exact(stride);
+                for yy in visible.top64()..visible.bottom64() {
+                    let row = rows.next().unwrap();
+                    self.surface.glyph_row(visible.x, yy as i32, visible.w as usize, row, skip, ink);
                 }
-            }
-            pen += i64::from(m.advance) * if font.advance_is_q2() { 1 } else { 4 };
+            });
+        };
+        for text in spans {
+            let Ok(()) = run.visit(&font, FontId::Body16, text, 0, &mut draw);
         }
-        (pen / 4).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+        (i64::from(x) + (run.advance_q2() / 4) as i64).clamp(i32::MIN.into(), i32::MAX.into()) as i32
     }
 
     /// Draw single-line text within `max_width`, appending `…` or `..` if truncated.
@@ -206,25 +289,11 @@ impl<const W: usize, const P: usize> MonoCanvas<'_, W, P> {
         };
         let ell_w = face.width(ell);
         let budget_q2 = u64::from(max_width.saturating_sub(ell_w)) * 4;
-        let q2_scale = if face.0.advance_is_q2() { 1u64 } else { 4u64 };
-        let mut acc_q2 = 0u64;
-        let mut prefix_end = 0usize;
-        for (idx, ch) in text.char_indices() {
-            let adv = u64::from(face.0.lookup_or_fallback(ch).0.metrics.advance) * q2_scale;
-            if acc_q2.saturating_add(adv) > budget_q2 {
-                break;
-            }
-            acc_q2 += adv;
-            prefix_end = idx + ch.len_utf8();
-        }
-        let prefix = text[..prefix_end].trim_end_matches([' ', '\t']);
+        let Ok((prefix_end, _)) = GlyphRun::fitting_prefix(
+            &face.0, FontId::Body16, text, 0, budget_q2,
+        );
+        let prefix = text.get(..prefix_end).expect("glyph boundary").trim_end_matches([' ', '\t']);
         let clip_r = Rect::new(x, self.clip.y, max_width, self.clip.h);
-        let mut sub = self.clipped(clip_r);
-        let pen = sub.text_ink(x, y, prefix, face, ink);
-        if ell.is_empty() {
-            pen
-        } else {
-            sub.text_ink(pen, y, ell, face, ink)
-        }
+        self.clipped(clip_r).text_spans(x, y, [prefix, ell], face, ink)
     }
 }

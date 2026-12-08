@@ -539,6 +539,42 @@ fn typed_root_column_and_button_keep_content_and_input_when_the_theme_is_applied
 }
 
 #[test]
+fn labels_resolve_their_declared_typography_from_the_page_theme() {
+    use liuli_widgets::Theme;
+    page! { page STATUS {
+        theme: Theme::DARK;
+        Column(Key(1)) {
+            Label(Key(2)) { variant: Title; text: "Settings"; }
+            Label(Key(3)) { variant: Caption; text: "Hold to select"; }
+            Label(Key(4)) { text: "Ready"; }
+            Label(Key(5)) { variant: Title; align_cross: Align::Start; text: "Top"; }
+        }
+    } }
+    struct Screen;
+    impl App for Screen {
+        type Model = ();
+        type Msg = ();
+        STATUS!();
+        fn update(_: &mut (), _: (), _: InstantMs) -> Change { Change::Unchanged }
+    }
+    let mut draft = liuli::core::view::DraftTree::new();
+    let mut pools = liuli::core::node::ScenePools::new();
+    let mut view = ViewBuilder::new(&mut draft, &mut pools);
+    Screen::view(&()).build(&mut view).unwrap();
+    view.finish().unwrap();
+    for (index, expected) in [
+        (2, Theme::DARK.title()),
+        (3, Theme::DARK.caption()),
+        (4, Theme::DARK.paragraph()),
+    ] {
+        assert_eq!(draft.nodes[index].props.font(), expected.font);
+        assert_eq!(draft.nodes[index].props.fg, expected.fg);
+        assert_eq!(draft.nodes[index].props.align_cross(), expected.align_cross);
+    }
+    assert_eq!(draft.nodes[5].props.align_cross(), Align::Start);
+}
+
+#[test]
 fn a_threshold_theme_borrows_the_preset_and_only_remounts_on_crossing() {
     use liuli::core::props::{PageControl, PageTheme};
     use liuli_widgets::Theme;
@@ -787,4 +823,49 @@ fn a_dynamic_container_rejects_a_second_root_before_building_its_children() {
     assert_eq!(result, Err(BuildError::MultipleRoots));
     assert_eq!(builder.operation_key(), Some(COLUMN));
     assert_eq!(builder.finish(), result);
+}
+
+#[test]
+fn direct_page_outputs_evaluate_each_subscriber_once_per_batch() {
+    use liuli::prelude::*;
+
+    #[derive(Default)]
+    struct Inputs { level: i16, target: i16, hidden: i16 }
+    output_sources! { struct Fields for Inputs {
+        Level: i16 => level, Target: i16 => target, Hidden: i16 => hidden,
+    } }
+    page! { page READOUT {
+        inputs: Fields;
+        Row {
+            Label(Key(31)) { text: "{level}/{target}"; }
+            ProgressBar(Key(32)) { value: level; }
+        }
+    } }
+
+    #[derive(Default)]
+    struct Capture { text: Vec<(Key, String)>, bars: Vec<(Key, i16)> }
+    impl Properties for Capture {
+        fn text(&mut self, key: Key, text: core::fmt::Arguments<'_>) -> Result<(), BuildError> {
+            self.text.push((key, text.to_string()));
+            Ok(())
+        }
+        fn progress(&mut self, key: Key, value: i16) -> Result<(), BuildError> {
+            self.bars.push((key, value));
+            Ok(())
+        }
+    }
+
+    let model = Inputs { level: 45, target: 100, hidden: 7 };
+    let read = |source| Fields::read(&model, source);
+    let plan = READOUT.outputs();
+    assert_eq!(plan.targets::<1>(NodeKind::Label), [Key(31)]);
+    assert_eq!(plan.targets::<1>(NodeKind::ProgressBar), [Key(32)]);
+    assert_eq!(plan.target_count(NodeKind::Button), 0);
+    let mut sent = Capture::default();
+    let values = OutputValues::new(&read);
+    plan.write(Fields::Hidden.source().mask(), values, &mut sent).unwrap();
+    assert!(sent.text.is_empty() && sent.bars.is_empty());
+    plan.write(Fields::Level.source().mask() | Fields::Target.source().mask(), values, &mut sent).unwrap();
+    assert_eq!(sent.text, [(Key(31), "45/100".into())]);
+    assert_eq!(sent.bars, [(Key(32), 45)]);
 }

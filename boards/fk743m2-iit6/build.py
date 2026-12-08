@@ -112,7 +112,7 @@ def main():
     meta_features = [args.backend, "lvgl-widgets" if args.app == "lvgl-widgets" else "showcase"]
     app = resolve_package_manifest(BOARD / "Cargo.toml", pkg_name, meta_features, offline=args.offline)
     planner = [sys.executable, str(root / "tools/build-ui.py"), "--plan-only", "--plan-aux",
-               "--app", str(app)]
+               "--app", str(app), "--firmware", str(BOARD / "Cargo.toml")]
     if any((parent / "Cargo.lock").is_file() for parent in (app.parent, *app.parents)):
         planner.append("--locked")
     if args.app != "lvgl-widgets":

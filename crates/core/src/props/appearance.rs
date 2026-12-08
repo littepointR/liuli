@@ -25,6 +25,15 @@ impl ButtonVariant {
     }
 }
 
+/// Typography requested from the current theme by a label.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LabelVariant {
+    #[default]
+    Paragraph,
+    Title,
+    Caption,
+}
+
 /// A typed control requesting defaults from the current page theme.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PageControl {
@@ -45,6 +54,9 @@ pub trait PageTheme {
         None
     }
     fn defaults(&self, control: PageControl) -> Option<NodeProps>;
+    fn label_defaults(&self, _variant: LabelVariant) -> Option<NodeProps> {
+        self.defaults(PageControl::Label)
+    }
     fn native_defaults(&self, _kind: NodeKind) -> Option<NodeProps> {
         None
     }
@@ -62,14 +74,17 @@ impl PageTheme for () {
 pub struct Appearance {
     pub(crate) fields: u32,
     pub(crate) variant: ButtonVariant,
+    pub(crate) label_variant: LabelVariant,
 }
 
 impl Appearance {
     pub(crate) const EMPTY: Self = Self {
         fields: 0,
         variant: ButtonVariant::Surface,
+        label_variant: LabelVariant::Paragraph,
     };
     pub(crate) const RESOLVED: u32 = 1 << 15;
+    pub const LABEL_ALIGN: u32 = 1 << 31;
 
     #[inline]
     pub(crate) fn apply(
@@ -98,7 +113,15 @@ impl Appearance {
                 return;
             }
         };
-        if let Some(defaults) = theme.defaults(control) {
+        let defaults = if control == PageControl::Label {
+            theme.label_defaults(self.label_variant)
+        } else {
+            theme.defaults(control)
+        };
+        if let Some(defaults) = defaults {
+            if control == PageControl::Label && self.fields & Self::LABEL_ALIGN == 0 {
+                props.align_cross = defaults.align_cross;
+            }
             self.inherit(props, &defaults);
             self.fields |= Self::RESOLVED;
         }

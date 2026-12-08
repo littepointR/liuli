@@ -1363,6 +1363,15 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             self.last_build_error = Some(err);
             return Err(err);
         }
+        #[cfg(all(feature = "output-routing", liuli_output_routes))]
+        let state = state.map(|(template, state)| {
+            let mounted = if A::OUTPUT_VIEW.is_some() {
+                vb.mounted_structure_sources() as usize
+            } else {
+                template
+            };
+            (mounted, state)
+        });
         let operation_key = vb.operation_key();
         if let Err(err) = vb.finish() {
             self.build_key = operation_key;
@@ -1393,7 +1402,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             return false;
         }
         #[allow(unused_mut)]
-        let mut dependencies = 0u32;
+        let mut dependencies = if routed { *template as u32 } else { 0 };
         for (slot, n) in tree.nodes.iter().enumerate() {
             if n.occupied && custom(slot, n) {
                 if !routed {
@@ -2360,6 +2369,11 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                 A::paint_override(model, key, kind, props, state, canvas)
             },
         );
+        #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
+        let result = result.and_then(|()| match liuli_core::scene::command_limit() {
+            Some(limit) => liuli_core::scene::check_commands::<A>(model, out.count, limit),
+            None => Ok(()),
+        });
         #[cfg(feature = "layer-pool")]
         if result.is_err() {
             out.rollback_layer_memory();
@@ -2404,8 +2418,16 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         out: &mut CommandList,
         needs_preflight: bool,
     ) -> Result<(), (Option<Key>, BuildError)> {
+        #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
+        let command_limit = liuli_core::scene::command_limit();
+        #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
+        let needs_preflight = needs_preflight || command_limit.is_some();
         if needs_preflight {
-            Self::run_scene_commands(fonts, model, screen, tree, anims, focus_info, None)?;
+            let _count = Self::run_scene_commands(fonts, model, screen, tree, anims, focus_info, None)?;
+            #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
+            if let Some(limit) = command_limit {
+                liuli_core::scene::check_commands::<A>(model, _count, limit).map_err(|e| (None, e))?;
+            }
         }
         Self::run_scene_commands(fonts, model, screen, tree, anims, focus_info, Some(out))?;
         Ok(())
@@ -4518,6 +4540,18 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         }
         self.storage.draft.invalidate_text_measure = self.invalidate_fonts_pending;
 
+        // A spare tree can still contain the previous frame of a different page.
+        // Preserve interaction and scroll state only when rebuilding its live owner.
+        let same_page = if let Some(session) = self.transition {
+            [session.underlay, session.overlay]
+                .iter()
+                .any(|slot| usize::from(slot.tree_idx) == tree_idx && slot.token == token)
+        } else {
+            usize::from(self.storage.active_tree_idx) == tree_idx && self.active_page_token == token
+        };
+        if !same_page {
+            self.storage.trees[tree_idx].reset_nodes_preserving_pools();
+        }
         let measured = liuli_core::reconcile::reconcile_in_place(
             &self.storage.draft,
             &mut self.storage.trees[tree_idx],

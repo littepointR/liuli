@@ -6,7 +6,7 @@ import shutil
 import subprocess
 
 from profiles import CONFIGS, DEFAULT_MACHINE, MACHINES
-from runner import DEMOS, ROOT, build, default_trace, demo_plan_args, run_demo
+from runner import DEMOS, ROOT, build, compare_checkpoints, default_trace, demo_plan_args, run_demo
 
 
 def main():
@@ -24,8 +24,11 @@ def main():
     parser.add_argument("--qemu", help="override the board emulator executable")
     parser.add_argument("--machine", choices=MACHINES, default=DEFAULT_MACHINE)
     parser.add_argument("--raw", action="store_true", help="also export the guest panel bytes for controller replay")
+    parser.add_argument("--baseline", type=Path, help="compare with a previous replay output directory")
     parser.add_argument("--helium", action="store_true", help="use M55 vector instructions for opaque RGB565 fills")
     args = parser.parse_args()
+    if args.baseline and args.baseline.resolve() == args.out.resolve():
+        parser.error("--baseline and --out must be different directories")
     if args.helium and not CONFIGS[args.machine]["peripherals"].get("helium"):
         parser.error("--helium requires mps3-an547")
     modes = CONFIGS[args.machine]["screen"]["modes"]
@@ -77,6 +80,12 @@ def main():
         trace = args.trace or default_trace(demo)
         out_dir = args.out / demo if args.machine == DEFAULT_MACHINE else args.out / args.machine / demo
         result = run_demo(qemu, demo, trace, binaries, out_dir, not args.trace, args.machine, raw=args.raw)
+        if args.baseline:
+            relative = out_dir.relative_to(args.out)
+            previous = json.loads((args.baseline / relative / "result.json").read_text())
+            if previous["qemu"] != version:
+                raise ValueError(f"{relative}: QEMU version changed")
+            compare_checkpoints(previous, result, relative)
         if any(frame["size"] != list(map(int, size.split("x"))) for frame in result["frames"]):
             raise ValueError(f"{args.machine}/{demo}: captured size differs from configured {size}")
         if args.check_live:

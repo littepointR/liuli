@@ -1173,9 +1173,16 @@ impl MonoDemoApp {
     }
 }
 
+page! {
+    page MONO_SHOWCASE(KEY_ROOT) {
+        bg: model.active_theme().background; monochrome: model.active_theme().is_monochrome();
+        on_action: |_, action| Some(MonoMsg::Action(action));
+        include pages::content(model);
+    }
+}
+
 impl App for MonoDemoApp {
     type Model = MonoDemoModel;
-    type ViewState = (u8, ());
     type Msg = MonoMsg;
 
     const ADAPTIVE_LAYOUT: bool = true;
@@ -1233,9 +1240,6 @@ impl App for MonoDemoApp {
         m.menu.layout_committed();
     }
 
-    fn on_action(_: &Self::Model, action: UiAction) -> Option<Self::Msg> {
-        Some(MonoMsg::Action(action))
-    }
 
     fn on_pointer(_: &Self::Model, key: Key, ev: PointerEvent) -> Option<Self::Msg> {
         Some(MonoMsg::Pointer(key, ev))
@@ -1400,8 +1404,7 @@ impl App for MonoDemoApp {
         paint_only(KEY_CTL_CURSOR) => true;
     }}
 
-    const OUTPUT_VIEW: Option<OutputView<MonoDemoModel, Self::ViewState>> =
-        Some(OutputView::pages(read_output, pages::build_view));
+    MONO_SHOWCASE!(pages(read_output));
 
     fn custom_view_sources(_model: &Self::Model, _: Key) -> u32 {
         // Every routed editor, chart and control supplies its dependencies on

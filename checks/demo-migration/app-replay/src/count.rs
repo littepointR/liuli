@@ -6,6 +6,7 @@ use std::{cell::RefCell, marker::PhantomData};
 pub struct Calls {
     pub layout_passes: u32,
     pub model_paints: Vec<Key>,
+    pub messages: Vec<String>,
 }
 thread_local! { static CALLS: RefCell<Calls> = RefCell::new(Calls::default()); }
 pub fn take() -> Calls {
@@ -17,13 +18,17 @@ macro_rules! delegate {
         $(fn $name($($param: $ty),*) $(-> $result)? {A::$name($($param),*)})*
     };
 }
-impl<A: App> App for Counted<A> {
+impl<A: super::Observe> App for Counted<A> {
     type Model = A::Model;
     type ViewState = A::ViewState;
     type Msg = A::Msg;
     const OUTPUT_VIEW: Option<OutputView<A::Model, A::ViewState>> = A::OUTPUT_VIEW;
     const ADAPTIVE_LAYOUT: bool = A::ADAPTIVE_LAYOUT;
     const NESTED_SCROLL: bool = A::NESTED_SCROLL;
+    fn update(model: &mut A::Model, msg: A::Msg, now: InstantMs) -> Change {
+        CALLS.with_borrow_mut(|c| c.messages.push(A::message(&msg)));
+        A::update(model, msg, now)
+    }
     fn resolve_layout(model: &mut Self::Model, layout: &mut LayoutContext<'_>) -> bool {
         CALLS.with_borrow_mut(|c| c.layout_passes += 1);
         A::resolve_layout(model, layout)
@@ -38,7 +43,6 @@ impl<A: App> App for Counted<A> {
         A::paint_model(model, key, props, canvas)
     }
     delegate! {
-        fn update(model: &mut Self::Model, msg: Self::Msg, now: InstantMs) -> Change;
         fn on_action(model: &Self::Model, event: UiAction) -> Option<Self::Msg>;
         fn custom_view_sources(_model: &Self::Model, key: Key) -> u32;
         fn layout_committed(model: &mut Self::Model) ;

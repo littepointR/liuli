@@ -1444,6 +1444,23 @@ fn menu_gallery_opens_branches_applies_a_preset_and_returns() {
             0,
             "menu trace must return to root via Back at {size:?}"
         );
+
+        // Stay on the preset page while switching between two values. The gallery
+        // reports only its level field; the visible rows own the check-mark binding.
+        let mut clock = 4000;
+        let key = |id: u32| 10000 + (id + 1) * 8;
+        for id in [1, 3, 35, 60] {
+            tap(&mut app, &mut clock, key(id));
+            clock += 480;
+            app.step(InstantMs(clock), None, true).unwrap();
+            if id == 35 || id == 60 {
+                let tree = app.engine().active_tree();
+                let icon = |row| tree.node_by_key(Key(key(row))).unwrap().props.icon;
+                assert_eq!(icon(id), IconKind::Check);
+                assert_eq!(icon(if id == 35 { 60 } else { 35 }), IconKind::None);
+                assert_eq!(tree.node_by_key(Key(804)).unwrap().props.value, if id == 35 { 25 } else { 50 });
+            }
+        }
     }
 }
 
